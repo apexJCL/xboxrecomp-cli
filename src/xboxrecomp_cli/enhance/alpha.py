@@ -10,16 +10,41 @@ binary  as split, then a threshold on the alpha chosen so the upscaled image
         covers the fraction of the source it covered, within 1%: a cutout
         stays a cutout, never a soft halo the game's alpha test would cut
         through unevenly.
+
+split and binary replace only a fill: where the colour under alpha 0 is an
+image (colour_defined), the game may show it, and it goes up as it is.
 """
+
+import collections
 
 MODES = ("split", "native", "binary")
 # The alpha test's own cut: the source is binary, or near it, if nearly every
 # texel is on one side or the other.
 COVER_AT = 128
+# colour_defined: the share of the clear texels one colour may cover before the
+# colour under them counts as a fill (a cutout's black or flat background).
+FILL_SHARE = 0.5
 
 
 def opaque(rgba):
     return rgba[3::4].count(255) * 4 == len(rgba)
+
+
+def colour_defined(rgba):
+    """True when the colour under the fully transparent texels is an image, not
+    a fill: there are some, and no one colour covers FILL_SHARE of them. A game
+    can draw that colour: Burnout 3's grass verge blends its ground textures by
+    their alpha in the combiners, where alpha 0 is the grass. Replaced by the
+    nearest opaque colour, it came out as flat green polygons and camouflage
+    blocks. A cutout's background is one colour, or nearly so once
+    DXT-encoded (only the blocks along the edge vary). Such a texture keeps its
+    colour as it is, and its mips average straight, as the guest's own do."""
+    a = rgba[3::4]
+    clear = a.count(0)
+    if not clear or clear * 4 == len(rgba):
+        return False
+    counts = collections.Counter(rgba[i : i + 3] for i in range(0, len(rgba), 4) if not rgba[i + 3])
+    return counts.most_common(1)[0][1] < FILL_SHARE * clear
 
 
 def extend_colour(w, h, rgba):

@@ -19,6 +19,7 @@ from xboxrecomp_cli.enhance import (
     bc3,
     build,
     compare,
+    dds,
     edges,
     estimate,
     hud,
@@ -187,6 +188,138 @@ def test_alpha_split_keeps_coverage_and_extends_colour():
     out = alpha.binarize(up, alpha.coverage(rgba))
     a, b = alpha.coverage(rgba), alpha.coverage(out)
     assert abs(a - b) <= 0.01
+
+
+def _blend_mask(w, h):
+    """Ground the game blends by alpha: grass colour everywhere, alpha 0 over
+    the left half (Burnout 3's grass verge), a gradient on the right."""
+    r = random.Random(3)
+    rgba = bytearray(w * h * 4)
+    for y in range(h):
+        for x in range(w):
+            o = (y * w + x) * 4
+            rgba[o : o + 3] = bytes(
+                (40 + r.randrange(40), 90 + r.randrange(60), 20 + r.randrange(20))
+            )
+            rgba[o + 3] = 0 if x < w // 2 else 16 * (x - w // 2) + 15
+    return bytes(rgba)
+
+
+def test_colour_defined_tells_an_image_from_a_fill():
+    w, h = 16, 16
+    assert alpha.colour_defined(_blend_mask(w, h))
+    cut = bytearray(w * h * 4)
+    cut[(5 * w + 5) * 4 : (5 * w + 5) * 4 + 4] = bytes((200, 40, 40, 255))
+    # A cutout on black, a few fringe texels of another colour: a fill.
+    for i in range(10):
+        cut[i * 4 : i * 4 + 3] = bytes((i, 9, 9))
+    assert not alpha.colour_defined(bytes(cut))
+    assert not alpha.colour_defined(noise(w, h, opaque=True))
+    assert not alpha.colour_defined(bytes(w * h * 4))  # all clear: nothing to keep
+
+
+def test_a_blend_mask_keeps_its_colour_under_alpha_0():
+    """The colour under alpha 0 is drawn by the game, so neither the split nor
+    the mips may replace it."""
+    w, h = 16, 16
+    rgba = _blend_mask(w, h)
+    job = build.Job(w, h, rgba, 2, 2, "split", "clamp", "clamp", pad=0)
+    assert job.keep_colour
+    colour = job.images()[0][2]
+    assert colour[0::4] == rgba[0::4] and colour[1::4] == rgba[1::4]
+    uw, uh, out = job.finish(get("lanczos").upscale(job.images(), 2, {}))
+    # Left half clear: its colour is the source's, upscaled, never the edge's.
+    src_g = sum(rgba[(y * w + x) * 4 + 1] for y in range(h) for x in range(w // 2)) / (w * h // 2)
+    out_g = sum(out[(y * uw + x) * 4 + 1] for y in range(uh) for x in range(uw // 4)) / (
+        uw * uh // 4
+    )
+    assert abs(src_g - out_g) < 6
+    # Straight mips: a clear texel's colour counts.
+    tex = bytes((255, 0, 0, 255)) + bytes((0, 255, 0, 0)) * 3
+    _, _, m = mips.down2(2, 2, tex, straight=True)
+    assert m[0:3] == bytes((64, 191, 0))
+
+
+def _left_green(w, h, rgba):
+    """Mean green of the left quarter, all of it under alpha 0."""
+    return sum(rgba[(y * w + x) * 4 + 1] for y in range(h) for x in range(w // 4)) / (w * h // 4)
+
+
+def test_encode_chain_passes_keep_colour_to_the_mips():
+    w, h = 16, 16
+    rgba = _blend_mask(w, h)
+    t = {"mips": "full", "encode": "raw"}
+    for keep in (True, False):
+        levels, payload, *_ = build.encode_chain(w, h, rgba, {"levels": 1}, t, {}, keep)
+        chain = mips.chain(w, h, rgba, "full", 1, keep)
+        assert levels == len(chain) == 5
+        assert payload == b"".join(pack.rgba_to_argb(lv[2]) for lv in chain)
+    straight = build.encode_chain(w, h, rgba, {"levels": 1}, t, {}, True)[1]
+    assert straight != build.encode_chain(w, h, rgba, {"levels": 1}, t, {}, False)[1]
+
+
+def test_bc3_fits_the_kept_colour_in_a_mixed_block():
+    """Half the block clear over green, half opaque red: fitted to the opaque
+    texels alone, the green is lost."""
+    px = bytes((20, 200, 20, 0)) * 8 + bytes((200, 20, 20, 255)) * 8
+    kept = dds.decode_level(b"DXT5", 4, 4, bc3.encode(4, 4, px, keep_colour=True))
+    lost = dds.decode_level(b"DXT5", 4, 4, bc3.encode(4, 4, px))
+    assert kept[1] > 180 and kept[0] < 40
+    assert lost[1] < 40
+    w, h = 16, 16
+    rgba = _blend_mask(w, h)
+    t = {"mips": "none", "encode": "bc3"}
+    _, payload, is_bc3, *_ = build.encode_chain(w, h, rgba, {"levels": 1}, t, {}, True)
+    assert is_bc3 and payload == bc3.encode(w, h, rgba, keep_colour=True)
+
+
+def test_native_alpha_keeps_the_colour_through_the_resample():
+    """An RGBA upscale premultiplies: a clear texel's colour would come back
+    black, so a kept colour goes up apart from its alpha."""
+    w, h = 16, 16
+    rgba = _blend_mask(w, h)
+    job = build.Job(w, h, rgba, 2, 4, "native", "clamp", "clamp", pad=0)
+    assert job.keep_colour and job.alpha_mode == "split"
+    uw, uh, out = job.finish(get("lanczos").upscale(job.images(), 4, {}))
+    assert (uw, uh) == (32, 32)
+    assert abs(_left_green(uw, uh, out) - _left_green(w, h, rgba)) < 8
+    assert out[3::4][0] == 0  # the alpha is still the source's
+
+
+def test_colour_defined_edge_cases():
+    w, h = 8, 8
+    graded = bytearray(noise(w, h))
+    graded[3::4] = bytes(1 + i * 3 for i in range(w * h))
+    assert not alpha.colour_defined(bytes(graded))  # no clear texel
+    assert not alpha.colour_defined(bytes((10, 20, 30, 0)))  # 1x1, all clear
+    assert not alpha.colour_defined(bytes((10, 20, 30, 128)))
+    # DXT1 punch-through: c0 <= c1 is the three-colour mode, index 3 decodes
+    # to transparent black, so a DXT1 cutout's background is always a fill.
+    blocks = b""
+    for c0, c1 in ((0x001F, 0xF800), (0x07E0, 0xFFE0)):
+        blocks += c0.to_bytes(2, "little") + c1.to_bytes(2, "little")
+        blocks += bytes((0x00, 0x44, 0xFF, 0xFF))
+    cut = dds.decode_level(b"DXT1", 8, 4, blocks)
+    assert cut[3::4].count(0) == 16
+    assert not alpha.colour_defined(cut)
+
+
+def test_workers_pass_keep_colour_to_the_encode(monkeypatch):
+    seen = []
+
+    def fake(uw, uh, rgba, e, t, seconds, keep_colour=False):
+        seen.append(keep_colour)
+        return 1, b"", False, False, []
+
+    monkeypatch.setattr(build, "encode_chain", fake)
+    w, h = 16, 16
+    t = {"scale": 2, "alpha": "split", "edges": "clamp", "mips": "none", "encode": "raw"}
+    e = {"hash": "0" * 16, "levels": 1}
+    for rgba, keep in ((_blend_mask(w, h), True), (noise(w, h, opaque=True), False)):
+        build._work((e, t, ("bgra", w, h, pack.rgba_to_argb(rgba)), "lanczos", {}))
+        job = build.Job(w, h, rgba, 2, 2, "split", "clamp", "clamp", pad=0)
+        build._finish_task((job, get("lanczos").upscale(job.images(), 2, {}), e, t))
+        assert seen[-2:] == [keep, keep]
 
 
 def test_edges_wrap_mirror_clamp():

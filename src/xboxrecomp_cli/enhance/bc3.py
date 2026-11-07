@@ -12,9 +12,10 @@ Integer arithmetic only, so two hosts write one pack. Per 4x4 block:
           eight values, the lower index on a tie
   colour  a range fit: the endpoints are opposite corners of the colour
           box of the texels that are not fully transparent (all sixteen if
-          every one is), the corners picked by the sign of each channel's
-          covariance with the widest one, rounded to 5:6:5 and ordered so
-          c0 > c1 (the four-colour mode); each texel takes the
+          every one is, or if the texture keeps the colour under alpha 0,
+          which the game may draw), the corners picked by the sign of each
+          channel's covariance with the widest one, rounded to 5:6:5 and
+          ordered so c0 > c1 (the four-colour mode); each texel takes the
           nearest of the four colours the decoder makes, the lower index on
           a tie
 
@@ -59,9 +60,9 @@ def _alpha_block(alphas):
     return bytes((a0, a1)) + bits.to_bytes(6, "little")
 
 
-def _color_block(px):
+def _color_block(px, keep_colour=False):
     """px: 16 (r, g, b, a). Four-colour mode, which BC3 always uses."""
-    solid = [p for p in px if p[3]] or px
+    solid = px if keep_colour else [p for p in px if p[3]] or px
     hi = [max(p[c] for p in solid) for c in range(3)]
     lo = [min(p[c] for p in solid) for c in range(3)]
     # The box's main diagonal fits colours that rise together; a channel
@@ -102,9 +103,9 @@ def _color_block(px):
     return c0.to_bytes(2, "little") + c1.to_bytes(2, "little") + bits.to_bytes(4, "little")
 
 
-def encode_block(px):
+def encode_block(px, keep_colour=False):
     """16 bytes of BC3 for 16 (r, g, b, a) texels in row order."""
-    return _alpha_block([p[3] for p in px]) + _color_block(px)
+    return _alpha_block([p[3] for p in px]) + _color_block(px, keep_colour)
 
 
 def size(w, h):
@@ -112,7 +113,7 @@ def size(w, h):
     return ((w + 3) // 4) * ((h + 3) // 4) * BLOCK_BYTES
 
 
-def encode(w, h, rgba):
+def encode(w, h, rgba, keep_colour=False):
     """BC3 blocks of a w x h RGBA image (one level), row of blocks by row."""
     if len(rgba) != w * h * 4:
         raise ValueError("%dx%d needs %d RGBA bytes, got %d" % (w, h, w * h * 4, len(rgba)))
@@ -127,5 +128,5 @@ def encode(w, h, rgba):
                 for x in cols:
                     o = (base + x) * 4
                     px.append((rgba[o], rgba[o + 1], rgba[o + 2], rgba[o + 3]))
-            out += encode_block(px)
+            out += encode_block(px, keep_colour)
     return bytes(out)

@@ -49,7 +49,15 @@ class Job:
         self.mode_u, self.mode_v = mode_u, mode_v
         self.cell = cell
         self.opaque = alpha.opaque(rgba)
+        # The colour under alpha 0 is an image the game may draw: kept, never
+        # replaced, and the mips average it straight.
+        self.keep_colour = not self.opaque and alpha.colour_defined(rgba)
         self.alpha_mode = "native" if self.opaque else alpha_mode
+        if self.keep_colour and self.alpha_mode == "native":
+            # Upscaled with its alpha, the colour is premultiplied (resample,
+            # an RGBA model), so a clear texel's turns black: colour and alpha
+            # go apart, as split sends them.
+            self.alpha_mode = "split"
         self.cover = alpha.coverage(rgba) if self.alpha_mode == "binary" else None
         self.pad = edges.PAD if pad is None else pad
         self.seconds = dict.fromkeys(STEPS, 0.0)
@@ -70,7 +78,7 @@ class Job:
         for x, y, w, h in self._tiles():
             t = TIMED()
             tile = edges.crop(self.w, self.h, self.rgba, x, y, w, h)
-            if self.alpha_mode != "native":
+            if self.alpha_mode != "native" and not self.keep_colour:
                 # By the cell: the colour under a clear texel comes from its own
                 # cell, or a kernel carries the neighbour's across the border.
                 tile = alpha.extend_colour(w, h, tile)
@@ -97,7 +105,7 @@ class Job:
             return img[2]
         t = TIMED()
         out = resample(img[0], img[1], img[2], w * self.scale, h * self.scale)
-        if not alpha.opaque(out):
+        if not self.keep_colour and not alpha.opaque(out):
             out = alpha.extend_colour(w * self.scale, h * self.scale, out)
         self.seconds["down-to-scale"] += TIMED() - t
         return out
@@ -181,8 +189,9 @@ def resolve_encode(e, t, rgba):
     return enc, ""
 
 
-def encode_chain(uw, uh, rgba, e, t, seconds):
-    """(levels, payload, bc3, bc1, notes) of an upscaled base."""
+def encode_chain(uw, uh, rgba, e, t, seconds, keep_colour=False):
+    """(levels, payload, bc3, bc1, notes) of an upscaled base; `keep_colour` the
+    job's: straight mips (mips.down2), and BC3 fits the colour under alpha 0."""
     enc, note = resolve_encode(e, t, rgba)
     notes = [note] if note else []
     if enc in ("bc1", "bc3") and (uw % 4 or uh % 4):
@@ -190,11 +199,11 @@ def encode_chain(uw, uh, rgba, e, t, seconds):
         notes.append("%dx%d is not whole blocks, kept raw" % (uw, uh))
         enc = "raw"
     tt = TIMED()
-    levels = mips.chain(uw, uh, rgba, t["mips"], e.get("levels", 1))
+    levels = mips.chain(uw, uh, rgba, t["mips"], e.get("levels", 1), keep_colour)
     seconds["mip chain"] = seconds.get("mip chain", 0.0) + TIMED() - tt
     tt = TIMED()
     if enc == "bc3":
-        payload = b"".join(bc3.encode(*lv) for lv in levels)
+        payload = b"".join(bc3.encode(*lv, keep_colour=keep_colour) for lv in levels)
     elif enc == "bc1":
         payload = b"".join(bc1.encode(*lv) for lv in levels)
     else:
@@ -227,7 +236,7 @@ def _work(task):
     outs = up.upscale(imgs, job.native, params)
     upscale_s = TIMED() - t1
     uw, uh, out = job.finish(outs)
-    done = encode_chain(uw, uh, out, e, t, job.seconds)
+    done = encode_chain(uw, uh, out, e, t, job.seconds, job.keep_colour)
     return (
         e["hash"],
         w,
@@ -246,7 +255,7 @@ def _finish_task(task):
     """A batch backend's result, on through the crop and the encode."""
     job, outs, e, t = task
     uw, uh, out = job.finish(outs)
-    done = encode_chain(uw, uh, out, e, t, job.seconds)
+    done = encode_chain(uw, uh, out, e, t, job.seconds, job.keep_colour)
     return e["hash"], job.w, job.h, uw, uh, done, job.seconds, 0.0, 0.0, resources.self_peak()
 
 

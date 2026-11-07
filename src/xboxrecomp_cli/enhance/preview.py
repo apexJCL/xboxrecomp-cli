@@ -783,6 +783,8 @@ class App:
         if job.cover is not None:
             # The threshold is the texture's, not the window's.
             sub.alpha_mode, sub.cover = job.alpha_mode, job.cover
+        # So is whether the colour under alpha 0 is kept.
+        sub.keep_colour = job.keep_colour
         t0 = time.perf_counter()
         outs = up.upscale(sub.images(), sub.native, params)
         seconds = time.perf_counter() - t0
