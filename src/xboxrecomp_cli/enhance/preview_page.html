@@ -89,7 +89,15 @@ code { background: #2a2e36; padding: 1px 4px; border-radius: 3px; }
       <label>URL <input id="svurl" placeholder="https://host:port" size="34"></label>
       <label>token env <input id="svtoken" placeholder="MY_UPSCALER_TOKEN" size="18"></label>
       <label><input type="checkbox" id="svplain"> allow plain http</label>
+      <label>api <select id="svapi"><option>xbr</option><option>a1111</option><option>comfyui</option></select></label>
+      <label>scales <input id="svscales" placeholder="the service's" size="8"></label>
       <button id="svadd">Add</button> <button id="svtest">Test</button>
+    </div>
+    <div class="row" id="svcomfy" hidden>
+      <label>workflow <input id="svwf" placeholder="/path/to/workflow_api.json" size="34"></label>
+      <label>load node <input id="svload" placeholder="the only LoadImage" size="10"></label>
+      <label>save node <input id="svsave" placeholder="the only SaveImage" size="10"></label>
+      <span class="dim">ComfyUI: the workflow saved with Save (API); scales = the scale its model makes</span>
     </div>
     <div id="svout" class="dim"></div>
   </div>
@@ -266,12 +274,12 @@ function renderUpscalers() {
     const extra = u.flag ? el("span", { class: "warn" }, " " + u.flag) : null;
     t.append(el("tr", {},
       el("td", {}, u.name, extra),
-      el("td", { class: "dim" }, u.source === "config" ? (u.kind + (u.url ? " " + u.url : "")) : u.kind),
+      el("td", { class: "dim" }, u.source === "config" ? (u.kind + (u.api ? " " + u.api : "") + (u.url ? " " + u.url : "")) : u.kind),
       el("td", {}, found, u.why ? el("div", { class: "dim" }, u.why) : null),
       el("td", {}, ver),
       el("td", { class: "dim" }, u.licence || ""),
       el("td", { class: "dim" }, u.homepage || ""),
-      el("td", {}, el("button", { on: { click: () => showParams(u) } }, "settings"))));
+      el("td", {}, el("button", { on: { click: () => { showParams(u); if (u.kind === "service") fillServiceForm(u.name); } } }, "settings"))));
   }
   fillUpscalerChoices();
 }
@@ -294,7 +302,7 @@ function showParams(u) {
       if (v !== undefined) input.value = v;
     } else if (p.type === "ints") {
       input = el("input", { placeholder: p.default.join(", "), size: 24,
-        on: { change: (e) => setKey(T(), ["upscaler", u.name], p.name, e.target.value.trim() === "" ? "" : e.target.value.split(",").map((x) => parseInt(x, 10))) } });
+        on: { change: guard((e) => setKey(T(), ["upscaler", u.name], p.name, e.target.value.trim() === "" ? "" : wholeNumbers(e.target.value, p.name))) } });
       if (v !== undefined) input.value = v.join(", ");
     } else {
       input = el("input", { placeholder: String(p.default), size: 24,
@@ -314,26 +322,62 @@ function showParams(u) {
   box.replaceChildren(...kids);
 }
 
+// api and scales go to the tracked table; the URL, the token's name and the
+// workflow (what runs, on which machine) to the local file.
+const SV_LOCAL = ["url", "token_env", "allow_plain_http", "workflow", "load_node", "save_node"];
 function serviceForm() {
-  return { name: $("svname").value.trim(), url: $("svurl").value.trim(), token_env: $("svtoken").value.trim(),
-           allow_plain_http: $("svplain").checked };
+  const f = { name: $("svname").value.trim(), url: $("svurl").value.trim(), token_env: $("svtoken").value.trim(),
+              allow_plain_http: $("svplain").checked, api: $("svapi").value, scales: null };
+  const sc = $("svscales").value.trim();
+  if (sc) f.scales = wholeNumbers(sc, "scales");
+  const comfy = f.api === "comfyui";
+  f.workflow = comfy ? $("svwf").value.trim() : "";
+  f.load_node = comfy ? $("svload").value.trim() : "";
+  f.save_node = comfy ? $("svsave").value.trim() : "";
+  return f;
 }
+// "2, 4" as [2, 4]; "2x" or "4.5" is refused, not read as 2 and 4.
+function wholeNumbers(text, what) {
+  const parts = text.split(",").map((x) => x.trim());
+  if (parts.some((x) => !/^\d+$/.test(x) || !(parseInt(x, 10) > 0))) throw new Error(what + ": whole numbers, as 2, 4");
+  return parts.map((x) => parseInt(x, 10));
+}
+// Every field, an empty one too: the server clears what is sent empty, so
+// Test tries what Add would write.
+function serviceBody(f) {
+  const b = {};
+  for (const k of ["name", "url", "token_env", "allow_plain_http", "api", "scales", "workflow", "load_node", "save_node"]) b[k] = f[k];
+  return b;
+}
+function fillServiceForm(name) {
+  const t = (T().upscaler || {})[name] || {}, l = (draft.local.upscaler || {})[name] || {};
+  $("svname").value = name;
+  $("svurl").value = l.url || "";
+  $("svtoken").value = l.token_env || "";
+  $("svplain").checked = !!l.allow_plain_http;
+  $("svapi").value = t.api || "xbr";
+  $("svscales").value = (t.scales || []).join(", ");
+  $("svwf").value = l.workflow || "";
+  $("svload").value = l.load_node || "";
+  $("svsave").value = l.save_node || "";
+  $("svcomfy").hidden = $("svapi").value !== "comfyui";
+}
+$("svapi").addEventListener("change", () => { $("svcomfy").hidden = $("svapi").value !== "comfyui"; });
 $("svadd").addEventListener("click", guard(async () => {
   const f = serviceForm();
   if (!f.name || !f.url) throw new Error("a service needs a name and a URL");
-  const t = { url: f.url };
-  if (f.token_env) t.token_env = f.token_env;
-  if (f.allow_plain_http) t.allow_plain_http = true;
+  const b = serviceBody(f);
+  // The form's keys are replaced; others the owner wrote by hand (a model) stay.
+  const t = Object.assign({}, (draft.local.upscaler || {})[f.name]);
+  for (const k of SV_LOCAL) { if (b[k]) t[k] = b[k]; else delete t[k]; }
   table(draft.local, "upscaler")[f.name] = t;
-  changed();
+  setKey(T(), ["upscaler", f.name], "api", b.api === "xbr" ? "" : b.api);
+  setKey(T(), ["upscaler", f.name], "scales", b.scales);
   await loadUpscalers();
-  $("svout").textContent = "added to the draft; Save writes it to " + S.local;
+  $("svout").textContent = "added to the draft; Save writes api and scales to " + S.config + ", the rest to " + S.local;
 }));
 $("svtest").addEventListener("click", guard(async () => {
-  const f = serviceForm();
-  const body = { name: f.name, url: f.url };
-  if (f.token_env) body.token_env = f.token_env;
-  if (f.allow_plain_http) body.allow_plain_http = true;
+  const body = serviceBody(serviceForm());
   $("svout").textContent = "testing…";
   try {
     const r = await api("/api/service/test", body);

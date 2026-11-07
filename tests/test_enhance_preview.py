@@ -15,6 +15,7 @@ import pytest
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from test_cli import fake_tree, write  # noqa: E402
 from test_enhance_build import noise, world_game  # noqa: E402
+from test_enhance_service import WORKFLOW, Fixture, workflow  # noqa: E402
 from test_enhance_textures import dump_texture, inv_args  # noqa: E402
 
 from xboxrecomp_cli.enhance import png, preview, textures, textures_cfg  # noqa: E402
@@ -217,6 +218,102 @@ def test_upscalers_and_service_test(served):
         assert status == 400 and "no http backend" in out["error"]
     status, _, out = call(srv, "POST", "/api/tool/version", {"name": "nope"})
     assert status == 400
+
+
+@pytest.fixture
+def comfy():
+    """A fake ComfyUI on loopback (test_enhance_service's fixture server)."""
+    srv = Fixture()
+    t = threading.Thread(target=srv.serve_forever, daemon=True)
+    t.start()
+    yield srv
+    srv.shutdown()
+    srv.server_close()
+
+
+def test_a_saved_comfyui_service_tests_and_renders(served, comfy, tmp_path):
+    G, srv, app = served
+    if not app.has_http:
+        pytest.skip("no http backend")
+    path = os.path.join(G.root, textures.DEFAULT_CONFIG)
+    # Two load nodes, so load_node must say which.
+    wf = dict(WORKFLOW, **{"5": {"class_type": "LoadImage", "inputs": {"image": "b.png"}}})
+    wf_path = workflow(tmp_path, wf)
+    # As the service form's Add leaves the draft: api and scales tracked, the
+    # rest local.
+    draft = {
+        "tracked": {"upscaler": {"comfy": {"api": "comfyui", "scales": [2]}}},
+        "local": {
+            "upscaler": {
+                "comfy": {
+                    "url": comfy.url,
+                    "workflow": wf_path,
+                    "load_node": "1",
+                    "save_node": "4",
+                },
+                # Plain http off loopback with a token: allowed only by the flag.
+                "far": {
+                    "url": "http://192.0.2.1:9",
+                    "token_env": "XBR_FAR_TOKEN",
+                    "allow_plain_http": True,
+                },
+            }
+        },
+    }
+    status, _, out = call(srv, "POST", "/api/save", {"config": draft})
+    assert status == 200, out
+    tracked = tomllib.loads(open(path, encoding="utf-8").read())
+    assert tracked["upscaler"] == {"comfy": {"api": "comfyui", "scales": [2]}}
+    local = tomllib.loads(open(textures_cfg.local_path_of(path), encoding="utf-8").read())
+    assert local == draft["local"]
+    # Saved, it tests by its name alone.
+    _, _, out = call(srv, "GET", "/api/upscalers")
+    row = next(r for r in out["upscalers"] if r["name"] == "comfy")
+    assert row["kind"] == "service" and row["api"] == "comfyui"
+    status, _, out = call(srv, "POST", "/api/service/test", {"name": "comfy"})
+    assert status == 200, out
+    assert out["info"]["name"] == "comfyui" and out["info"]["scales"] == [2]
+    assert out["info"]["version"] == "0.3.9"
+    # The form's fields go over the saved ones.
+    status, _, out = call(srv, "POST", "/api/service/test", {"name": "comfy", "load_node": "3"})
+    assert status == 400 and "load_node = 3 is not a LoadImage" in out["error"]
+    status, _, out = call(srv, "POST", "/api/service/test", {"name": "comfy", "api": "nope"})
+    assert status == 400 and "api" in out["error"]
+    status, _, out = call(srv, "POST", "/api/service/test", {"name": "comfy", "scales": "2"})
+    assert status == 400 and "scales" in out["error"]
+    # A field sent empty or false clears the saved one, as Add does.
+    status, _, out = call(srv, "POST", "/api/service/test", {"name": "comfy", "api": "xbr"})
+    assert status == 200 and out["info"]["name"] == "fixture", out
+    status, _, out = call(srv, "POST", "/api/service/test", {"name": "comfy", "workflow": ""})
+    assert status == 400 and "needs workflow" in out["error"]
+    status, _, out = call(
+        srv, "POST", "/api/service/test", {"name": "far", "allow_plain_http": False}
+    )
+    assert status == 400 and "allow_plain_http" in out["error"]
+    # A draft before Save: the same fields, all from the form.
+    body = {
+        "name": "fresh",
+        "url": comfy.url,
+        "api": "comfyui",
+        "scales": [2],
+        "workflow": wf_path,
+    }
+    status, _, out = call(srv, "POST", "/api/service/test", body)
+    assert status == 400 and "2 LoadImage nodes: load_node" in out["error"]
+    status, _, out = call(srv, "POST", "/api/service/test", dict(body, load_node="5"))
+    assert status == 200, out
+    # The saved service renders a crop through the server.
+    body = {"hash": TEX, "upscalers": ["comfy"], "scale": 2, "crop": [0, 0, 8, 8]}
+    status, _, out = call(srv, "POST", "/api/render", body)
+    assert status == 200, out
+    r = out["results"][0]
+    assert "error" not in r, r
+    assert (r["w"], r["h"]) == (16, 16) and r["identity"]["api"] == "comfyui"
+    assert any(p.startswith("/prompt") for _, p, _ in comfy.state["seen"])
+    # The workflow is a local key: in the tracked file it is refused.
+    bad = {"upscaler": {"comfy": {"api": "comfyui", "workflow": wf_path}}}
+    status, _, out = call(srv, "POST", "/api/save", {"config": {"tracked": bad, "local": {}}})
+    assert status == 400 and "workflow" in out["error"]
 
 
 @pytest.mark.parametrize("name", [u.name for u in BUILTINS])

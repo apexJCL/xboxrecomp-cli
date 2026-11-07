@@ -76,6 +76,19 @@ RULE_KEY = re.compile(r'[^"\\\x00-\x1f\x7f]{1,200}')
 TOP_EDITABLE = ("render_scale", "preset")
 TABLES_EDITABLE = ("coverage", "budget")
 HTTP_BACKEND = "xboxrecomp_cli.enhance.upscalers.http"
+# The service form's keys. api and scales go to the tracked table; the rest
+# say where the service is and what runs there (a workflow file), so they are
+# the local file's (textures_cfg.LOCAL_KEYS).
+SERVICE_KEYS = (
+    "api",
+    "scales",
+    "url",
+    "token_env",
+    "allow_plain_http",
+    "workflow",
+    "load_node",
+    "save_node",
+)
 
 
 def configure(p):
@@ -544,6 +557,7 @@ class App:
                 "name": name,
                 "kind": "service" if "url" in table else "command",
                 "source": "config",
+                "api": table.get("api", "xbr") if "url" in table else "",
                 "url": table.get("url", ""),
                 "token_env": table.get("token_env", ""),
                 # Whether it is set, never its value.
@@ -588,16 +602,27 @@ class App:
         name = body.get("name", "")
         if not isinstance(name, str) or not NAME.fullmatch(name):
             raise Refused("a service's name: letters, digits, - and _")
-        table = {k: body[k] for k in ("url", "token_env", "allow_plain_http") if k in body}
-        if not isinstance(table.get("url"), str) or not table["url"]:
+        # The form's fields over the saved table, so a saved service tests by
+        # its name. A field sent empty, false or null clears the saved value,
+        # as Add would: Test must try what Save would write.
+        sent = {k: body[k] for k in SERVICE_KEYS if k in body}
+        cleared = [k for k, v in sent.items() if v is None or v is False or v == ""]
+        table = {k: v for k, v in sent.items() if k not in cleared}
+        try:
+            textures_cfg._check_table_numbers("the service", name, table)
+        except textures_cfg.ConfigError as e:
+            raise Refused(str(e)) from e
+        tables = dict(self._saved_tables())
+        tables[name] = dict(tables.get(name, {}), **table)
+        for k in cleared:
+            tables[name].pop(k, None)
+        if not isinstance(tables[name].get("url"), str) or not tables[name]["url"]:
             raise Refused("a service needs its URL")
         if not self.has_http:
             raise Refused(
                 "this CLI has no http backend yet: the service can be saved, and "
                 "tested once a CLI with one runs this page"
             )
-        tables = dict(self._saved_tables())
-        tables[name] = dict(tables.get(name, {}), **table)
         try:
             up = by_name(name, tables)
             info = up.info() if hasattr(up, "info") else up.describe()
