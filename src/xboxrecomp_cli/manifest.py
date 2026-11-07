@@ -1226,8 +1226,8 @@ def _check_wizard(m):
                 errors.append("%s.values: two or more (kind choice)" % name)
             if not isinstance(o["default"], str) or o["default"] not in o["values"]:
                 errors.append("%s.default: one of values" % name)
-            if o["flag"]:
-                errors.append("%s: a flag option is kind bool (set or not)" % name)
+            # A choice may carry a flag: the wizard passes `flag VALUE`, and
+            # the value "off" passes nothing (wizard config checks the values).
         elif o["kind"] == "range":
             errors += _range_errors(name, o)
         else:
@@ -1364,7 +1364,7 @@ def _range_errors(name, o):
     if o["values"]:
         errors.append("%s.values: only for kind choice" % name)
     if o["flag"]:
-        errors.append("%s: a flag option is kind bool (set or not)" % name)
+        errors.append("%s: a flag option is kind bool or choice" % name)
     for k in o.get("labels", {}):
         # The binary compares keys as text with each value's decimal
         # form, so "01" would never match 1.

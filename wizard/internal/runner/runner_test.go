@@ -5,6 +5,7 @@ import (
 	"context"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -275,6 +276,92 @@ func TestStartStreamsAndCancels(t *testing.T) {
 	}
 }
 
+// A held command reads EOF once the wizard is gone, even when the wizard
+// dies without stopping it: a helper process stands in for the wizard,
+// starts the command and exits at once.
+func TestStartHeldEndsWithTheWizard(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("a POSIX shell stands in for the bootstrap")
+	}
+	dir := t.TempDir()
+	mark := filepath.Join(dir, "eof")
+	uv := filepath.Join(dir, "uv")
+	os.WriteFile(uv, []byte("#!/bin/sh\necho ready\ncat >/dev/null\necho eof > \"$HELD_MARK\"\n"), 0o755)
+	cmd := exec.Command(os.Args[0], "-test.run=^TestHeldHelper$")
+	cmd.Env = append(os.Environ(), "HELD_HELPER="+dir, "HELD_MARK="+mark)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("helper: %v\n%s", err, out)
+	}
+	for end := time.Now().Add(10 * time.Second); time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
+		if _, err := os.Stat(mark); err == nil {
+			return
+		}
+	}
+	t.Fatal("the held command outlived the wizard")
+}
+
+// TestHeldHelper is the wizard of TestStartHeldEndsWithTheWizard: it
+// starts the held command, sees it running, and exits without a stop.
+func TestHeldHelper(t *testing.T) {
+	dir := os.Getenv("HELD_HELPER")
+	if dir == "" {
+		t.Skip("run by TestStartHeldEndsWithTheWizard")
+	}
+	r := Runner{UV: filepath.Join(dir, "uv"), Game: dir, Slug: "g", Env: os.Environ()}
+	ready := make(chan struct{}, 1)
+	if _, err := r.StartHeld(context.Background(), nil, func(s string) {
+		if s == "ready" {
+			ready <- struct{}{}
+		}
+	}, "x"); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-ready:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the held command did not start")
+	}
+	if _, err := os.Stat(os.Getenv("HELD_MARK")); err == nil {
+		t.Fatal("the held command read EOF while the wizard runs")
+	}
+	os.Exit(0)
+}
+
+// Kill ends a command that ignores Cancel's SIGINT.
+func TestKillAfterIgnoredCancel(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Cancel is a kill on Windows")
+	}
+	dir := t.TempDir()
+	uv := filepath.Join(dir, "uv")
+	os.WriteFile(uv, []byte("#!/bin/sh\ntrap '' INT\necho ready\nsleep 30\n"), 0o755)
+	r := Runner{UV: uv, Game: dir, Slug: "g", Env: os.Environ()}
+	ready := make(chan struct{}, 1)
+	p, err := r.Start(context.Background(), nil, func(s string) {
+		if s == "ready" {
+			ready <- struct{}{}
+		}
+	}, "x")
+	if err != nil {
+		t.Fatal(err)
+	}
+	<-ready
+	p.Cancel()
+	ended := make(chan struct{})
+	go func() { p.Wait(); close(ended) }()
+	select {
+	case <-ended:
+		t.Fatal("the command did not ignore SIGINT")
+	case <-time.After(300 * time.Millisecond):
+	}
+	p.Kill()
+	select {
+	case <-ended:
+	case <-time.After(10 * time.Second):
+		t.Fatal("Kill did not end the command")
+	}
+}
+
 // TestScanLines: "\r\n" is one end even when a read splits it, a lone "\r"
 // still ends a progress line, and the last line needs no end.
 func TestScanLines(t *testing.T) {
@@ -372,6 +459,32 @@ func TestPlanXbe(t *testing.T) {
 		"sections": [".text", "D3D"], "note": "modded code"}}`))
 	if err != nil || p.XbeRisk() != XbeCode || len(p.Xbe.Sections) != 2 {
 		t.Fatalf("%+v %v", p, err)
+	}
+}
+
+// The plan's textures block and a stage's estimate (D11): absent from an
+// older CLI, parsed when there.
+func TestPlanTextures(t *testing.T) {
+	p, err := ParsePlan([]byte(`{"schema": 1, "stages": [{"stage": "build", "action": "run", "why": []}]}`))
+	if err != nil || p.Textures != nil || p.Stages[0].EstimateS != nil {
+		t.Fatalf("%+v %v", p, err)
+	}
+	p, err = ParsePlan([]byte(`{"schema": 1,
+		"stages": [{"stage": "textures", "action": "run", "why": ["preset all, about 80 MB"], "estimate_s": 240.5}],
+		"bases": [{"tweaks": {"hud_pack": null, "texture_pack": {"sha256": "ab", "scale": 2, "entries": 9}}}],
+		"textures": {"basis": "archives", "config": {"path": "config/enhance-textures.toml", "sha256": "cd"},
+			"presets": {"all": {"estimate_s": 240.5, "mb": 80, "unmeasured": []},
+				"world": {"estimate_s": null, "mb": 60, "unmeasured": ["esrgan"]}}}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	x := p.Textures
+	if x == nil || x.Basis != "archives" || x.Config.Sha256 != "cd" || *x.Presets["all"].EstimateS != 240.5 ||
+		x.Presets["world"].EstimateS != nil || x.Presets["world"].Unmeasured[0] != "esrgan" {
+		t.Fatalf("%+v", x)
+	}
+	if *p.Stages[0].EstimateS != 240.5 || p.Bases[0].Tweaks.TexturePack.Entries != 9 {
+		t.Fatalf("%+v", p)
 	}
 }
 

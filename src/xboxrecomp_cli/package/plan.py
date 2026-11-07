@@ -307,22 +307,96 @@ def textures_row(a, p, preset, timings):
     return True, ""
 
 
-def texture_estimate(preset):
-    """(seconds, MB) the estimate gives a preset, from the inventory if one is
-    there; (0, 0) when there is nothing to read, which only loses the number."""
-    from ..enhance import classes, estimate, inventory
+def _texture_inputs():
+    """(inventory doc or None, the owner's config doc or None, its path):
+    what `enhance textures build` would read, so the plan's figures follow
+    the same config."""
+    from ..enhance import inventory, textures, textures_cfg
 
     G = g()
     try:
         doc = inventory.load(os.path.join(G.dist, "enhance", "inventory.json"))
-        cfg = classes.game_config(G.m)
-        est = estimate.estimate(
-            doc["entries"], preset, {}, cfg, load_timings(G.logs), resources.cores() or 1
-        )
-    except (OSError, ValueError, KeyError):
-        return 0.0, 0.0
+    except (OSError, ValueError):
+        doc = None
+    path = os.path.join(G.root, textures.DEFAULT_CONFIG)
+    try:
+        conf = textures_cfg.load(path).doc if os.path.isfile(path) else None
+    except (OSError, textures_cfg.ConfigError):
+        conf = None
+    return doc, conf, path
+
+
+def _texture_figures(doc, preset, conf, cfg, timings):
+    from ..enhance import estimate
+
+    est = estimate.estimate(
+        doc["entries"], preset, dict(conf or {}), cfg, timings, resources.cores() or 1
+    )
     seconds = sum(r["build_seconds"] for r in est["classes"].values())
-    return seconds, est["total_bytes"] / estimate.MB
+    unmeasured = sorted({u for r in est["classes"].values() for u in r["unmeasured"]})
+    return seconds, est["total_bytes"] / estimate.MB, unmeasured
+
+
+def texture_estimate(preset):
+    """(seconds, MB) the estimate gives a preset, from the inventory if one is
+    there; (0, 0) when there is nothing to read, which only loses the number."""
+    from ..enhance import classes
+
+    G = g()
+    doc, conf, _ = _texture_inputs()
+    try:
+        seconds, mb, _ = _texture_figures(
+            doc, preset, conf, classes.game_config(G.m), load_timings(G.logs)
+        )
+    except Exception:  # noqa: BLE001
+        # A figure is advice: an inventory or config the estimate trips on
+        # loses the number, never the plan.
+        return 0.0, 0.0
+    return seconds, mb
+
+
+def texture_choices():
+    """What the wizard's texture choice shows (D11): each preset's minutes
+    and MB, and what they rest on: no inventory yet ("none"), the archives
+    alone ("archives": no dump seen yet, so world textures are missing) or
+    a dump too; and the owner's config file with its sha256 when there is
+    one. Minutes are None for a preset whose upscalers have no timing here."""
+    from ..enhance import classes, textures
+
+    G = g()
+    doc, conf, path = _texture_inputs()
+    cfg = classes.game_config(G.m)
+    out = {
+        "basis": "none",
+        "presets": {},
+        "config": None,
+    }
+    if os.path.isfile(path):
+        try:
+            sha = host.sha256_path(path)
+        except OSError:
+            sha = None  # unreadable now: the build says why, the plan goes on
+        if sha:
+            out["config"] = {"path": textures.DEFAULT_CONFIG.replace(os.sep, "/"), "sha256": sha}
+    if doc is None:
+        return out
+    out["basis"] = "dump" if doc.get("dumps") else "archives"
+    names = [n for n in classes.PRESETS if n != "hud" or cfg["hud"]]
+    names += sorted(n for n in cfg["presets"] if n not in names)
+    if conf is not None:
+        names.append(classes.CUSTOM)
+    timings = load_timings(G.logs)
+    for n in names:
+        try:
+            seconds, mb, unmeasured = _texture_figures(doc, n, conf, cfg, timings)
+        except Exception:  # noqa: BLE001
+            continue  # not measured, as texture_estimate
+        out["presets"][n] = {
+            "estimate_s": None if unmeasured and not seconds else round(seconds, 1),
+            "mb": round(mb, 1),
+            "unmeasured": unmeasured,
+        }
+    return out
 
 
 def import_needed(st, lib):
@@ -446,6 +520,8 @@ def finish(p, st, target, version, a=None, into=None):
         # asks before building modded code. None without a dump.
         "xbe": getattr(p, "xbe", None),
         "disk": resources.disk_json(disk),
+        # The texture choice's figures (D11), for the wizard's Options page.
+        "textures": texture_choices() if a is not None else None,
     }
 
 

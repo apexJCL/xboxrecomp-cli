@@ -37,6 +37,9 @@ from xboxrecomp_cli.enhance import png as png_mod
 from xboxrecomp_cli.package import incr, tweaks
 
 PACK = "enhance/hud.pack"
+# The fixture stubs package's run plan; this test reads the real one.
+REAL_PACKAGE_PLAN = pkg.package_plan
+
 # test_incremental's fixture, under its own name for pytest.
 game = test_incremental.game
 
@@ -578,3 +581,64 @@ def test_a_texture_pack_replaces_a_base_hud_pack_and_the_plan_says_so(packed):
     assert PACK in [e["path"] for e in patch_doc(G, p)["deleted"]]
     enh = tar_manifest(G.path("dist", p))["enhance"]
     assert enh["texture_pack"]["sha256"] == sha_of(data) and not enh.get("hud_pack")
+
+
+def test_the_plan_gives_the_wizard_each_texture_presets_figures(game, monkeypatch):
+    """D11: the Options page's line per preset. No inventory: nothing
+    measured; an inventory without a dump: from the archives only; the
+    owner's config file named with its sha256, and its custom preset."""
+    from xboxrecomp_cli.enhance import classes, inventory
+    from xboxrecomp_cli.package import plan as plan_mod
+
+    G = game["G"]
+    got = plan_mod.texture_choices()
+    assert got == {"basis": "none", "presets": {}, "config": None}
+    cfg = classes.game_config(G.m)
+    e = {
+        "hash": "00000000000000A1",
+        "status": inventory.JOINED,
+        "origins": [{"source": "media", "name": "w"}],
+        "width": 256,
+        "height": 256,
+        "levels": 1,
+        "format": "DXT1",
+        "texels": 256 * 256,
+        "scenes": {},
+        "uses": 0,
+    }
+    doc = {"schema": inventory.SCHEMA, "sources": ["archive"], "dumps": [], "entries": []}
+    doc["entries"] = [classes.classify(e, cfg)]
+    path = os.path.join(G.dist, "enhance", "inventory.json")
+    write(path, json.dumps(doc))
+    got = plan_mod.texture_choices()
+    assert got["basis"] == "archives" and got["config"] is None
+    assert "hud" not in got["presets"] and classes.CUSTOM not in got["presets"]
+    assert got["presets"]["world"]["mb"] > 0 and got["presets"]["ui"]["mb"] == 0
+    doc["dumps"] = [{"name": "d", "textures": 1}]
+    write(path, json.dumps(doc))
+    conf = os.path.join(G.root, "config", "enhance-textures.toml")
+    write(conf, 'schema = 1\n[class.world]\nscale = 4\nupscaler = "lanczos"\n')
+    got = plan_mod.texture_choices()
+    assert got["basis"] == "dump" and classes.CUSTOM in got["presets"]
+    assert got["config"] == {
+        "path": "config/enhance-textures.toml",
+        "sha256": hashlib.sha256(open(conf, "rb").read()).hexdigest(),
+    }
+    # An estimate that trips loses its figures, and an unreadable config its
+    # line, never the plan.
+    with monkeypatch.context() as m:
+        m.setattr(plan_mod, "_texture_figures", lambda *a: 1 / 0)
+
+        def unreadable(path):
+            raise PermissionError(path)
+
+        m.setattr(plan_mod.host, "sha256_path", unreadable)
+        got = plan_mod.texture_choices()
+        assert got["presets"] == {} and got["config"] is None
+        assert plan_mod.texture_estimate("world") == (0.0, 0.0)
+    # The run's plan line has the stage, before the build, for the wizard's list.
+    p = main.make_parser()[0]
+    a = p.parse_args(["package", "steamos", "--texture-preset", "world", "--no-setup"])
+    a.stale_gen_ok = True
+    names = [n for n, _ in REAL_PACKAGE_PLAN(a)]
+    assert names.index("textures") < names.index("build")

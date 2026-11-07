@@ -112,6 +112,27 @@ The wizard has two paths, chosen on Welcome and kept for the next run:
    data folder plus `config/config.toml`) for the settings the page
    leaves out; when the config has `reads_config` false (a toolkit that
    reads no `config.toml`), it says the game has no settings file instead.
+   A choice whose `flag` is `--texture-preset` (the game's texture
+   presets) gets an estimate under it, from the `textures` figures of
+   `package --plan --json`: minutes and size per preset, "from the
+   archives only" while no runtime dump fed the inventory, the upscalers
+   not timed on this computer yet, or "not measured yet" before the first
+   inventory. *Configure…*, enabled once the checks passed and the game
+   files are chosen (a line says which one it waits for), runs
+   `enhance preview --no-browser --exit-on-stdin-eof` and opens the
+   address it prints in the browser; the session token stays out of the
+   log. When the page writes `config/enhance-textures.toml` in the clone,
+   "Saved:" shows and the estimate is asked again. Leaving Options or
+   closing the wizard stops the page: `/quit` first, so it closes its
+   files, then an interrupt and a kill, each after a grace; a second
+   close waits for the first. The page's stdin is a pipe the wizard holds
+   and never writes, so a wizard that crashes or is force-quit takes the
+   page with it too. A note says the CNN upscalers need a
+   tool the owner installs, while the built-in filters need nothing. A
+   bundle carries one pack, so a preset takes the place of the HUD pack;
+   a note under the HUD option says so. Summary and Build name the preset
+   and the config's sha256 ("the game's defaults" with no config), and
+   the build's checklist shows the textures stage with its estimate.
    *What does the device have now?* (Update only) lists, from
    `package T --full --plan --json`, this computer's install when the
    target is the host's own platform (the plan's `output.installed`,
@@ -134,10 +155,12 @@ The wizard has two paths, chosen on Welcome and kept for the next run:
    target and the folders.
 
    *Changes* (Update only) shows what the chosen build has, and the
-   options that are tweaks (`--hud-pack`): ticked makes a new one;
-   unticked keeps the build's (`--keep-hud-pack`) or leaves none.
+   options that are tweaks (`--hud-pack`, `--texture-preset`): ticked,
+   or a preset chosen, makes a new one; unticked or off keeps the
+   build's (`--keep-hud-pack`, `--keep-texture-pack`) or leaves none.
    "Clear previous tweaks", shown only when the build has one, passes
-   `--clear-hud-pack` and unticks the others. The page asks the plan
+   the clear flag of the build's pack (`--clear-hud-pack`,
+   `--clear-texture-pack`) and unticks the others. The page asks the plan
    without the disc on every change: its `import.needed` decides
    whether the Dump page follows (a failed ask asks for the disc). A
    picked file's tweaks come from that plan's `output.base`, and the

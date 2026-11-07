@@ -436,6 +436,7 @@ Save writes `config/enhance-textures.toml`, editing only the keys that changed s
 | `--inventory FILE`, `--dump DIR` | as `build` |
 | `--port N` | the port (default: a free one) |
 | `--no-browser` | print the URL and open nothing |
+| `--exit-on-stdin-eof` | stop when stdin closes: the wizard holds it open, so the page goes with the wizard even when it crashes |
 
 The page listens on 127.0.0.1 only and takes a token in its URL, which the CLI prints to the terminal and writes nowhere. It refuses another host or origin and any POST that is not JSON. The page drops the token from the address bar once it has read it; to reload, open the printed URL again. Treat that URL like a shell: the page runs your local upscalers, templates included, so whoever has the token can run them. It shows your game's textures: keep it on this machine.
 

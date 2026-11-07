@@ -176,6 +176,10 @@ func TestRefusals(t *testing.T) {
 		{"link no text", "hint link", func(m map[string]any) {
 			m["options"].([]any)[2].(map[string]any)["hint_link"] = map[string]any{"text": " ", "url": "https://fonts.example/f"}
 		}},
+		{"range flag", "a bool or a choice", func(m map[string]any) {
+			o := m["options"].([]any)[0].(map[string]any)
+			o["config"], o["flag"] = "", "--scale"
+		}},
 		{"range min above max", "min below max", func(m map[string]any) {
 			o := m["options"].([]any)[0].(map[string]any)
 			o["min"], o["max"] = 5, 1

@@ -25,6 +25,7 @@ import math
 import os
 import re
 import secrets
+import sys
 import threading
 import time
 import tomllib
@@ -90,6 +91,11 @@ def configure(p):
     p.add_argument("--port", type=int, default=0, help="the port (default: a free one)")
     p.add_argument(
         "--no-browser", action="store_true", help="print the URL and open nothing (the wizard)"
+    )
+    p.add_argument(
+        "--exit-on-stdin-eof",
+        action="store_true",
+        help="stop when stdin closes (the wizard holds it open while it runs)",
     )
 
 
@@ -1122,6 +1128,16 @@ def _watch_parent(server, ppid):
             return
 
 
+def _watch_stdin(server, stream):
+    """The wizard holds this stdin open and never writes it: EOF means the
+    wizard is gone, however it ended. The parent check cannot see that,
+    since the parent is the uv the bootstrap runs, not the wizard."""
+    while stream.read(65536):
+        pass
+    if not server.done.is_set():
+        server.shutdown()
+
+
 def run(a):
     G = host.g()
     config = a.config or os.path.join(G.root, textures.DEFAULT_CONFIG)
@@ -1139,6 +1155,8 @@ def run(a):
         raise CliError("preview: %s" % e) from e
     server.done = threading.Event()
     threading.Thread(target=_watch_parent, args=(server, os.getppid()), daemon=True).start()
+    if a.exit_on_stdin_eof:
+        threading.Thread(target=_watch_stdin, args=(server, sys.stdin.buffer), daemon=True).start()
     # The URL holds the token: it goes to this terminal, never to a file.
     print("preview: %s" % server.url, flush=True)
     host.say("made from your game files: it stays on this machine. Ctrl-C or Quit stops it")

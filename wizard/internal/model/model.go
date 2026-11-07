@@ -43,8 +43,12 @@ type Tweak struct {
 }
 
 var Tweaks = map[string]Tweak{
-	"--hud-pack": {Plan: "hud_pack", Keep: "--keep-hud-pack", Clear: "--clear-hud-pack"},
+	"--hud-pack":       {Plan: "hud_pack", Keep: "--keep-hud-pack", Clear: "--clear-hud-pack"},
+	"--texture-preset": {Plan: "texture_pack", Keep: "--keep-texture-pack", Clear: "--clear-texture-pack"},
 }
+
+// Off is the value of a flag choice that passes no flag.
+const Off = "off"
 
 type State struct {
 	Cfg *gamecfg.Config
@@ -158,12 +162,18 @@ func (s *State) Set(key, v string) error {
 	return nil
 }
 
-// Flags are the flag options' arguments, in the config's order. On
-// Update a tweak is one of three (D3): Clear removes it, a ticked box
-// makes it again, and a base that carries it keeps it; a base without it
-// and an unticked box pass nothing.
+// Flags are the flag options' arguments, in the config's order: a ticked
+// box's switch, a choice's flag and value (Off passes nothing). On Update
+// a tweak is one of three (D3): Clear removes it, a ticked box or a chosen
+// value makes it again, and a base that carries it keeps it; a base
+// without it and an unticked box pass nothing. A bundle carries one pack,
+// and package refuses two pack flags, so one made pack passes (Making)
+// and the base's other kind is neither kept nor cleared: the new pack
+// takes its place.
 func (s *State) Flags() []string {
 	var out []string
+	making := s.Making()
+	cleared := false
 	for _, o := range s.Cfg.Options {
 		if o.Flag == "" {
 			continue
@@ -171,14 +181,74 @@ func (s *State) Flags() []string {
 		t, tweak := Tweaks[o.Flag]
 		switch {
 		case s.Update() && tweak && s.Clear:
-			out = append(out, t.Clear)
-		case s.values[o.Key] == "true":
+			if !cleared && s.clears(o.Flag) {
+				out = append(out, t.Clear)
+				cleared = true
+			}
+		case s.on(o) && (!tweak || o.Flag == making):
 			out = append(out, o.Flag)
-		case s.Update() && tweak && s.BaseHas[t.Plan]:
+			if o.Kind == "choice" {
+				out = append(out, s.values[o.Key])
+			}
+		case s.Update() && tweak && making == "" && s.BaseHas[t.Plan]:
 			out = append(out, t.Keep)
 		}
 	}
 	return out
+}
+
+// on says a flag option passes its flag: a ticked box, a choice not Off.
+func (s *State) on(o gamecfg.Option) bool {
+	v := s.values[o.Key]
+	if o.Kind == "choice" {
+		return v != Off
+	}
+	return v == "true"
+}
+
+// Making is the pack flag the build passes ("" for none): the texture
+// preset when one is chosen, which covers the HUD's textures too, else
+// the first other pack option that is on.
+func (s *State) Making() string {
+	first := ""
+	for _, o := range s.Cfg.Options {
+		if _, tweak := Tweaks[o.Flag]; !tweak || !s.on(o) {
+			continue
+		}
+		if o.Flag == "--texture-preset" {
+			return o.Flag
+		}
+		if first == "" {
+			first = o.Flag
+		}
+	}
+	return first
+}
+
+// Replaced says the option is a pack the build does not make although
+// it is on: another pack option takes its place (Making).
+func (s *State) Replaced(key string) bool {
+	o, ok := s.option(key)
+	if !ok {
+		return false
+	}
+	_, tweak := Tweaks[o.Flag]
+	return tweak && s.on(o) && s.Making() != o.Flag
+}
+
+// clears says the Clear goes to this pack flag's kind: the base's pack,
+// or the first pack option when the base carries none it knows.
+func (s *State) clears(flag string) bool {
+	known := false
+	for _, o := range s.Cfg.Options {
+		if t, tweak := Tweaks[o.Flag]; tweak && s.BaseHas[t.Plan] {
+			if o.Flag == flag {
+				return true
+			}
+			known = true
+		}
+	}
+	return !known
 }
 
 // Seed is the config.toml the installers copy in on a first install: the

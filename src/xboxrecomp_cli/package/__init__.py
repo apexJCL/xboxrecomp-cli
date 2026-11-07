@@ -951,6 +951,11 @@ def package_plan(a, imp=None):
             why = pipeline.gen_stale_reasons()
             if why:
                 plan.append(("generate", ", ".join(why)))
+    if getattr(a, "texture_preset", None) is not None:
+        # Before the build: a row of its own, since a whole-game pack takes
+        # minutes (D11); the wizard shows it with --plan's estimate.
+        plan.append(("textures", "preset %s" % a.texture_preset))
+    if not a.no_build:
         plan.append(("build", os.path.basename(build_mod.pkg_build_dir(build_target(a.target)))))
     plan.append(("package", a.target))
     return plan
@@ -1575,6 +1580,7 @@ def package(a):
     if remake:
         hud_pack = tweaks.remake(st, base, getattr(a, "jobs", 0))
     if getattr(a, "texture_preset", None) is not None:
+        host.mark("textures")
         hud_pack = build_texture_preset(a)
     os.makedirs(a.out, exist_ok=True)
     stage, payload, version, overrides, exe = stage_payload(a.target, a, lib, seed, hud_pack)

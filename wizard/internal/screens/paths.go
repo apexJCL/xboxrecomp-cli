@@ -246,18 +246,40 @@ func sizedAbout(n int64) string {
 
 // tweaksText is a build's tweaks as the player reads them.
 func tweaksText(t runner.PlanTweaks) string {
-	if t.HudPack == nil {
+	key, pack := basePack(t)
+	if pack == nil {
 		return hasNoTweaks
 	}
-	s := tweakTexts["hud_pack"].name
-	if t.HudPack.Scale > 0 {
-		s += fmt.Sprintf(", %dx", t.HudPack.Scale)
+	s := tweakTexts[key].name
+	if pack.Scale > 0 {
+		s += fmt.Sprintf(", %dx", pack.Scale)
 	}
 	return s
 }
 
+// basePack is the build's pack and its plan key; a bundle carries one.
+func basePack(t runner.PlanTweaks) (string, *runner.PlanPack) {
+	switch {
+	case t.TexturePack != nil:
+		return "texture_pack", t.TexturePack
+	case t.HudPack != nil:
+		return "hud_pack", t.HudPack
+	}
+	return "", nil
+}
+
 func baseHas(t runner.PlanTweaks) map[string]bool {
-	return map[string]bool{"hud_pack": t.HudPack != nil}
+	return map[string]bool{"hud_pack": t.HudPack != nil, "texture_pack": t.TexturePack != nil}
+}
+
+// hasPack says the base carries a pack of either kind.
+func (w *Wizard) hasPack() bool {
+	for _, on := range w.st.BaseHas {
+		if on {
+			return true
+		}
+	}
+	return false
 }
 
 var sharePct = regexp.MustCompile(`would be (\d+%)`)
@@ -331,7 +353,7 @@ func (w *Wizard) chooseBase(r baseRow) {
 // resetChanges drops what the Changes page knew of the last build picked.
 func (w *Wizard) resetChanges() {
 	w.st.NeedDisc, w.changesPlan = false, nil
-	if !w.st.BaseHas["hud_pack"] {
+	if !w.hasPack() {
 		w.st.Clear = false
 	}
 }
@@ -510,12 +532,11 @@ func (w *Wizard) fillChanges() {
 	var items []fyne.CanvasObject
 	if b != nil {
 		now := hasNoTweaks
-		if h := b.Tweaks.HudPack; h != nil {
-			now = fmt.Sprintf("%s (%dx, %d entries)", tweakTexts["hud_pack"].name, h.Scale, h.Entries)
+		if key, h := basePack(b.Tweaks); h != nil {
+			now = fmt.Sprintf("%s (%dx, %d entries)", tweakTexts[key].name, h.Scale, h.Entries)
 		}
 		items = append(items, para(fmt.Sprintf(changesNow, now)))
 	}
-	has := w.st.BaseHas["hud_pack"]
 	for _, o := range w.opt.Cfg.Options {
 		t, ok := model.Tweaks[o.Flag]
 		tt, words := tweakTexts[t.Plan]
@@ -523,10 +544,11 @@ func (w *Wizard) fillChanges() {
 			continue
 		}
 		hint := hintText("")
-		c := widget.NewCheck(o.Label, nil)
 		show := func() {
 			switch {
-			case c.Checked:
+			case w.st.Replaced(o.Key):
+				hint.SetText(texReplaced)
+			case w.st.Value(o.Key) != model.Off && w.st.Value(o.Key) != "false" && !w.st.Clear:
 				hint.SetText(tt.made)
 			case w.st.BaseHas[t.Plan]:
 				hint.SetText(tt.keeps)
@@ -534,21 +556,48 @@ func (w *Wizard) fillChanges() {
 				hint.SetText(tt.none)
 			}
 		}
-		c.SetChecked(w.st.Value(o.Key) == "true" && !w.st.Clear)
-		c.OnChanged = func(on bool) {
-			if err := w.st.Set(o.Key, fmt.Sprint(on)); err != nil {
+		set := func(v string) {
+			if err := w.st.Set(o.Key, v); err != nil {
 				w.Logf("option %s: %v", o.Key, err)
 			}
-			show()
+			w.fillChanges() // another pack's line may change with it
 			w.askChanges()
 		}
+		var ctl fyne.Disableable
+		if o.Kind == "choice" {
+			// A preset is a value of its own: Off, or one of the game's.
+			// The list shows the values as the Options page words them.
+			shown := make([]string, len(o.Values))
+			for i, v := range o.Values {
+				shown[i] = optionText(o, v)
+			}
+			sel := widget.NewSelect(shown, nil)
+			v := w.st.Value(o.Key)
+			if w.st.Clear {
+				v = model.Off
+			}
+			sel.SetSelected(optionText(o, v))
+			sel.OnChanged = func(s string) {
+				if i := slices.Index(shown, s); i >= 0 && o.Values[i] != w.st.Value(o.Key) {
+					set(o.Values[i])
+				}
+			}
+			ctl = sel
+			items = append(items, widget.NewLabel(o.Label), sel)
+		} else {
+			c := widget.NewCheck(o.Label, nil)
+			c.SetChecked(w.st.Value(o.Key) == "true" && !w.st.Clear)
+			c.OnChanged = func(on bool) { set(fmt.Sprint(on)) }
+			ctl = c
+			items = append(items, c)
+		}
 		if w.st.Clear {
-			c.Disable()
+			ctl.Disable()
 		}
 		show()
-		items = append(items, c, under(hint))
+		items = append(items, under(hint))
 	}
-	if has {
+	if key, _ := w.baseKind(); key != "" {
 		clear := widget.NewCheck(changesClear, nil)
 		clear.SetChecked(w.st.Clear)
 		clear.OnChanged = func(on bool) {
@@ -556,12 +605,17 @@ func (w *Wizard) fillChanges() {
 			// A new tweak replaces the old one anyway: Clear stands alone.
 			for _, o := range w.opt.Cfg.Options {
 				if _, ok := model.Tweaks[o.Flag]; ok && on {
-					w.st.Set(o.Key, "false")
+					off := "false"
+					if o.Kind == "choice" {
+						off = model.Off
+					}
+					w.st.Set(o.Key, off)
 				}
 			}
+			w.fillChanges()
 			w.askChanges()
 		}
-		items = append(items, clear, under(hintText(tweakTexts["hud_pack"].clear)))
+		items = append(items, clear, under(hintText(tweakTexts[key].clear)))
 	}
 	if p := ConfigPath(w.opt.Cfg, w.hereTarget()); p != "" && w.opt.Cfg.ReadsConfig() {
 		items = append(items, para(fmt.Sprintf(changesConfig, p)))
@@ -596,11 +650,22 @@ func (w *Wizard) overrideNote(p *runner.Plan) string {
 		return ""
 	}
 	for _, f := range w.st.Flags() {
-		if f == "--hud-pack" || f == "--keep-hud-pack" {
+		switch f {
+		case "--hud-pack", "--keep-hud-pack", texFlag, "--keep-texture-pack":
 			return changesStatic
 		}
 	}
 	return ""
+}
+
+// baseKind is the plan key of the pack the base carries, "" for none.
+func (w *Wizard) baseKind() (string, bool) {
+	for _, k := range []string{"texture_pack", "hud_pack"} {
+		if w.st.BaseHas[k] {
+			return k, true
+		}
+	}
+	return "", false
 }
 
 // --- the Summary's update lines
@@ -667,15 +732,17 @@ func removedGameFiles(bases ...*runner.PlanBase) int {
 // tweakChanges are what the update keeps and changes of the device's
 // tweaks, in the player's words.
 func (w *Wizard) tweakChanges() (keeps, changes string) {
-	tt := tweakTexts["hud_pack"]
 	for _, f := range w.st.Flags() {
-		switch f {
-		case "--keep-hud-pack":
-			keeps = tt.name
-		case "--hud-pack":
-			changes = "a new " + strings.ToLower(tt.name)
-		case "--clear-hud-pack":
-			changes = tt.removes
+		for flag, t := range model.Tweaks {
+			tt := tweakTexts[t.Plan]
+			switch f {
+			case t.Keep:
+				keeps = tt.name
+			case flag:
+				changes = tt.renew
+			case t.Clear:
+				changes = tt.removes
+			}
 		}
 	}
 	return keeps, changes

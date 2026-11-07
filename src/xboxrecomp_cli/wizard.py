@@ -118,30 +118,60 @@ def _choice_value(raw, like):
     raise ValueError("a %s key is not offered" % type(like).__name__)
 
 
-def package_flags():
+def package_flags(valued=False):
     """The long options `package` takes that switch something on with no
-    value of the wizard's (store_true, or an optional value with a const)."""
+    value of the wizard's (store_true, or an optional value with a const);
+    with valued, those that take one value instead (a choice option's)."""
     from . import main
 
     p = argparse.ArgumentParser()
     main._cfg_package(p)
     out = set()
     for a in p._actions:
-        if isinstance(a, argparse._StoreTrueAction) or (a.nargs == "?" and a.const is not None):
+        switch = isinstance(a, argparse._StoreTrueAction) or (
+            a.nargs == "?" and a.const is not None
+        )
+        takes = isinstance(a, argparse._StoreAction) and a.nargs is None
+        if takes if valued else switch:
             out.update(o for o in a.option_strings if o.startswith("--"))
     return out
+
+
+# The value of a choice option that passes no flag.
+OFF = "off"
+
+
+def _preset_errors(name, o, m):
+    """--texture-preset's values against the tag's own presets: what
+    `enhance textures build` would refuse fails here, before a player picks it."""
+    from .enhance import classes
+
+    cfg = classes.game_config(m)
+    known = set(classes.PRESETS) | set(cfg["presets"]) | {classes.CUSTOM}
+    errors = []
+    for v in o["values"]:
+        if v == OFF:
+            continue
+        if v not in known:
+            errors.append(
+                "%s.values: preset %s is not one of %s" % (name, v, ", ".join(sorted(known)))
+            )
+        elif v == "hud" and not cfg["hud"]:
+            errors.append("%s.values: preset hud needs [enhance.hud]" % name)
+    return errors
 
 
 # What a flag option may never be: the wizard sets these itself.
 WIZARD_OWN_FLAGS = {"--dump", "--plain", "--seed-config", "--out", "--replace", "--verbose"}
 
 
-def problems(m, read, flags):
+def problems(m, read, flags, valued=frozenset()):
     """[wizard]'s file rules against the tree read() sees: the icon, when
     set, a PNG or an SVG,
     each config key in the defaults file with the option's default as its
-    value, each flag one package accepts. Returns (errors, options with
-    their TOML literals)."""
+    value, each flag one package accepts (flags the switches, valued those
+    taking a value: a choice's), a texture preset's values the tag's
+    presets. Returns (errors, options with their TOML literals)."""
     w = m["wizard"]
     errors = []
     icon = read(w["icon"]) if w["icon"] else b""
@@ -167,6 +197,11 @@ def problems(m, read, flags):
         if o["flag"]:
             if o["flag"] in WIZARD_OWN_FLAGS:
                 errors.append("%s.flag: %s is the wizard's own" % (name, o["flag"]))
+            elif o["kind"] == "choice":
+                if o["flag"] not in valued:
+                    errors.append("%s.flag: package takes no %s VALUE" % (name, o["flag"]))
+                elif o["flag"] == "--texture-preset":
+                    errors += _preset_errors(name, o, m)
             elif o["flag"] not in flags:
                 errors.append("%s.flag: package takes no %s switch" % (name, o["flag"]))
         elif defaults is not None:
@@ -256,7 +291,7 @@ def resolve(G, tag="", dev=False):
     m = manifest.parse_text(text.decode("utf-8"), "%s:%s" % (rel["tag"] or ".", manifest.FILE))
     if "wizard" not in m:
         raise CliError("%s's game.toml has no [wizard] table" % rel["tag"])
-    errors, options = problems(m, read, package_flags())
+    errors, options = problems(m, read, package_flags(), package_flags(valued=True))
     if errors:
         raise CliError("game.toml [wizard]:\n  " + "\n  ".join(errors))
     reads = reads_config(m, options)

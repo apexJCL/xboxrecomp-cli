@@ -211,3 +211,74 @@ func TestTargets(t *testing.T) {
 		t.Errorf("an update builds %q", b)
 	}
 }
+
+// withTextures is the sample with a texture preset choice after its options.
+func withTextures(t *testing.T) *gamecfg.Config {
+	c := sample(t)
+	c.Options = append(c.Options, gamecfg.Option{Key: "texture_pack", Label: "Textures", Kind: "choice",
+		Values: []string{"off", "ui", "all"}, Default: "off", Flag: "--texture-preset"})
+	if err := c.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	return c
+}
+
+// A choice with a flag passes `flag VALUE`, "off" nothing; it is a pack,
+// so it takes the HUD pack's place (package refuses two) and an update
+// keeps, clears or remakes it as it does the HUD pack (D11).
+func TestTexturePreset(t *testing.T) {
+	cases := []struct {
+		name     string
+		hud, tex string
+		update   bool
+		has      string // the base's pack, by plan key
+		clr      bool
+		steps    []string
+		replaced bool
+	}{
+		{"off", "false", "off", false, "", false,
+			[]string{"package macos --dump /d --out /o --full --plain"}, false},
+		{"a preset", "false", "all", false, "", false,
+			[]string{"package macos --dump /d --texture-preset all --out /o --full --plain"}, false},
+		{"the preset wins over the HUD pack", "true", "ui", false, "", false,
+			[]string{"package macos --dump /d --texture-preset ui --out /o --full --plain"}, true},
+		{"the HUD pack alone", "true", "off", false, "", false,
+			[]string{"import /d", "enhance hud", "package macos --dump /d --hud-pack --out /o --full --plain"}, false},
+		{"update keeps the base's", "false", "off", true, "texture_pack", false,
+			[]string{"package macos --keep-texture-pack --patch-from P --plain"}, false},
+		{"update remakes it", "false", "all", true, "texture_pack", false,
+			[]string{"package macos --texture-preset all --patch-from P --plain"}, false},
+		{"a preset replaces the base's HUD pack", "false", "ui", true, "hud_pack", false,
+			[]string{"package macos --texture-preset ui --patch-from P --plain"}, false},
+		{"clear goes to the base's kind", "false", "all", true, "texture_pack", true,
+			[]string{"package macos --clear-texture-pack --patch-from P --plain"}, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			s := New(withTextures(t), "macos")
+			s.Dump = "/d"
+			out := "/o"
+			if tc.update {
+				s.Path, s.PatchFrom, out = PathUpdate, "P", ""
+				s.BaseHas = map[string]bool{tc.has: true}
+				s.Clear = tc.clr
+			}
+			if err := s.Set("hud_pack", tc.hud); err != nil {
+				t.Fatal(err)
+			}
+			if err := s.Set("texture_pack", tc.tex); err != nil {
+				t.Fatal(err)
+			}
+			var got []string
+			for _, st := range s.Steps("", out) {
+				got = append(got, strings.Join(st, " "))
+			}
+			if !reflect.DeepEqual(got, tc.steps) {
+				t.Fatalf("steps %q, want %q", got, tc.steps)
+			}
+			if r := s.Replaced("hud_pack"); r != tc.replaced {
+				t.Errorf("hud_pack replaced %v, want %v", r, tc.replaced)
+			}
+		})
+	}
+}

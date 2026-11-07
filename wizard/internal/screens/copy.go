@@ -265,6 +265,31 @@ const (
 	optionFontFound = "%s is installed."
 )
 
+// The texture choice (D11): its estimate line, the Configure button and
+// the lines around it.
+const (
+	texAsking      = "Estimate: counting the textures…"
+	texNoEstimate  = "Estimate: the checks have not run yet."
+	texNotMeasured = "Estimate: not measured yet. The build counts the textures first."
+	texArchives    = "From the archives only: textures the game makes while it runs are not counted yet."
+	texValue       = "%s: about %s, %s"
+	texValueNoTime = "%s: time not measured yet, %s"
+	texUnmeasured  = "Not timed on this computer yet: %s."
+	texMinutes     = "%d min"
+	texUnderMinute = "under a minute"
+	texConfigure   = "Configure…"
+	texNeedChecks  = "Configure opens once the checks have passed."
+	texNeedDump    = "Configure needs your game files: choose them on the Your game page."
+	texStarting    = "Starting the texture page…"
+	texOpened      = "The texture page is open in your browser. It stops when you leave this page."
+	texFailed      = "The texture page did not start. The wizard's log says why."
+	texSaved       = "Saved: %s"
+	texNote        = "Upscalers that use a neural network (CNN) need a tool you install yourself; the built-in filters need nothing."
+	texReplaced    = "The texture preset replaces the HUD pack: a build carries one pack, so this one is not made while a preset is chosen."
+	texSummary     = "Textures: %s, with %s (sha256 %s)"
+	texSummaryStd  = "Textures: %s, with the game's defaults"
+)
+
 // Summary.
 const (
 	titleSummary     = "Summary"
@@ -327,6 +352,7 @@ const (
 var partNames = map[string]string{
 	"import":      "Copy your game files",
 	"enhance hud": "Redraw the HUD and menus",
+	"textures":    "Sharpen the textures",
 	"plan":        "Build the game",
 	"setup":       "Get the tools",
 	"generate":    "Translate the game's code",
@@ -476,9 +502,9 @@ const (
 
 // Tweak words by the plan's key: the name on the device, what ticking
 // the box does, and what leaving it does when the device has the tweak
-// or not, and what Clear does (D9).
+// or not, what Clear does (D9), and what a new one is called.
 type tweakText struct {
-	name, made, keeps, none, clear, removes string
+	name, made, keeps, none, clear, removes, renew string
 }
 
 var tweakTexts = map[string]tweakText{
@@ -489,6 +515,16 @@ var tweakTexts = map[string]tweakText{
 		none:    "Unticked: no sharper HUD.",
 		clear:   "Removes the sharper HUD from the device's build.",
 		removes: "removes the sharper HUD",
+		renew:   "a new sharper HUD",
+	},
+	"texture_pack": {
+		name:    "Sharper textures",
+		made:    "New sharper textures are made from your game files and replace the device's.",
+		keeps:   "Off: the device's sharper textures stay as they are.",
+		none:    "Off: no sharper textures.",
+		clear:   "Removes the sharper textures from the device's build.",
+		removes: "removes the sharper textures",
+		renew:   "new sharper textures",
 	},
 }
 

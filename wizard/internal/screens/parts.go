@@ -32,6 +32,7 @@ const (
 var partIcons = map[string]string{
 	"import":      "download",
 	"enhance hud": "photo",
+	"textures":    "photo",
 	"setup":       "settings",
 	"generate":    "code",
 	"build":       "hammer",
@@ -157,6 +158,9 @@ type partsView struct {
 	open  map[string]bool
 	// copyPart is every line part i kept, for Copy.
 	copyPart func(i int) string
+	// notes are said after a waiting or running part's status, by the
+	// CLI's name: the textures stage's estimate, which can be minutes.
+	notes map[string]string
 }
 
 type partRow struct {
@@ -332,7 +336,11 @@ func (r *partRow) update(v *partsView, p runner.Part, final bool, now time.Time)
 	if r.fresh || p.State != r.shown {
 		r.setState(p.State)
 	}
-	r.status.SetText(partStatus(p, final, now))
+	status := partStatus(p, final, now)
+	if n := v.notes[p.Name]; n != "" && (p.State == runner.PartWorking || p.State == runner.PartPending && !final) {
+		status += buildSep + n
+	}
+	r.status.SetText(status)
 	if p.State == runner.PartWorking {
 		r.bar.Show()
 		if p.Pct >= 0 {

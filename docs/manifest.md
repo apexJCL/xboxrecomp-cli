@@ -373,10 +373,14 @@ clone before `package` runs.
 | `step` | `1` | `range` only: 1 or more, dividing `max - min`. |
 | `labels` | none | `range` only: a table from a value (as a string) to what it means, shown beside the slider at that value: `labels = { "1" = "640×480, as on the Xbox", "6" = "about 4K" }`. Every key is a value of the range, written plainly (`"1"`, not `"01"`). |
 | `config` | `""` | A dotted key of `<package.content>/config.default.toml` (`render.scale`): the choice goes in the seed config.toml (`package --seed-config`). The default must equal that file's value; a choice's values must read as its type, and a range's key must be a whole number there. |
-| `flag` | `""` | A switch of `package` (`--hud-pack`), passed when the box is ticked. Only `kind = "bool"`. |
+| `flag` | `""` | An option of `package`. `kind = "bool"`: a switch (`--hud-pack`), passed when the box is ticked. `kind = "choice"`: an option taking a value (`--texture-preset`), passed as `flag VALUE`; the value `off` passes nothing. Not for `range`. |
 
 Each option has exactly one of `config` and `flag`. `wizard config` checks
-the icon, the config keys and the flags against the tag's tree.
+the icon, the config keys and the flags against the tag's tree; a
+`--texture-preset` choice's values (other than `off`) must be presets the
+tag's `game.toml` has (`hud` needs `[enhance.hud]`), as
+`enhance textures build` would refuse them. CLI v0.21.0 and earlier
+refuse `flag` on a choice.
 
 `[[wizard.credit]]`: the game's own open-source credits
 ([wizard.md](wizard.md#credits)). Entries with `own = true` (the game's

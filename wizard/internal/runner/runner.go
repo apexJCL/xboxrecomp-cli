@@ -277,12 +277,39 @@ type Proc struct {
 // Start runs args with stdout and stderr merged into lines (a line ends
 // at \n or \r, so a tool's in-place counter still shows).
 func (r Runner) Start(ctx context.Context, extraEnv []string, lines func(string), args ...string) (*Proc, error) {
+	return r.start(ctx, extraEnv, lines, false, args...)
+}
+
+// StartHeld is Start for a command that must not outlive the wizard: its
+// stdin is a pipe the wizard holds and never writes, so the command reads
+// EOF when the wizard ends, however it ends (a crash or a force-quit runs
+// no stop). The bootstrap's uv and the CLI under it share that stdin, which
+// a watch on the parent process cannot see past (the parent is uv).
+func (r Runner) StartHeld(ctx context.Context, extraEnv []string, lines func(string), args ...string) (*Proc, error) {
+	return r.start(ctx, extraEnv, lines, true, args...)
+}
+
+func (r Runner) start(ctx context.Context, extraEnv []string, lines func(string), held bool, args ...string) (*Proc, error) {
 	cmd := r.cmd(ctx, args...)
 	cmd.Env = append(append([]string{}, r.Env...), extraEnv...)
 	cmd.Cancel = func() error { return interrupt(cmd) }
 	pr, pw := io.Pipe()
 	cmd.Stdout, cmd.Stderr = pw, pw
+	var hold *os.File
+	if held {
+		in, out, err := os.Pipe()
+		if err != nil {
+			return nil, err
+		}
+		// Only the read end goes to the child; the write end is close-on-exec,
+		// so no other child keeps the pipe open past the wizard.
+		cmd.Stdin, hold = in, out
+		defer in.Close()
+	}
 	if err := cmd.Start(); err != nil {
+		if hold != nil {
+			hold.Close()
+		}
 		return nil, err
 	}
 	p := &Proc{cmd: cmd, done: make(chan error, 1)}
@@ -299,6 +326,9 @@ func (r Runner) Start(ctx context.Context, extraEnv []string, lines func(string)
 	}()
 	go func() {
 		err := cmd.Wait()
+		if hold != nil {
+			hold.Close()
+		}
 		pw.Close()
 		<-read
 		p.done <- err
@@ -339,6 +369,10 @@ func (p *Proc) Wait() error {
 // Cancel stops the command and its children: SIGINT to the process group
 // (the CLI cleans up as on Ctrl+C), the process tree on Windows.
 func (p *Proc) Cancel() error { return interrupt(p.cmd) }
+
+// Kill ends the command and its children at once, for one that ignored
+// Cancel: SIGKILL to the process group (Cancel is a kill on Windows already).
+func (p *Proc) Kill() error { return kill(p.cmd) }
 
 // SlugOf reads [game] slug from a developer's game.toml: the bootstrap's
 // name. One plain string, as the bootstrap reads [cli]; the CLI reads the
@@ -421,6 +455,34 @@ type Plan struct {
 	// Disk is what the run writes per volume (D9); empty when the plan
 	// could not count it.
 	Disk []PlanDisk `json:"disk"`
+	// Textures are the texture choice's figures (D11); nil from an older CLI.
+	Textures *PlanTextures `json:"textures"`
+}
+
+// PlanTextures is what the Options page says under the texture choice:
+// Basis is "none" before the first inventory, "archives" when no runtime
+// dump fed it (the figures miss what only a dump sees), else "dump";
+// Presets are each preset's figures; Config is the owner's
+// config/enhance-textures.toml, nil while there is none.
+type PlanTextures struct {
+	Basis   string                `json:"basis"`
+	Presets map[string]PlanPreset `json:"presets"`
+	Config  *PlanTexConfig        `json:"config"`
+}
+
+// PlanPreset is one preset's estimate: seconds (nil when none of its
+// upscalers has a timing on this computer), the pack's MB, and the
+// upscalers not timed yet.
+type PlanPreset struct {
+	EstimateS  *float64 `json:"estimate_s"`
+	MB         float64  `json:"mb"`
+	Unmeasured []string `json:"unmeasured"`
+}
+
+// PlanTexConfig is the texture config file, by its clone-relative path.
+type PlanTexConfig struct {
+	Path   string `json:"path"`
+	Sha256 string `json:"sha256"`
 }
 
 // PlanDisk is one volume of the plan's disk needs: its first path, the
@@ -488,6 +550,9 @@ type PlanStage struct {
 	Stage  string   `json:"stage"`
 	Action string   `json:"action"`
 	Why    []string `json:"why"`
+	// EstimateS is the stage's time from this computer's timings, nil
+	// when it has none.
+	EstimateS *float64 `json:"estimate_s"`
 }
 
 // PlanBase is a version an update can start from (D2): a bundle this
@@ -548,10 +613,11 @@ const (
 
 // PlanTweaks are a base's tweaks; nil is none.
 type PlanTweaks struct {
-	HudPack *PlanPack `json:"hud_pack"`
+	HudPack     *PlanPack `json:"hud_pack"`
+	TexturePack *PlanPack `json:"texture_pack"`
 }
 
-// PlanPack is a base's HUD pack.
+// PlanPack is a base's HUD or texture pack.
 type PlanPack struct {
 	Sha256  string `json:"sha256"`
 	Scale   int    `json:"scale"`

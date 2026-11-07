@@ -29,3 +29,6 @@ func interrupt(cmd *exec.Cmd) error {
 	k.SysProcAttr = &syscall.SysProcAttr{CreationFlags: createNoWindow}
 	return k.Run()
 }
+
+// kill is interrupt: taskkill /F already ends the tree at once.
+func kill(cmd *exec.Cmd) error { return interrupt(cmd) }

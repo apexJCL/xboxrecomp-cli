@@ -98,6 +98,8 @@ type page struct {
 	title string
 	obj   fyne.CanvasObject
 	enter func()
+	// leave runs when another page shows: what the page started stops.
+	leave func()
 	ready func() bool
 	next  string
 }
@@ -179,6 +181,21 @@ type Wizard struct {
 	fonts     []*fontLines
 	fontRun   int
 	fontCheck func(runner.Runner) (*runner.Font, error)
+	// the texture choice (textures.go): tex its lines, texRun counts
+	// estimate asks, texReplaced the notes under the pack options a preset
+	// takes the place of; preview is the running texture page, which
+	// previewStart starts and previewQuit stops, previewGrace the wait
+	// before each harder stop and previewPoll the saved file's check (the
+	// tests replace them); closing is set while a close waits for the page.
+	tex          *texLines
+	texRun       int
+	texReplaced  map[string]*quietText
+	preview      *preview
+	previewStart func(runner.Runner, func(string)) (previewProc, error)
+	previewQuit  func(string) error
+	previewGrace time.Duration
+	previewPoll  time.Duration
+	closing      bool
 	// openLink opens a hint link; async runs the font check off the UI
 	// thread. The tests replace both.
 	openLink    func(string)
@@ -220,6 +237,9 @@ type Wizard struct {
 	buildLog *logPane
 	bar      *thinBar
 	overall  *quietText
+	// buildTex names the texture preset and config the build makes the
+	// pack with; hidden without a preset.
+	buildTex *quietText
 	// buildStart and buildEnd are the build's clock, on the UI thread.
 	buildStart, buildEnd time.Time
 	// parts is the build's checklist, fed from the build's goroutine
@@ -292,6 +312,8 @@ func New(a fyne.App, opt Options) *Wizard {
 	w.openLink = w.openURL
 	w.async = func(f func()) { go f() }
 	w.fontCheck = w.askFont
+	w.previewStart, w.previewQuit = startPreview, quitPreview
+	w.previewGrace, w.previewPoll = 3*time.Second, time.Second
 	w.planAsk = w.planOf
 	w.treeSize = hostinfo.TreeSize
 	w.cleanRun = w.clean
@@ -539,6 +561,9 @@ func (w *Wizard) show(i int) {
 	if i < 0 || i >= len(w.pages) {
 		return
 	}
+	if p := w.pages[w.cur]; w.cur != i && p.leave != nil {
+		p.leave()
+	}
 	w.render(i)
 	if p := w.pages[i]; p.enter != nil {
 		p.enter()
@@ -628,6 +653,23 @@ func xbeQuestion(p *runner.Plan) (title, text string) {
 }
 
 func (w *Wizard) onClose() {
+	// The texture page goes with the wizard. Its stdin closing would stop it
+	// too, but /quit lets it close its files first. A second close while it
+	// stops waits for the first, which closes the window once it is gone.
+	if gone := w.stopPreview(); gone != nil {
+		w.closing = true
+		go func() {
+			<-gone
+			fyne.Do(func() {
+				w.closing = false
+				w.onClose()
+			})
+		}()
+		return
+	}
+	if w.closing {
+		return
+	}
 	if !w.building {
 		w.win.Close()
 		return
@@ -1350,6 +1392,8 @@ func (w *Wizard) targetRadio(t string) *widget.RadioGroup {
 
 func (w *Wizard) optionsPage() *page {
 	var items []fyne.CanvasObject
+	w.texReplaced = map[string]*quietText{}
+	tex := slices.ContainsFunc(w.opt.Cfg.Options, func(o gamecfg.Option) bool { return o.Flag == texFlag })
 	for _, o := range w.opt.Cfg.Options {
 		objs, sync := w.optionControl(o)
 		items = append(items, objs...)
@@ -1361,6 +1405,17 @@ func (w *Wizard) optionsPage() *page {
 		if font != nil {
 			w.fonts = append(w.fonts, font)
 		}
+		_, pack := model.Tweaks[o.Flag]
+		switch {
+		case o.Flag == texFlag && w.tex == nil:
+			w.tex = w.texControls(o)
+			items = append(items, w.tex.box)
+		case pack && tex && o.Flag != texFlag:
+			r := hintText(texReplaced)
+			r.Hide()
+			w.texReplaced[o.Key] = r
+			items = append(items, r)
+		}
 	}
 	if len(items) == 0 {
 		items = append(items, para(optionsNone))
@@ -1370,7 +1425,8 @@ func (w *Wizard) optionsPage() *page {
 	w.optionsNote = newQuiet("", fyne.TextAlignLeading, fyne.TextStyle{})
 	w.optionsNote.Wrapping = fyne.TextWrapBreak
 	return &page{title: titleOptions, obj: container.NewBorder(nil, w.optionsNote, nil, nil,
-		container.NewVScroll(container.NewVBox(items...))), enter: w.fillOptions}
+		container.NewVScroll(container.NewVBox(items...))), enter: w.fillOptions,
+		leave: func() { w.stopPreview() }}
 }
 
 // optionControl is one option's control: a checkbox for a bool, radio
@@ -1387,6 +1443,7 @@ func (w *Wizard) optionControl(o gamecfg.Option) (objs []fyne.CanvasObject, sync
 		if err := w.st.Set(o.Key, v); err != nil {
 			w.errorBox(fmt.Errorf("option %s: %w", o.Key, err)) // errorBox logs it
 		}
+		w.showReplaced()
 	}
 	switch o.Kind {
 	case "bool":
@@ -1529,6 +1586,8 @@ func (w *Wizard) fillOptions() {
 		sync()
 	}
 	w.checkFont()
+	w.showReplaced()
+	w.fillTextures()
 	if !w.opt.Cfg.ReadsConfig() {
 		// Pointing at config.toml would send the player to a file this
 		// build never reads.
@@ -1727,7 +1786,10 @@ func (w *Wizard) buildPage() *page {
 	w.buildParts = newPartsView(w.partLines)
 	// The bar is thinner than the button: centred beside it.
 	bar := container.NewVBox(layout.NewSpacer(), w.bar, layout.NewSpacer())
-	top := container.NewVBox(para(buildIntro), w.overall, container.NewBorder(nil, nil, nil, w.cancelBtn, bar))
+	w.buildTex = newQuiet("", fyne.TextAlignLeading, fyne.TextStyle{})
+	w.buildTex.Wrapping = fyne.TextWrapWord
+	w.buildTex.Hide()
+	top := container.NewVBox(para(buildIntro), w.buildTex, w.overall, container.NewBorder(nil, nil, nil, w.cancelBtn, bar))
 	// The parts scroll between the bar and the Details pane, which holds
 	// every line of the build together.
 	obj := container.NewBorder(top, w.buildLog.obj, nil, nil, container.NewVScroll(w.buildParts.box))
@@ -1879,6 +1941,15 @@ func (w *Wizard) startBuild() {
 	w.partsMu.Unlock()
 	w.buildParts.reset()
 	w.doneParts.reset()
+	// The Summary's plan is this build's: the preset, its config and the
+	// stage's estimate as the player read them there.
+	if t := w.texSummaryText(w.plan); t != "" {
+		w.buildTex.SetText(t)
+		w.buildTex.Show()
+	} else {
+		w.buildTex.Hide()
+	}
+	w.buildParts.notes = map[string]string{"textures": texStageNote(w.plan)}
 	w.buildStart, w.buildEnd = time.Now(), time.Time{}
 	w.flushParts()
 	done := make(chan struct{})

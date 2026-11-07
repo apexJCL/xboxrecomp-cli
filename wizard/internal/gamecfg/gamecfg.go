@@ -332,8 +332,10 @@ func (c *Config) Validate() error {
 		if (o.Config == "") == (o.Flag == "") {
 			bad("%s: needs exactly one of config and flag", where)
 		}
-		if o.Flag != "" && (!flagRE.MatchString(o.Flag) || o.Kind != "bool") {
-			bad("%s: a flag option is a bool with a --name flag", where)
+		// A bool's flag is a switch; a choice's takes its value ("off"
+		// passes nothing).
+		if o.Flag != "" && (!flagRE.MatchString(o.Flag) || o.Kind != "bool" && o.Kind != "choice") {
+			bad("%s: a flag option is a bool or a choice with a --name flag", where)
 		}
 		if o.Kind != "range" && (o.Min != nil || o.Max != nil || o.Step != 0 || len(o.Labels) > 0) {
 			bad("%s: min, max, step and labels are only for a range", where)

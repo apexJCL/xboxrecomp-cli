@@ -154,5 +154,10 @@
     "package": 536970923
    }
   }
- ]
+ ],
+ "textures": {
+  "basis": "none",
+  "presets": {},
+  "config": null
+ }
 }

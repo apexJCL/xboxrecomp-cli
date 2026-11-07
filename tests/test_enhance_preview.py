@@ -470,6 +470,23 @@ def test_the_server_goes_with_its_parent(served, monkeypatch):
     assert not w.is_alive() and not srv.thread.is_alive()
 
 
+def test_the_server_goes_when_stdin_closes(served):
+    _, srv, _ = served
+    srv.done = threading.Event()
+    r, w = os.pipe()
+    stream = os.fdopen(r, "rb", buffering=0)
+    watch = threading.Thread(target=preview._watch_stdin, args=(srv, stream), daemon=True)
+    watch.start()
+    os.write(w, b"ignored")
+    watch.join(0.3)
+    assert watch.is_alive() and srv.thread.is_alive()
+    os.close(w)
+    watch.join(10)
+    srv.thread.join(10)
+    stream.close()
+    assert not watch.is_alive() and not srv.thread.is_alive()
+
+
 def test_the_parent_check_sees_its_own_parent():
     assert preview._parent_alive(os.getppid())
     assert not preview._parent_alive(-12345 if os.name != "nt" else 0)

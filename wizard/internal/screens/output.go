@@ -167,6 +167,9 @@ func (w *Wizard) showPlans(ps []*runner.Plan) {
 	if line := xbeSummary(p); line != "" {
 		items = append(items, para(line))
 	}
+	if line := w.texSummaryText(p); line != "" {
+		items = append(items, para(line))
+	}
 	w.summaryPlan.Objects = items
 	w.summaryPlan.Refresh()
 	w.refreshNav()

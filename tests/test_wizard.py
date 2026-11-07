@@ -698,6 +698,45 @@ def test_config_flags(wgame):
             wizard.resolve(G, dev=True)
 
 
+TEXTURES = """
+[[wizard.option]]
+key = "texture_pack"
+label = "Sharper textures"
+kind = "choice"
+values = ["off", "ui", "world", "all"]
+default = "off"
+flag = "--texture-preset"
+"""
+
+
+def test_config_choice_flag(wgame):
+    """A choice may carry a flag that takes a value; a texture preset's
+    values are the tag's presets ("off" passes nothing)."""
+    assert "--texture-preset" in wizard.package_flags(valued=True)
+    assert "--texture-preset" not in wizard.package_flags()
+    toml = os.path.join(wgame.root, "game.toml")
+    write(toml, base_text() + WIZARD + TEXTURES)
+    cfg, _ = wizard.resolve(manifest.load(wgame.root), dev=True)
+    o = cfg["options"][-1]
+    assert o["flag"] == "--texture-preset" and o["values"][0] == "off"
+    for values, error in (
+        ('["off", "sharp"]', "preset sharp is not one of"),
+        ('["off", "hud"]', r"preset hud needs \[enhance.hud\]"),
+    ):
+        write(
+            toml, base_text() + WIZARD + TEXTURES.replace('["off", "ui", "world", "all"]', values)
+        )
+        with pytest.raises(CliError, match=error):
+            wizard.resolve(manifest.load(wgame.root), dev=True)
+    # A switch is no choice's flag, and a choice's is no switch.
+    write(toml, base_text() + WIZARD + TEXTURES.replace("--texture-preset", "--hud-pack"))
+    with pytest.raises(CliError, match="package takes no --hud-pack VALUE"):
+        wizard.resolve(manifest.load(wgame.root), dev=True)
+    write(toml, (base_text() + WIZARD).replace('flag = "--hud-pack"', 'flag = "--texture-preset"'))
+    with pytest.raises(CliError, match="package takes no --texture-preset switch"):
+        wizard.resolve(manifest.load(wgame.root), dev=True)
+
+
 def test_config_without_table(d):
     root = os.path.join(d, "g")
     write(os.path.join(root, "game.toml"), base_text())
