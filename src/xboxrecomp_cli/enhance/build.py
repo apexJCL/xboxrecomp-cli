@@ -15,11 +15,12 @@ import fnmatch
 import hashlib
 import json
 import os
+import struct
 import time
 
 from .. import buildstate, host, resources
 from ..host import CliError
-from . import alpha, bc1, bc3, classes, dds, edges, estimate, mips, pack, xpr
+from . import alpha, bc1, bc3, classes, dds, edges, estimate, inventory, mips, pack, raw, tga, xpr
 from .sources import SourceError
 from .upscalers import UpscalerError, by_name, get
 from .upscalers.builtin import resample
@@ -214,12 +215,16 @@ def encode_chain(uw, uh, rgba, e, t, seconds, keep_colour=False):
 
 
 def decode_source(src):
-    """(w, h, rgba) of a task's source: DXT blocks or a dump's BGRA, decoded in
-    the worker, since a game's are a third of the parent's time otherwise."""
+    """(w, h, rgba) of a task's source: DXT blocks, uncompressed texels or a
+    dump's BGRA, decoded in the worker, since a game's are a third of the
+    parent's time otherwise."""
     kind = src[0]
     if kind == "dxt":
         _, fourcc, w, h, data = src
         return w, h, dds.decode_level(fourcc, w, h, data)
+    if kind == "raw":
+        _, fmt, w, h, data, swizzled, palette = src
+        return w, h, raw.decode_level(fmt, w, h, data, swizzled, palette)
     _, w, h, bgra = src
     return w, h, pack.rgba_to_argb(bgra)
 
@@ -259,25 +264,83 @@ def _finish_task(task):
     return e["hash"], job.w, job.h, uw, uh, done, job.seconds, 0.0, 0.0, resources.self_peak()
 
 
+class Row:
+    """One texture a file holds: `fmt` the guest's format name, `data` level
+    0 onwards as the file has it, `swizzled` whether that is the guest's
+    layout already (XPR0) or rows (DDS, TGA), `colors` a P8 file's map."""
+
+    __slots__ = ("width", "height", "fmt", "data", "swizzled", "colors")
+
+    def __init__(self, width, height, fmt, data, swizzled=False, colors=None):
+        self.width = width
+        self.height = height
+        self.fmt = fmt
+        self.data = data
+        self.swizzled = swizzled
+        self.colors = colors
+
+    def source(self, key=None):
+        """The task's source tuple for level 0, or None when nothing here
+        decodes it. `key`: the palette entry the load made transparent."""
+        w, h = self.width, self.height
+        if self.fmt.encode() in dds.BLOCK_BYTES:
+            n = dds.BLOCK_BYTES[self.fmt.encode()] * ((w + 3) // 4) * ((h + 3) // 4)
+            return ("dxt", self.fmt.encode(), w, h, self.data[:n])
+        bpp = raw.bytes_per_texel(self.fmt)
+        if not bpp or (self.fmt == "P8" and self.colors is None):
+            return None
+        palette = tga.keyed(self.colors, key) if self.colors is not None else None
+        data = self.data[: w * h * bpp]
+        return ("raw", self.fmt, w, h, data, self.swizzled, palette)
+
+
+def _dds_row(data):
+    d = dds.parse(data)
+    if d.dxt:
+        return Row(d.width, d.height, d.fourcc.decode(), d.data)
+    fmt, _ = inventory.dds_format(data)
+    return Row(d.width, d.height, fmt or "", d.data) if fmt else None
+
+
+def _xpr_row(d):
+    return Row(d.width, d.height, d.fourcc.decode(), d.data, swizzled=not d.dxt)
+
+
 def name_rows(data, path):
-    """[(name, Dds)] the file holds that the build knows how to decode; the same
-    names the inventory gave them."""
+    """[(name, Row)] of the textures the file holds; the same names the
+    inventory gave them."""
     if xpr.is_mix(data):
         rows = xpr.parse_mix(data, raw=True)
-        return [(path + "/" + sub.lower() if sub else path, d) for sub, d, _ in rows if d]
+        return [(path + "/" + sub.lower() if sub else path, _xpr_row(d)) for sub, d, _ in rows if d]
     if data[:4] == xpr.XPR_MAGIC:
         rows = [("#%d" % i,) + r for i, r in enumerate(xpr.parse_xpr(data, 0, raw=True))]
-        return [(path + "/" + sub, d) for sub, d, _ in rows if d]
+        return [(path + "/" + sub, _xpr_row(d)) for sub, d, _ in rows if d]
     if data[:4] == dds.MAGIC:
-        return [(path, dds.parse(data))]
+        row = _dds_row(data)
+        return [(path, row)] if row else []
+    if path.endswith(".tga"):
+        try:
+            t = tga.parse_indexed(data)
+        except tga.TgaError:
+            return []
+        return [(path, Row(t.width, t.height, "P8", t.indices, colors=t.colors))]
     return []
+
+
+def _key_of(e, source, name):
+    """The palette key of the entry's origin in this file, if it has one."""
+    for o in e.get("origins", ()):
+        if o["source"] == source and o["name"] == name:
+            return o.get("key")
+    return None
 
 
 def sources_of(picked, feeders, dumps):
     """Yields (entry, treatment, source) per picked entry, and then
-    (entry, treatment, None) for what nothing can decode. DXT from the feeder
-    first, the very blocks the hash is over, as `enhance hud` reads them; a
-    format with no decoder here, or an entry only a dump holds, from the dump."""
+    (entry, treatment, None) for what nothing can decode. A feeder's texels
+    first, the very bytes the hash is over (DXT as `enhance hud` reads them,
+    uncompressed and P8 through raw.py, which decodes as the runtime does); an
+    entry only a dump holds, or a format with no decoder here, from the dump."""
     todo = dict(picked)
     by_origin = collections.defaultdict(list)
     for h, (e, _t) in picked.items():
@@ -290,16 +353,20 @@ def sources_of(picked, feeders, dumps):
         for path, data in f.items():
             try:
                 rows = name_rows(data, path)
-            except (dds.DdsError, xpr.XprError, ValueError):
+            except (dds.DdsError, xpr.XprError, struct.error, ValueError):
                 continue
-            for name, d in rows:
+            for name, row in rows:
                 for h in by_origin.get((f.name, name), ()):
                     pair = todo.get(h)
-                    if pair is None or not d.dxt:
+                    if pair is None:
                         continue
+                    src = row.source(_key_of(pair[0], f.name, name))
+                    if src is None:
+                        continue
+                    # The worker decodes it later, so an entry these texels
+                    # fail to decode then is not retried from a dump.
                     del todo[h]
-                    n = dds.BLOCK_BYTES[d.fourcc] * ((d.width + 3) // 4) * ((d.height + 3) // 4)
-                    yield (*pair, ("dxt", d.fourcc, d.width, d.height, d.data[:n]))
+                    yield (*pair, src)
     for h in sorted(todo):
         e, t = todo[h]
         tex = dump_of(h, dumps)
@@ -560,8 +627,11 @@ class Build:
     the order they finish; pack.write puts them in hash order, so the bytes do
     not depend on the job count."""
 
-    def __init__(self, picked, config, cfg, feeders, dumps, spill, jobs, font=None, ups=None):
+    def __init__(
+        self, picked, config, cfg, feeders, dumps, spill, jobs, font=None, ups=None, each_note=False
+    ):
         self.config = config
+        self.each_note = each_note
         self.cfg = cfg
         self.feeders = feeders
         self.dumps = dumps
@@ -595,8 +665,11 @@ class Build:
         e, t = self.by_hash[h]
         label = e["origins"][0]["name"] if e.get("origins") else h
         for n in notes:
-            self.notes[n.split(":", 1)[0] if "whole" not in n else "not whole blocks"] += 1
-            host.say("%s: %s" % (label, n))
+            # One count per kind of note: a game has dozens of each, and the
+            # names are for whoever asks (--notes).
+            self.notes[n if "whole" not in n else "not whole blocks, kept raw"] += 1
+            if self.each_note:
+                host.say("%s: %s" % (label, n))
         entry = pack.PackEntry(
             int(h, 16),
             uw,

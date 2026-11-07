@@ -14,7 +14,10 @@ generated levels: a file with one level stays one level. The runtime hashes
 only the levels it binds (it clamps to MAX_LOD + 1, and a no-mips run drops the
 chain), so a mipped file has one hash per level prefix and the inventory keeps
 those the dump confirms. A palettized texture folds the palette the frame
-bound into its hash, so only the dump can name it.
+bound into its hash: a colour-mapped TGA is hashed with its own map (tga.py),
+and that names a dumped texture only when the game bound that palette, the
+origin's `key` saying which entry its load made transparent. Every other
+palette only the dump knows.
 
 Where the load changes the bytes, the file's hash is a guess: `not seen` proves
 nothing and an entry built on it would never match. A DXT file whose sides are
@@ -36,7 +39,7 @@ import json
 import os
 import struct
 
-from . import classes, dds, edges, swizzle, texhash, traced, xpr
+from . import classes, dds, edges, swizzle, texhash, tga, traced, xpr
 from .sources import DumpSource, HookArchive, IpkSource, LooseSource, SourceError
 from .sources.dump import hash_text
 
@@ -96,7 +99,7 @@ class Candidate:
     `note` saying why when this feeder cannot reproduce the guest's bytes."""
 
     __slots__ = ("source", "name", "entry", "width", "height", "levels", "format", "layout")
-    __slots__ += ("hashes", "note", "guess", "probe", "top")
+    __slots__ += ("hashes", "note", "guess", "probe", "top", "palettes")
 
     def __init__(self, source, name, entry=""):
         self.source = source
@@ -114,6 +117,9 @@ class Candidate:
         self.guess = False
         self.probe = None
         self.top = None
+        # A P8 file's [(key, hash)], one per palette its load may give it:
+        # a dump has to confirm one, so `hashes` stays empty (tga.py).
+        self.palettes = []
 
 
 def _prefix_hashes(data, extents):
@@ -196,6 +202,28 @@ def from_dds(c, data, reencodes=False):
         guest.append(swizzle.swizzle(d.data[off : off + n], w, h, bpp))
         off += n
     c.hashes = _prefix_hashes(b"".join(guest), [len(g) for g in guest])
+
+
+def from_tga(c, data):
+    """A colour-mapped TGA's P8 hashes, one per palette tga.keys tries; any
+    other TGA only with its size and why it has no hash."""
+    if len(data) >= 16:
+        c.width, c.height = struct.unpack_from("<HH", data, 12)
+    try:
+        t = tga.parse_indexed(data)
+    except tga.TgaError as e:
+        c.note = str(e)
+        return
+    c.format, c.layout = "P8", "swizzled"
+    if not swizzle.is_pow2(t.width) or not swizzle.is_pow2(t.height):
+        c.note = "%dx%d is not a power of two: the game resizes it on load" % (t.width, t.height)
+        return
+    h = texhash.tex_hash(swizzle.swizzle(t.indices, t.width, t.height, 1))
+    for key in tga.keys(t):
+        pal = texhash.tex_hash(tga.guest_palette(tga.keyed(t.colors, key)))
+        # nv2a_stage_hash: the palette's hash folded in, times 31.
+        c.palettes.append((key, hash_text(h ^ (pal * 31 & texhash.MASK))))
+    c.note = "a P8 TGA no dump confirms: the game may give it another palette"
 
 
 def _probe(data, sizes, ext):
@@ -308,9 +336,7 @@ def candidates(source, name, data, reencodes=False):
             return [c]
         if name.endswith(".tga"):
             c = Candidate(source, name)
-            c.note = "a TGA: the format it loads as is the game's choice"
-            if len(data) >= 17:
-                c.width, c.height = struct.unpack_from("<HH", data, 12)
+            from_tga(c, data)
             return [c]
     except (dds.DdsError, xpr.XprError, struct.error, ValueError) as e:
         c = Candidate(source, name)
@@ -452,6 +478,20 @@ def join(cands, dumps):
     rest = []
     guesses = []
     for c in cands:
+        if c.palettes:
+            # A map whose last entry is transparent already keys to the same
+            # palette: one origin per hash, the unkeyed one (listed first).
+            hit = {}
+            for k, h in c.palettes:
+                if h in dumped:
+                    hit.setdefault(h, k)
+            for h, k in hit.items():
+                e = entries[h]
+                e["status"] = JOINED
+                e["origins"].append(dict(_origin(c), key=k) if k is not None else _origin(c))
+            if not hit:
+                unhashed.append(c)
+            continue
         if not c.hashes:
             unhashed.append(c)
             continue

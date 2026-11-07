@@ -621,6 +621,7 @@ def build_texture_preset(a):
         language=[],
         font=None,
         list=False,
+        notes=False,
         jobs=getattr(a, "jobs", 0) or 0,
         ignore_disk_space=getattr(a, "ignore_disk_space", False),
     )

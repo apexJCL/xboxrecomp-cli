@@ -158,6 +158,11 @@ def configure(p):
         action="store_true",
         help="print each entry's class, rule and reason; build nothing",
     )
+    b.add_argument(
+        "--notes",
+        action="store_true",
+        help="name each texture an encode note is about, not only how many",
+    )
     resources.add_jobs(b, "textures at once (default: as many as the free memory and cores allow)")
     resources.add_flag(b)
     c = sub.add_parser(
@@ -657,7 +662,9 @@ def run_build(a):
     )
     for line in build.notes_of(picked, ups):
         host.say("  " + line)
-    made = build.Build(picked, config, cfg, feeders, dumps, spill, jobs, font, ups)
+    made = build.Build(
+        picked, config, cfg, feeders, dumps, spill, jobs, font, ups, each_note=a.notes
+    )
     try:
         made.run()
         spill.close()
@@ -722,7 +729,7 @@ def run_build(a):
         )
     )
     for n, c in sorted(made.notes.items()):
-        host.say("  %d: %s" % (c, n))
+        host.say("  %d: %s%s" % (c, n, "" if a.notes else " (--notes names them)"))
     if defaulted:
         host.say("  %d: world textures no dump recorded a mode for, padded as wrap" % defaulted)
     budget = config.get("budget", {}).get("pack_mb", 0)

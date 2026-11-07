@@ -6,6 +6,7 @@ import json
 import os
 import random
 import shutil
+import struct
 import subprocess
 import sys
 import tomllib
@@ -23,12 +24,15 @@ from xboxrecomp_cli.enhance import (
     edges,
     estimate,
     hud,
+    inventory,
     mips,
     pack,
     png,
     scaler,
+    swizzle,
     textures,
     textures_cfg,
+    tga,
 )
 from xboxrecomp_cli.enhance.upscalers import BUILTINS, Upscaler, UpscalerError, command, get
 from xboxrecomp_cli.enhance.upscalers.builtin import kernel, resample
@@ -425,8 +429,16 @@ def test_v2_path_bytes_unchanged_by_the_new_argument(tmp_path):
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from test_cli import A, fake_tree, raises, write  # noqa: E402
-from test_enhance import dds_file, dxt1_blocks, hud_args, hud_game, ttf, write_archive  # noqa: E402
-from test_enhance_textures import dump_texture, game_with, inv_args  # noqa: E402
+from test_enhance import dds_file, dxt1_blocks, hud_args, hud_game, mix_file, ttf, write_archive  # noqa: E402
+from test_enhance_raw import p8_hash, palette32, tga_file  # noqa: E402
+from test_enhance_textures import (  # noqa: E402
+    A4R4G4B4,
+    A8R8G8B8,
+    dump_texture,
+    game_with,
+    inv_args,
+    raw_dds,
+)
 
 
 def build_args(**kw):
@@ -443,6 +455,7 @@ def build_args(**kw):
                 language=[],
                 font=None,
                 list=False,
+                notes=False,
                 jobs=1,
                 ignore_disk_space=False,
             ),
@@ -606,6 +619,145 @@ def test_an_entry_only_a_dump_holds_is_built_from_it(d, capsys):
         # A BGRA dump comes through as its red, 30 in five bits.
         assert flags & pack.FLAG_BC1 and payload[1] >> 3 == 4
         capsys.readouterr()
+
+
+def raw_game(d, dumped=()):
+    """An archive of a red A4R4G4B4 DDS no dump saw, a blue P8 TGA (index 1
+    everywhere, entry 31 keyed) and a TGA that is no P8; `dumped` the sidecars
+    of the TGA's hash with the key the load used, texels in no dump."""
+    G = game_with(WORLD_TOML)
+    colors = [(0, 0, 255) if i == 1 else c[:3] for i, c in enumerate(palette32())]
+    pal = tga_file(16, 16, b"\1" * 256, colors)
+    true = struct.pack("<BBBHHBHHHHBB", 0, 0, 2, 0, 0, 0, 0, 0, 4, 4, 32, 8) + bytes(64)
+    write_archive(
+        G.game_files,
+        "media",
+        [
+            ("world\\red.dds", raw_dds(16, 16, b"\x00\xff" * 256, *A4R4G4B4), False),
+            ("world\\pal.tga", pal, False),
+            ("world\\true.tga", true, False),
+        ],
+    )
+    dumpd = os.path.join(d, "dump")
+    t = tga.parse_indexed(pal)
+    for key in dumped:
+        dump_texture(dumpd, p8_hash(t, key), 16, 16, "P8")
+    return G, [dumpd] if dumped else [], t
+
+
+def test_uncompressed_and_p8_archive_textures_are_built_with_no_texels_dumped(d, capsys):
+    with fake_tree(d):
+        G, dumps, t = raw_game(d, dumped=(31,))
+        assert textures.run(inv_args(dump=dumps)) == 0
+        doc = inventory.load(os.path.join(G.dist, "enhance", inventory.FILE_NAME))
+        p8 = next(e for e in doc["entries"] if e["hash"] == p8_hash(t, 31))
+        assert p8["format"] == "P8" and p8["origins"][0]["key"] == 31
+        capsys.readouterr()
+        assert textures.run(build_args(preset="all")) == 0
+        out = capsys.readouterr().out
+        assert " 0 left out" in out
+        rows = payloads(os.path.join(G.dist, "enhance", "textures", "textures.pack"))
+        assert int(p8_hash(t, 31), 16) in rows and len(rows) == 2
+        texel = {}
+        for h, (w, ht, _, flags, payload) in rows.items():
+            fourcc = b"DXT5" if flags & pack.FLAG_BC3 else b"DXT1"
+            assert flags & (pack.FLAG_BC1 | pack.FLAG_BC3)
+            texel[h] = dds.decode_level(fourcc, w, ht, payload)[:4]
+        # A flat colour stays flat: the TGA's entry 1, the DDS's red.
+        assert texel.pop(int(p8_hash(t, 31), 16)) == bytes((0, 0, 255, 255))
+        assert list(texel.values()) == [bytes((255, 0, 0, 255))]
+
+
+def test_a_p8_tga_no_dump_names_is_not_built(d, capsys):
+    with fake_tree(d):
+        G, dumps, _ = raw_game(d)
+        assert textures.run(inv_args(dump=dumps)) == 0
+        assert textures.run(build_args(preset="all")) == 0
+        rows = payloads(os.path.join(G.dist, "enhance", "textures", "textures.pack"))
+        # The red DDS alone: the TGA's palette is the game's to choose.
+        assert len(rows) == 1
+        capsys.readouterr()
+
+
+def test_a_map_already_keyed_joins_its_dump_once(d):
+    with fake_tree(d):
+        G = game_with(WORLD_TOML)
+        colors = palette32()
+        colors[31] = colors[31][:3] + (0,)
+        data = tga_file(16, 16, bytes(range(16)) * 16, colors, bits=32)
+        write_archive(G.game_files, "media", [("world\\keyed.tga", data, False)])
+        t = tga.parse_indexed(data)
+        assert p8_hash(t) == p8_hash(t, 31)
+        dumpd = os.path.join(d, "dump")
+        dump_texture(dumpd, p8_hash(t), 16, 16, "P8")
+        assert textures.run(inv_args(dump=[dumpd])) == 0
+        doc = inventory.load(os.path.join(G.dist, "enhance", inventory.FILE_NAME))
+        (e,) = [e for e in doc["entries"] if e["hash"] == p8_hash(t)]
+        assert len(e["origins"]) == 1 and "key" not in e["origins"][0]
+
+
+def test_an_xpr0_texture_is_unswizzled_and_built_with_no_texels_dumped(d, capsys):
+    # A4R4G4B4, red on the left half, blue on the right, stored as the XPR0
+    # holds it: swizzled. Read as rows, the top would be all red.
+    red, blue = struct.pack("<H", 0xFF00), struct.pack("<H", 0xF00F)
+    rows = (red * 8 + blue * 8) * 8
+    mix = mix_file([("t", 0x04, 16, 8, swizzle.swizzle(rows, 16, 8, 2))])
+    ((name, row),) = build.name_rows(mix, "media/world/a.mix")
+    assert name == "media/world/a.mix/t" and row.swizzled and row.fmt == "A4R4G4B4"
+    w, h, rgba = build.decode_source(row.source())
+    assert (w, h) == (16, 8) and rgba[:4] == bytes((255, 0, 0, 255))
+    assert rgba[15 * 4 : 16 * 4] == bytes((0, 0, 255, 255))
+    with fake_tree(d):
+        G = game_with(WORLD_TOML)
+        write_archive(G.game_files, "media", [("world\\a.mix", mix, False)])
+        assert textures.run(inv_args()) == 0
+        capsys.readouterr()
+        assert textures.run(build_args(preset="all")) == 0
+        assert " 0 left out" in capsys.readouterr().out
+        rows = payloads(os.path.join(G.dist, "enhance", "textures", "textures.pack"))
+        ((pw, ph, _, flags, payload),) = rows.values()
+        fourcc = b"DXT5" if flags & pack.FLAG_BC3 else b"DXT1"
+        texels = dds.decode_level(fourcc, pw, ph, payload)
+        # The middle of each half: the edges blend, as the texture wraps.
+        mid = (ph // 2) * pw
+        assert texels[(mid + pw // 4) * 4 :][:4] == bytes((255, 0, 0, 255))
+        assert texels[(mid + pw * 3 // 4) * 4 :][:4] == bytes((0, 0, 255, 255))
+
+
+def test_a_row_keys_its_palette_and_a_p8_with_no_map_has_no_source():
+    colors = [(1, 2, 3, 255)] * 4
+    src = build.Row(2, 2, "P8", bytes(4), colors=colors).source(3)
+    assert src[0] == "raw" and src[-1][3] == (1, 2, 3, 0) and src[-1][0][3] == 255
+    assert build.Row(2, 2, "P8", bytes(4)).source() is None
+    assert build.Row(2, 2, "YUY2", bytes(8)).source() is None
+    w, h, rgba = build.decode_source(build.Row(1, 1, "A8", b"\x40").source())
+    assert (w, h, rgba) == (1, 1, bytes((255, 255, 255, 0x40)))
+
+
+def test_an_encode_note_is_one_count_unless_notes_names_them(d, capsys):
+    with fake_tree(d):
+        G = game_with(WORLD_TOML)
+        clear, half = bytes((0, 0, 255, 0)) * 256, bytes((0, 255, 0, 0x80)) * 256
+        write_archive(
+            G.game_files,
+            "media",
+            [
+                ("world\\a.dds", raw_dds(16, 16, clear, *A8R8G8B8), False),
+                ("world\\b.dds", raw_dds(16, 16, half, *A8R8G8B8), False),
+            ],
+        )
+        assert textures.run(inv_args()) == 0
+        cfgp = world_config(d, '[class.world]\nencode = "bc1"\n')
+        capsys.readouterr()
+        assert textures.run(build_args(preset="all", config=cfgp)) == 0
+        out = capsys.readouterr().out
+        assert "  2: encode bc1 drops the alpha it uses (--notes names them)" in out
+        assert "world/a.dds: encode" not in out
+        assert textures.run(build_args(preset="all", config=cfgp, notes=True, out=d)) == 0
+        out = capsys.readouterr().out
+        assert "  2: encode bc1 drops the alpha it uses\n" in out
+        assert "world/a.dds: encode bc1 drops the alpha it uses" in out
+        assert "world/b.dds: encode bc1 drops the alpha it uses" in out
 
 
 def test_auto_encode_trusts_the_texels(d):

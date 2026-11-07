@@ -52,3 +52,23 @@ def swizzle(src, width, height, bpp):
             s = row + x * bpp
             out[d : d + bpp] = src[s : s + bpp]
     return bytes(out)
+
+
+def unswizzle(src, width, height, bpp):
+    """swizzle's inverse: the guest's layout back to rows top to bottom."""
+    if not is_pow2(width) or not is_pow2(height):
+        raise ValueError("%dx%d: the swizzle needs powers of two" % (width, height))
+    n = width * height * bpp
+    if len(src) < n:
+        raise ValueError("%d bytes, a %dx%d texture needs %d" % (len(src), width, height, n))
+    mx, my = _masks(width, height)
+    xs = _offsets(width, mx)
+    ys = _offsets(height, my)
+    out = bytearray(n)
+    for y, oy in enumerate(ys):
+        row = y * width * bpp
+        for x, ox in enumerate(xs):
+            s = (oy + ox) * bpp
+            d = row + x * bpp
+            out[d : d + bpp] = src[s : s + bpp]
+    return bytes(out)

@@ -36,6 +36,10 @@ machine, for you.
    CLASS UPSCALER` writes the choice into the config.
 4. `mygame enhance textures build --preset P`: into
    `dist/enhance/textures/textures.pack`, with `textures-pack.toml`, its record.
+   The texels come from the game's files where they hold them (DXT, the
+   uncompressed formats, and P8 TGAs whose colour map a dump confirmed as the
+   palette), else from a dump. An entry neither holds is left out and counted.
+   Encode notes are counted per kind; `--notes` names each texture.
 5. `mygame package steamos --texture-pack`: the pack in your private bundle,
    enabled in its `config.default.toml`. Or copy the pack beside your build and
    point `[textures] pack` in `config.toml` at it.
