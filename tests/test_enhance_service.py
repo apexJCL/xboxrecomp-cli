@@ -720,15 +720,22 @@ def test_serve_caps_connections_and_idle_ones(served, monkeypatch):
     import socket
 
     monkeypatch.setattr(serve, "MAX_CONNECTIONS", 1)
-    monkeypatch.setattr(serve.Handler, "timeout", 0.5)
+    monkeypatch.setattr(serve.Handler, "timeout", 1.5)
     srv, _ = served()
     idle = socket.create_connection(("127.0.0.1", srv.server_address[1]), timeout=5)
     try:
         # The one slot is the idle socket's: the next connection is closed unread.
+        # Closed with the request still unread, the kernel may answer it with
+        # a reset rather than an end of stream; either is the cap at work, and
+        # neither is an answer.
         second = socket.create_connection(("127.0.0.1", srv.server_address[1]), timeout=5)
-        second.sendall(b"GET /v1/info HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n")
-        assert second.recv(100) == b""
-        second.close()
+        try:
+            second.sendall(b"GET /v1/info HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n")
+            assert second.recv(100) == b""
+        except ConnectionResetError:
+            pass
+        finally:
+            second.close()
         # The idle one is dropped after the read timeout, and the slot is back.
         assert idle.recv(100) == b""
     finally:
@@ -739,7 +746,7 @@ def test_serve_caps_connections_and_idle_ones(served, monkeypatch):
             if raw(srv, "GET", "/v1/info")[0] == 200:
                 break
         except (ConnectionError, http.client.HTTPException):
-            pass
+            __import__("time").sleep(0.05)
     assert raw(srv, "GET", "/v1/info")[0] == 200
 
 
