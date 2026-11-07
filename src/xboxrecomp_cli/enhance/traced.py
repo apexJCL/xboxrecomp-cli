@@ -1,7 +1,8 @@
 """Coverage by on-screen magnification (D14): the trace's figure as advice.
 
-A sidecar's `mag_scale1` is the most host pixels one source texel covered at
-render scale 1, over the run. At the owner's render scale R an upscale only
+A sidecar's `mag_scale1_p90` is the host pixels one source texel covered at
+render scale 1 that nine draws in ten stay under, over the run (`mag_scale1`,
+the most of any draw, in a trace without it). At the owner's render scale R an upscale only
 shows where that figure times R is above 1. The proposal is advice: the
 owner's choices are written as rules, so the build stays declarative.
 """
@@ -20,6 +21,8 @@ RULE_TABLE = re.compile(r"\s*\[\s*rule\s*[.\]]")
 # is a draw whose coordinate barely moves, not a magnification. The trace's
 # figure is an upper bound, and one such draw would set a hash's maximum.
 MAG_BOUND = 2048
+# The trace's quantile of a hash's per-draw figures, at render scale 1.
+QUANTILE = "mag_scale1_p90"
 
 
 def sane_mag(v):
@@ -27,6 +30,19 @@ def sane_mag(v):
     if isinstance(v, bool) or not isinstance(v, (int, float)) or not 0 <= v <= MAG_BOUND:
         return None
     return v
+
+
+def figure_of(meta):
+    """A sidecar's figure: its quantile when the trace wrote one, else its
+    maximum; None when neither is sane, or for a bump map. A maximum is one
+    draw's word, and a sliver or a seam-stretched draw reads tens or millions
+    of pixels per texel on a texture every other draw shows at a fraction of
+    that. A bump map's figure is real but says nothing the class can use: an
+    upscale invents slopes, so it is never packed."""
+    if meta.get("bump") is True:
+        return None
+    q = sane_mag(meta.get(QUANTILE))
+    return q if q is not None else sane_mag(meta.get("mag_scale1"))
 
 
 def propose(mag_scale1, render_scale):

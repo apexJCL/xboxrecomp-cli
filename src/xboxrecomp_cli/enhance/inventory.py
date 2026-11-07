@@ -396,7 +396,7 @@ def _dump_entry(h, tex, name, volatile):
         if k in meta:
             e[k] = meta[k]
     # Traced runs only; written by RECOMP_TRACE=tex_mag beside the dump.
-    mag = traced.sane_mag(meta.get("mag_scale1"))
+    mag = traced.figure_of(meta)
     if mag is not None:
         e["mag_scale1"] = mag
         e["draws"] = meta.get("mag_draws", 0)
@@ -409,8 +409,9 @@ def _merge_dump(e, other, name, tex, volatile):
     e["uses"] += tex.uses
     e["has_texels"] = e["has_texels"] or bool(tex.path)
     e["volatile"] = e["volatile"] or other in volatile
-    mag = traced.sane_mag(tex.meta.get("mag_scale1"))
+    mag = traced.figure_of(tex.meta)
     if mag is not None:
+        # The largest scene's p90, not a p90 of every scene's draws pooled.
         e["mag_scale1"] = max(e.get("mag_scale1", 0), mag)
         e["draws"] = e.get("draws", 0) + tex.meta.get("mag_draws", 0)
     # 2D only if every scene that drew it says so: no `drawn_2d` is a scene
@@ -421,6 +422,10 @@ def _merge_dump(e, other, name, tex, volatile):
     for k in ("bump", "rt"):
         if tex.meta.get(k):
             e[k] = True
+    if e.get("bump") is True:
+        # Read as slopes in this scene: no figure, as traced.figure_of.
+        e.pop("mag_scale1", None)
+        e.pop("draws", None)
     # It decides the build's padding, so not whichever scene came first.
     for k in ("wrap_u", "wrap_v"):
         if tex.meta.get(k):

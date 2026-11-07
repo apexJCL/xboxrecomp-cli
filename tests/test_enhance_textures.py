@@ -1341,3 +1341,32 @@ def test_a_degenerate_magnification_does_not_set_the_maximum(d):
     assert entries["00000000000000A1"]["mag_scale1"] == 1.5
     assert entries["00000000000000A1"]["draws"] == 3
     assert "mag_scale1" not in entries["00000000000000A2"]
+
+
+def test_the_quantile_wins_over_the_maximum(d):
+    # One sliver draw sets the maximum; the quantile is what the texture
+    # shows. A trace with no quantile keeps the maximum.
+    one, two = (os.path.join(d, n) for n in ("one", "two"))
+    dump_texture(one, "00000000000000A1", 8, 8, mag_scale1=75036.0, mag_scale1_p90=1.19)
+    dump_texture(one, "00000000000000A2", 8, 8, mag_scale1=3.5)
+    dump_texture(two, "00000000000000A1", 8, 8, mag_scale1=0.9, mag_scale1_p90=0.8)
+    entries, _ = inventory.join([], [DumpSource(p) for p in (one, two)])
+    assert entries["00000000000000A1"]["mag_scale1"] == 1.19
+    assert entries["00000000000000A2"]["mag_scale1"] == 3.5
+    assert traced.figure_of({"mag_scale1": 75036.0}) is None
+    assert traced.figure_of({}) is None
+
+
+def test_a_bump_map_has_no_figure(d):
+    # The trace measures a bump source like any 2D stage, but the class never
+    # packs one: a figure would only count it as traced. A later scene that
+    # reads the hash as slopes drops the figure an earlier one gave it.
+    one, two = (os.path.join(d, n) for n in ("one", "two"))
+    dump_texture(one, "00000000000000A1", 8, 8, bump=True, mag_scale1=74.0, mag_draws=9)
+    dump_texture(one, "00000000000000A2", 8, 8, bump=False, mag_scale1=1.5, mag_draws=2)
+    dump_texture(two, "00000000000000A2", 8, 8, bump=True, mag_scale1=2.0, mag_draws=2)
+    entries, _ = inventory.join([], [DumpSource(p) for p in (one, two)])
+    for h in ("00000000000000A1", "00000000000000A2"):
+        assert entries[h]["bump"] is True
+        assert "mag_scale1" not in entries[h] and "draws" not in entries[h]
+    assert traced.figure_of({"bump": True, "mag_scale1": 1.5}) is None
