@@ -59,10 +59,20 @@ def git(d, *args, check=True, env=None):
         env=dict(os.environ, **env) if env else None,
     )
     if check and r.returncode:
-        raise BenchError(
-            "git -C %s %s: %s" % (d, " ".join(args), r.stderr.decode(errors="replace").strip())
-        )
+        raise BenchError(git_failure(d, args, r.returncode, r.stderr))
     return r.returncode, r.stdout.decode(errors="replace").strip()
+
+
+def git_failure(d, args, rc, stderr):
+    # Some git failures print nothing (stash create's exit 1 below): the
+    # exit code is then all there is to go on.
+    why = stderr.decode(errors="replace").strip() or "no message"
+    return "git -C %s %s: exit %d: %s" % (d, " ".join(args), rc, why)
+
+
+# Attempts at `git stash create` while it exits 1 with no output (see
+# snapshot): the second sees the index the first refreshed.
+STASH_TRIES = 3
 
 
 def snapshot(d):
@@ -79,8 +89,28 @@ def snapshot(d):
     # has it, and an unchanged dirty tree sends nothing the next time.
     when = git(d, "log", "-1", "--format=%cI", "HEAD")[1]
     stamp = {"GIT_AUTHOR_DATE": when, "GIT_COMMITTER_DATE": when}
-    commit = git(d, "stash", "create", env=stamp)[1] or head
-    return commit, note
+    # stash create first checks the index against the files by stat alone,
+    # then refreshes the index, looks again and, finding no change, exits 1
+    # with no output. A file whose stat moved but not its content does
+    # that: on macOS a per-file grant (com.apple.macl) stamped on a file
+    # just after a checkout rewrote it changes its ctime. Refreshing first
+    # takes the stat-only changes out; a stamp landing between the refresh
+    # and stash create is caught by the retry.
+    git(d, "update-index", "-q", "--refresh", check=False)
+    args = ("stash", "create")
+    for _ in range(STASH_TRIES):
+        r = subprocess.run(
+            ["git", "-C", d] + list(args),
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            env=dict(os.environ, **stamp),
+        )
+        out = r.stdout.decode(errors="replace").strip()
+        if r.returncode == 0:
+            return out or head, note
+        if r.returncode != 1 or out or r.stderr.strip():
+            break
+    raise BenchError(git_failure(d, args, r.returncode, r.stderr))
 
 
 def _lock_path(p):

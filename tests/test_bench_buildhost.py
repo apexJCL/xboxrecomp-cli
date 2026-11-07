@@ -121,6 +121,67 @@ def test_snapshot_clean_dirty_and_untracked(bh):
     assert buildhost.snapshot(d)[0] == commit
 
 
+def test_snapshot_stat_only_change_is_clean(bh):
+    # A file whose stat moved but not its content (a new mtime here; on
+    # macOS a com.apple.macl stamp after a checkout moves the ctime): stash
+    # create alone exits 1 with no output for it, the snapshot is HEAD.
+    d = bh["cat"]
+    head = git(d, "rev-parse", "HEAD")
+    p = os.path.join(d, "game.toml")
+    st = os.stat(p)
+    os.utime(p, (st.st_atime + 5, st.st_mtime + 5))
+    assert buildhost.snapshot(d) == (head, "")
+
+
+def stash_answers(monkeypatch, answers):
+    """subprocess.run in buildhost with `git stash create` answering the
+    (rc, stdout, stderr) in answers first, then git itself."""
+    real = subprocess.run
+    tries = []
+
+    def fake(argv, **kw):
+        if argv[-2:] == ["stash", "create"]:
+            tries.append(argv)
+            if answers:
+                rc, out, err = answers.pop(0)
+                return subprocess.CompletedProcess(argv, rc, out, err)
+        return real(argv, **kw)
+
+    monkeypatch.setattr(buildhost.subprocess, "run", fake)
+    return tries
+
+
+def test_snapshot_retries_a_silent_exit_1(bh, monkeypatch):
+    d = bh["cat"]
+    head = git(d, "rev-parse", "HEAD")
+    tries = stash_answers(monkeypatch, [(1, b"", b"")])
+    assert buildhost.snapshot(d) == (head, "")
+    assert len(tries) == 2
+
+
+def test_snapshot_gives_up_with_exit_code(bh, monkeypatch):
+    d = bh["cat"]
+    tries = stash_answers(monkeypatch, [(1, b"", b"")] * buildhost.STASH_TRIES)
+    msg = "git -C %s stash create: exit 1: no message" % d
+    with pytest.raises(BenchError, match=msg):
+        buildhost.snapshot(d)
+    assert len(tries) == buildhost.STASH_TRIES
+
+
+def test_snapshot_reports_git_error_text(bh):
+    # A held index lock is an error git explains: no retry, its text kept.
+    d = bh["cat"]
+    with open(os.path.join(d, "game.toml"), "a", encoding="utf-8") as f:
+        f.write("# local edit\n")
+    lock = os.path.join(git(d, "rev-parse", "--absolute-git-dir"), "index.lock")
+    open(lock, "w", encoding="utf-8").close()
+    try:
+        with pytest.raises(BenchError, match=r"stash create: exit \d+: .*index\.lock"):
+            buildhost.snapshot(d)
+    finally:
+        os.remove(lock)
+
+
 def test_bundle_full_then_incremental(bh, tmp_path):
     d = bh["cat"]
     first = git(d, "rev-parse", "HEAD")
