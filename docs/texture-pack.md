@@ -152,6 +152,30 @@ upscaler = "portrait"
 dering = true
 ```
 
+`tone = "flatten"` on a class or rule takes a tiling texture's blotches out
+before the upscale: a moss patch, a stain or a lighter band is what shows the
+repeat once a wall or a beach draws the tile a few times over. Each colour
+channel is divided by its own wrap-periodic blur (sigma an eighth of the tile,
+the gain held to 0.5 to 2, then scaled so each channel's mean is the
+source's), so the texels keep their detail and mean colour. Means and blurs
+are weighted by alpha, so the colour under clear texels never shifts the
+drawn ones.
+`tone_strength` (over 0, at most 1, default 0.7) is the share of the tone taken
+out: at 1 rock loses its relief with the blotches and reads flat and grey up
+close. It applies only to a texture recorded or padded as `wrap` on both axes,
+since a clamped one is drawn once, and it is off unless a row asks. `--list`
+shows `tone=flatten:<strength>` on the entries a rule flattens, and nothing
+for the others:
+
+```toml
+[rule."hash:709BFE2A90779575"]   # cliff rock
+tone = "flatten"
+tone_strength = 0.6
+```
+
+Leave out the strips that join two ground textures (they wrap one way and fade
+to their neighbour) and anything a mask or a decal draws over.
+
 ## Upscalers
 
 Built in: `nearest`, `box`, `xbr` (edge-directed, for HUD art and text), `epx`,

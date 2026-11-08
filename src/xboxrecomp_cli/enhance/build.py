@@ -35,6 +35,7 @@ from . import (
     pack,
     raw,
     tga,
+    tone,
     xpr,
 )
 from .sources import SourceError
@@ -215,6 +216,8 @@ def make_job(up, w, h, rgba, t, entry):
         # keeps it. Said once, by notes_of.
         mode = "split"
     mode_u, mode_v = edges.resolve(t["edges"], entry)
+    if tone.applies(t.get("tone", "none"), mode_u, mode_v):
+        rgba = tone.flatten(w, h, rgba, strength=t.get("tone_strength", tone.STRENGTH))
     return Job(
         w,
         h,
@@ -501,6 +504,8 @@ def listing(entries, preset, config, cfg):
             )
             if t.get("dering"):
                 what += " dering"
+            if t.get("tone", "none") != "none":
+                what += " tone=%s:%g" % (t["tone"], t.get("tone_strength", tone.STRENGTH))
         else:
             what = "skipped: %s" % classes.why(t["skip"] or classes.TRACE_SKIP)
         rows.append("%s %-5s rule=%s %s %s" % (e["hash"], e["class"], rules, what, name))

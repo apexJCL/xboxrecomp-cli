@@ -15,7 +15,7 @@ import os
 import re
 import tomllib
 
-from . import alpha, classes, edges
+from . import alpha, classes, edges, tone
 from .upscalers import UpscalerError, command, get, http
 
 LOCAL_NAME = "enhance-textures.local.toml"
@@ -59,6 +59,8 @@ ROW_KEYS = {
     "max_side": "0 (no cap) or more",
     "skip": "true or false",
     "dering": "true or false",
+    "tone": "|".join(tone.MODES),
+    "tone_strength": "a number over 0, at most 1",
 }
 BARE_KEY = re.compile(r"[A-Za-z0-9_-]+")
 ARRAY_HEADER = re.compile(r"^\s*\[\[.*\]\]\s*(#.*)?$")
@@ -126,6 +128,8 @@ def _check_row(where, row):
             or (k == "encode" and v not in ("raw", "bc1", "bc3", "auto"))
             or (k in ("max_texels", "max_side") and (type(v) is not int or v < 0))
             or (k in ("skip", "dering") and not isinstance(v, bool))
+            or (k == "tone" and v not in tone.MODES)
+            or (k == "tone_strength" and not tone.strength_ok(v))
             or (k == "upscaler" and not isinstance(v, str))
             or (
                 k == "cell"

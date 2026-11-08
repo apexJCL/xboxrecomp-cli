@@ -7,6 +7,14 @@ a release by its tag in `game.toml`'s `[cli]` table.
 
 ## [Unreleased]
 
+### Added
+- `tone = "flatten"` and `tone_strength` on a texture class or rule: the
+  build divides a tiling texture's low-frequency tone out before its upscale,
+  so the blotches that show its repeat flatten while the texels keep their
+  detail and mean colour. Only on textures that wrap both ways; off unless a
+  row asks; strength 0.7 by default. `--list` shows it, and the preview
+  renders it.
+
 ## [0.22.0] - 2026-11-07
 
 ### Added

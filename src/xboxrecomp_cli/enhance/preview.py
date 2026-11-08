@@ -744,6 +744,9 @@ class App:
             t["edges"],
             t.get("encode"),
             t.get("mips"),
+            # make_job flattens before the upscale: another tone is another render.
+            t.get("tone"),
+            t.get("tone_strength"),
         )
         hit = self.renders.get(key)
         if hit is None:
@@ -799,7 +802,8 @@ class App:
                 w * h,
             )
         m = MARGIN
-        pw, ph, padded = edges.pad(w, h, rgba, mode_u, mode_v, m)
+        # The job's texels: a tone rule has flattened them the whole tile over.
+        pw, ph, padded = edges.pad(w, h, job.rgba, mode_u, mode_v, m)
         ww, wh = cw + 2 * m, ch + 2 * m
         window = edges.crop(pw, ph, padded, x, y, ww, wh)
         sub = build.Job(
