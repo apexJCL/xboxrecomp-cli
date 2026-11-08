@@ -85,8 +85,10 @@ class Worker(Upscaler):
         self.lock = threading.Lock()
         self.scales = ()
 
-    def start(self):
-        """The child, and its model loaded; the contract is checked first."""
+    def start(self, on_spawn=None):
+        """The child, and its model loaded; the contract is checked first.
+        on_spawn(proc) is called before the load: a caller's watchdog then
+        covers a load that hangs (a CUDA start can)."""
         self.cmd.identity()
         self.proc = subprocess.Popen(
             [self.cmd.path, "worker"],
@@ -94,6 +96,8 @@ class Worker(Upscaler):
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
         )
+        if on_spawn is not None:
+            on_spawn(self.proc)
         head, _ = self._ask(
             {
                 "op": "load",

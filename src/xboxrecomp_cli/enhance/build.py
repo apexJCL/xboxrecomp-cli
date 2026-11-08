@@ -12,17 +12,18 @@ The pack is made from the owner's own game files and stays with the owner.
 import collections
 import concurrent.futures
 import fnmatch
+import functools
 import hashlib
 import json
-import os
 import struct
+import threading
 import time
 
 from .. import buildstate, host, resources
 from ..host import CliError
 from . import alpha, bc1, bc3, classes, dds, edges, estimate, inventory, mips, pack, raw, tga, xpr
 from .sources import SourceError
-from .upscalers import UpscalerError, by_name, get
+from .upscalers import Upscaler, UpscalerError, by_name, get
 from .upscalers.builtin import resample
 
 TOML_NAME = "textures-pack.toml"
@@ -36,6 +37,9 @@ KIND = {
 # Labels of the rows in build-logs/timings.json, beside the upscalers' own.
 STEPS = ("pad", "alpha split", "down-to-scale", "mip chain", "bc1", "bc3")
 TIMED = time.perf_counter
+# Batches made and not yet finished, past which the parent reads no more
+# sources: what it holds is that many batches' images, never a game's.
+BACKLOG = 3
 
 
 class Job:
@@ -254,6 +258,24 @@ def _work(task):
         TIMED() - t0,
         resources.self_peak(),
     )
+
+
+class Shape(Upscaler):
+    """What make_job reads of a batch backend, sent to a worker in its place:
+    a command's own object holds the parent's state (its report, a child)."""
+
+    def __init__(self, up):
+        self.name, self.kind, self.alpha = up.name, up.kind, up.alpha
+        self.scales = tuple(up.scales)
+
+
+def _prep_task(task):
+    """A batch backend's texture in a worker, up to the images it is sent:
+    the decode, the pad and the split cost the parent the GPU's idle time."""
+    e, t, src, shape = task
+    w, h, rgba = decode_source(src)
+    job = make_job(shape, w, h, rgba, t, e)
+    return e["hash"], job, job.images(), resources.self_peak()
 
 
 def _finish_task(task):
@@ -598,28 +620,218 @@ def record_text(entries, ctx):
     return "\n".join(lines)
 
 
-def _pool(items, fn, jobs, on_peak):
-    """fn over items in a process pool, with at most two tasks a worker in
-    flight: the parent holds a window, never a game's textures. `items` may
-    itself add entries as the parent reads the sources."""
-    if jobs == 1:
-        for it in items:
-            yield fn(it)
-        return
-    with concurrent.futures.ProcessPoolExecutor(max_workers=jobs) as ex:
-        pending = collections.deque()
-        it = iter(items)
-        more = True
-        while more or pending:
-            while more and len(pending) < 2 * jobs:
+def _done(fn, arg):
+    """fn(arg) as a finished future: jobs 1 runs everything in the parent."""
+    f = concurrent.futures.Future()
+    try:
+        f.set_result(fn(arg))
+    except Exception as ex:  # noqa: BLE001
+        # Raised where the parent reads it, as a pool's would be.
+        f.set_exception(ex)
+    return f
+
+
+class Lanes:
+    """The build's one process pool and its one upscale thread, made once
+    for the whole build. A pool per batch cost Windows a spawn of every
+    worker per 64 textures, and one made inside another's window broke
+    there at 16 jobs (WinError 6 in the queue's semaphore). The thread runs
+    a batch backend's calls one after another, so the GPU has the next batch
+    while the pool crops and encodes the last; jobs 1 runs all of it here."""
+
+    def __init__(self, jobs, pool=None):
+        self.jobs = jobs
+        pool = pool or concurrent.futures.ProcessPoolExecutor
+        self.pool = pool(max_workers=jobs) if jobs > 1 else None
+        try:
+            self.lane = (
+                concurrent.futures.ThreadPoolExecutor(
+                    max_workers=1, thread_name_prefix="xbr-upscale"
+                )
+                if jobs > 1
+                else None
+            )
+        except BaseException:
+            if self.pool is not None:
+                self.pool.shutdown(wait=True, cancel_futures=True)
+            raise
+        self.resident = {}  # id(plugin) -> Resident
+        # The first batch's failure: the batches queued behind it say it
+        # again rather than run, so a tool that fails or hangs costs one
+        # timeout, not one a queued batch.
+        self.failure = ""
+
+    def submit(self, fn, arg):
+        return self.pool.submit(fn, arg) if self.pool else _done(fn, arg)
+
+    def upscale(self, fn, arg):
+        run = functools.partial(self._guarded, fn)
+        return self.lane.submit(run, arg) if self.lane else _done(run, arg)
+
+    def _guarded(self, fn, arg):
+        if self.failure:
+            raise CliError(self.failure)
+        try:
+            return fn(arg)
+        except Exception as ex:
+            self.failure = self.failure or str(ex)
+            raise
+
+    def backend(self, up):
+        """What runs a batch of `up`: the torch plugin as one worker for the
+        whole build (its model loaded once; a process per batch started
+        Python, torch and CUDA again every 64 textures), anything else as it
+        is. The worker runs the image through the same forward as the
+        folder mode, so a texture's bytes are the same either way. A
+        template of the owner's own is run as written: the worker would
+        drop what it adds."""
+        if (
+            not getattr(up, "is_plugin", False)
+            or up.mode != "dir"
+            or up.min_side
+            or "template" in up.table
+        ):
+            return up
+        r = self.resident.get(id(up))
+        if r is None:
+            r = self.resident[id(up)] = Resident(up)
+        return r
+
+    def close(self, failed=False):
+        # A failure drops what has not started and kills a worker in a
+        # frame; a folder call already running runs out, within its own
+        # timeout.
+        if failed:
+            self.failure = self.failure or "the build stopped"
+            for r in self.resident.values():
+                r.kill()
+        for ex in (self.lane, self.pool):
+            if ex is not None:
+                ex.shutdown(wait=True, cancel_futures=failed)
+        self.pool = self.lane = None
+        for r in self.resident.values():
+            r.stop()
+        self.resident = {}
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, kind, value, tb):
+        self.close(failed=kind is not None)
+
+
+class Watch:
+    """A call's timeout over a child it may not have yet: the timer starts
+    before the spawn, so a model load that hangs is cut too. It kills, never
+    clears, the child: the thread in its frame sees the end of its output."""
+
+    def __init__(self, seconds):
+        self.lock = threading.Lock()
+        self.proc = None
+        self.fired = False
+        self.timer = threading.Timer(seconds, self.fire)
+        self.timer.daemon = True
+        self.timer.start()
+
+    def fire(self):
+        with self.lock:
+            self.fired = True
+            p = self.proc
+        if p is not None:
+            p.kill()
+
+    def hold(self, proc):
+        with self.lock:
+            self.proc = proc
+            fired = self.fired
+        if fired:
+            proc.kill()
+
+    def cancel(self):
+        self.timer.cancel()
+
+
+class Resident(Upscaler):
+    """A plugin's batches through its `worker` mode (serve.Worker), one
+    image a frame. The record still says what ran: the worker's load answer
+    is the report the folder mode prints, taken the same way, once a build
+    (one worker, one load)."""
+
+    def __init__(self, cmd):
+        self.cmd = cmd
+        self.name = cmd.name
+        self.kind = cmd.kind
+        self.alpha = cmd.alpha
+        self.scales = tuple(cmd.scales)
+        self.batch = cmd.batch
+        self.table = cmd.table
+        self.worker = None
+        self.watch = None
+
+    def upscale(self, images, scale, params=None):
+        from .serve import Worker
+
+        # The folder mode's timeout is per call, its start and a batch: the
+        # same here, from before the spawn.
+        watch = self.watch = Watch(self.cmd.timeout)
+        try:
+            if self.worker is None:
+                w = Worker(self.cmd)
                 try:
-                    pending.append(ex.submit(fn, next(it)))
-                except StopIteration:
-                    more = False
-            if pending:
-                r = pending.popleft().result()
-                on_peak(r[-1])
-                yield r
+                    w.start(on_spawn=watch.hold)
+                except BaseException:
+                    w.abort()
+                    raise
+                self.worker = w
+                # Sorted as the folder mode prints it: the record keeps a
+                # nested dict (versions) in the order it was read.
+                self.cmd._take_report(json.dumps(w.report, sort_keys=True))
+            elif self.worker.proc is None:
+                raise UpscalerError("%s: the worker stopped" % self.name)
+            else:
+                watch.hold(self.worker.proc)
+            return [
+                (w * scale, h * scale, self.worker.upscale_one(w, h, px, scale, None))
+                for w, h, px in images
+            ]
+        except UpscalerError as ex:
+            if watch.fired:
+                raise UpscalerError("%s: over its %d s" % (self.name, self.cmd.timeout)) from ex
+            raise
+        finally:
+            watch.cancel()
+            self.watch = None
+
+    def kill(self):
+        """From the parent, on a failure: the child dies under the thread,
+        which then ends its frame and raises."""
+        watch = self.watch
+        if watch is not None:
+            watch.fire()
+        elif self.worker is not None and self.worker.proc is not None:
+            self.worker.proc.kill()
+
+    def stop(self):
+        if self.worker is not None:
+            self.worker.stop()
+            self.worker = None
+
+
+def _run_batch(arg):
+    """A batch backend's calls, one per native scale, in the upscale thread:
+    (finish tasks, seconds). The seconds are the upscaler's own, with its
+    start-up, which is what an estimate pays."""
+    up, table, pending = arg
+    t0 = TIMED()
+    queues = {}
+    try:
+        for nat in sorted({job.native for job, _, _, _ in pending}):
+            group = [i for job, _, _, imgs in pending if job.native == nat for i in imgs]
+            queues[nat] = iter(up.upscale(group, nat, table))
+    except UpscalerError as ex:
+        raise CliError(str(ex)) from ex
+    tasks = [(job, [next(queues[job.native]) for _ in imgs], e, t) for job, e, t, imgs in pending]
+    return tasks, TIMED() - t0
 
 
 class Build:
@@ -715,29 +927,10 @@ class Build:
         done = encode_chain(uw, uh, fit, e, t, job.seconds)
         return (e["hash"], w, h, uw, uh, done, job.seconds, 0.0, 0.0, 0), "font (%d glyphs)" % n
 
-    def _flush(self, up, pending):
-        """Run a command's batch, one call per native scale, then the rest of
-        each job in the pool. The batch's seconds are the upscaler's own, with
-        its start-up, which is what an estimate pays."""
-        queues = {}
-        t0 = TIMED()
-        table = self.config.get("upscaler", {}).get(up.name, {})
-        try:
-            for nat in sorted({job.native for job, _, _, _ in pending}):
-                group = [i for job, _, _, imgs in pending if job.native == nat for i in imgs]
-                queues[nat] = iter(up.upscale(group, nat, table))
-        except UpscalerError as ex:
-            raise CliError(str(ex)) from ex
-        self.upscale_seconds[up.name] += TIMED() - t0
-        tasks = [
-            (job, [next(queues[job.native]) for _ in imgs], e, t) for job, e, t, imgs in pending
-        ]
-        for r in _pool(tasks, _finish_task, self.jobs, self.peaks.append):
-            self._add(r, up.name)
-
-    def _tasks(self, queues):
-        """What goes to the pool; a font fit or a command's texture is taken
-        aside. A command's batch runs here, between the pool's windows."""
+    def _sources(self):
+        """(kind, upscaler, task) per entry, in the sources' order: `work` a
+        built-in's whole entry, `prep` a batch backend's up to its images. A
+        font fit is done here, in the parent."""
         for e, t, src in sources_of(self.by_hash, self.feeders, self.dumps):
             if src is None:
                 self.left_out.append(e)
@@ -751,23 +944,92 @@ class Build:
                 name = "xbr"
             up = self._up(name)
             if up.kind == "builtin":
-                yield (e, t, src, name, params_of(self.config, up))
-                continue
-            w, h, rgba = decode_source(src)
-            job = make_job(up, w, h, rgba, t, e)
-            queues[name].append((job, e, t, job.images()))
-            if sum(len(x[3]) for x in queues[name]) >= up.batch:
-                self._flush(up, queues[name])
-                queues[name] = []
+                yield "work", name, (e, t, src, name, params_of(self.config, up))
+            else:
+                yield "prep", name, (e, t, src, Shape(up))
 
-    def run(self):
+    def run(self, lanes=None):
+        with lanes or Lanes(self.jobs) as ln:
+            self._drive(ln)
+
+    def _drive(self, lanes):
+        """Everything through one pool: at most two tasks a worker in flight
+        (the parent holds a window, never a game's textures) and at most
+        BACKLOG batches made and not yet finished. A batch backend's
+        textures are batched in the sources' order whatever order the pool
+        prepares them in, so a batch holds what it did when the parent did
+        it all; the pack sorts its entries by hash, so the order they finish
+        in changes no byte."""
+        window = 2 * lanes.jobs
+        work = {}  # pool future -> (kind, upscaler)
+        preps = collections.defaultdict(collections.deque)  # prepared, in order
         queues = collections.defaultdict(list)
-        for r in _pool(self._tasks(queues), _work, self.jobs, self.peaks.append):
-            _, t = self.by_hash[r[0]]
-            self._add(r, "xbr" if t["upscaler"] == "atlas" else t["upscaler"])
-        for name, pending in queues.items():
-            if pending:
-                self._flush(self._up(name), pending)
+        batches = {}  # upscale future -> upscaler
+        sources = self._sources()
+        more = True
+
+        def flush(name):
+            table = self.config.get("upscaler", {}).get(name, {})
+            up = lanes.backend(self._up(name))
+            batches[lanes.upscale(_run_batch, (up, table, queues[name]))] = name
+            queues[name] = []
+
+        def full(name):
+            return sum(len(x[3]) for x in queues[name]) >= self._up(name).batch
+
+        def held():
+            # In the pool, or prepared and waiting behind a slower one: the
+            # window bounds both, or a slow head lets the parent read on.
+            return len(work.keys() | {f for q in preps.values() for f in q})
+
+        while True:
+            while more and held() < window and len(batches) < BACKLOG:
+                try:
+                    kind, name, task = next(sources)
+                except StopIteration:
+                    more = False
+                    break
+                f = lanes.submit(_work if kind == "work" else _prep_task, task)
+                work[f] = (kind, name)
+                if kind == "prep":
+                    preps[name].append(f)
+            # A full batch waits for room in the backlog, and the prepared
+            # textures behind it wait in the window.
+            for name, q in preps.items():
+                while q and q[0].done():
+                    if full(name):
+                        if len(batches) >= BACKLOG:
+                            break
+                        flush(name)
+                    h, job, imgs, peak = q.popleft().result()
+                    self.peaks.append(peak)
+                    e, t = self.by_hash[h]
+                    queues[name].append((job, e, t, imgs))
+                if full(name) and len(batches) < BACKLOG:
+                    flush(name)
+            if not more and not any(preps.values()):
+                for name in [n for n, q in queues.items() if q]:
+                    if len(batches) < BACKLOG:
+                        flush(name)
+                if not work and not batches and not any(queues.values()):
+                    return
+            done, _ = concurrent.futures.wait(
+                list(work) + list(batches), return_when=concurrent.futures.FIRST_COMPLETED
+            )
+            for f in done:
+                if f in batches:
+                    name = batches.pop(f)
+                    tasks, seconds = f.result()
+                    self.upscale_seconds[name] += seconds
+                    for task in tasks:
+                        work[lanes.submit(_finish_task, task)] = ("finish", name)
+                    continue
+                kind, name = work.pop(f)
+                if kind == "prep":
+                    continue  # taken in order above, once the ones before it are
+                r = f.result()
+                self.peaks.append(r[-1])
+                self._add(r, name)
 
 
 def save_timings(b, logs):
