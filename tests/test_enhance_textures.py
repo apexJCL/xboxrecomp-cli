@@ -24,6 +24,7 @@ from xboxrecomp_cli.enhance import (  # noqa: E402
     swizzle,
     texhash,
     textures,
+    tiles,
     traced,
     xpr,
 )
@@ -208,6 +209,7 @@ def inv_args(**kw):
                 propose=None,
                 untraced=None,
                 write_rules=None,
+                tiles=False,
             ),
             **kw,
         )
@@ -492,6 +494,97 @@ def test_two_scenes_add_up(d):
     e = entries["00000000000000A1"]
     assert e["scenes"] == {"one": 1, "two": 4} and e["uses"] == 5
     assert e["mag_scale1"] == 1.5 and e["draws"] == 5
+
+
+def spans(u, v, umax=None, vmax=None, draws=10):
+    """The span keys docs/formats/texture-dump.md gives the trace."""
+    return dict(
+        uv_span_u=u,
+        uv_span_v=v,
+        uv_span_u_max=u if umax is None else umax,
+        uv_span_v_max=v if vmax is None else vmax,
+        uv_span_draws=draws,
+    )
+
+
+def test_spans_read_and_add_up(d):
+    one, two = os.path.join(d, "one"), os.path.join(d, "two")
+    dump_texture(one, "00000000000000A1", 8, 8, **spans(4.0, 1.0, 6.0, 1.0, draws=3))
+    dump_texture(two, "00000000000000A1", 8, 8, **spans(2.0, 3.0, draws=4))
+    # One key missing or not a figure: no spans at all, never half of them.
+    dump_texture(one, "00000000000000A2", 8, 8, uv_span_u=2.0, uv_span_v=1.0)
+    dump_texture(one, "00000000000000A3", 8, 8, **dict(spans(2.0, 1.0), uv_span_v_max="x"))
+    entries, _ = inventory.join([], [DumpSource(one), DumpSource(two)])
+    e = entries["00000000000000A1"]
+    assert (e["uv_span_u"], e["uv_span_v"], e["uv_span_u_max"]) == (4.0, 3.0, 6.0)
+    assert e["uv_span_draws"] == 7 and tiles.kind(e) == tiles.TILE
+    for h in ("00000000000000A2", "00000000000000A3"):
+        assert "uv_span_u" not in entries[h] and tiles.kind(entries[h]) is None
+
+
+def test_spans_bounds_and_late_scene(d):
+    one, two = os.path.join(d, "one"), os.path.join(d, "two")
+    # A texgen draw over -2e5..+2e5: a span past 2^18, under the 2^19 bound.
+    dump_texture(one, "00000000000000B1", 8, 8, **spans(3.0, 2.0, 400000.0, 2.0))
+    dump_texture(one, "00000000000000B2", 8, 8, **spans(3.0, 2.0, 2.0**19 + 1, 2.0))
+    # A draws count that is not a count reads 0, never a crash.
+    dump_texture(one, "00000000000000B3", 8, 8, **dict(spans(3.0, 2.0), uv_span_draws="7"))
+    # No spans in the first scene, spans in a later one.
+    dump_texture(one, "00000000000000B4", 8, 8)
+    dump_texture(two, "00000000000000B4", 8, 8, **spans(5.0, 0.5, draws=6))
+    entries, _ = inventory.join([], [DumpSource(one), DumpSource(two)])
+    assert entries["00000000000000B1"]["uv_span_u_max"] == 400000.0
+    assert "uv_span_u" not in entries["00000000000000B2"]
+    b3 = entries["00000000000000B3"]
+    assert b3["uv_span_draws"] == 0 and tiles.score(b3) > 0
+    b4 = entries["00000000000000B4"]
+    assert b4["uv_span_u"] == 5.0 and b4["uv_span_draws"] == 6
+    assert tiles.kind(b4) == tiles.STRIP_U
+    assert tiles.spans_of(dict(spans(1.0, 1.0), uv_span_draws=True))["uv_span_draws"] == 0
+
+
+def test_tile_kinds_per_axis():
+    def k(*a, **kw):
+        return tiles.kind(dict(hash="0", **spans(*a, **kw)))
+
+    assert k(4.0, 3.0) == tiles.TILE
+    # A ground joint: repeats along u, drawn once down v.
+    assert k(6.0, 0.5) == tiles.STRIP_U and k(1.0, 8.0) == tiles.STRIP_V
+    assert k(1.0, 1.02) == tiles.SINGLE
+    # Once in nine draws of ten, but one draw ran it past its edge.
+    assert k(1.0, 1.0, vmax=3.0) == tiles.SOME
+    assert tiles.axis(dict(spans(1.25, 1.0)), "u") == tiles.MIXED
+    assert tiles.kind({"hash": "0"}) is None
+    big, small = dict(hash="B", **spans(8.0, 8.0)), dict(hash="A", **spans(2.0, 2.0))
+    once = dict(hash="C", **spans(1.0, 1.0))
+    assert tiles.ranked([small, once, big]) == [big, small]
+    per_axis, per_kind = tiles.counts([small, once, big, {"hash": "D"}])
+    assert per_axis["u"] == {tiles.REPEAT: 2, tiles.ONE: 1, tiles.MIXED: 0}
+    assert per_kind[tiles.TILE] == 2 and per_kind[tiles.SINGLE] == 1
+
+
+def test_tiles_from_the_command(d, capsys):
+    with fake_tree(d):
+        game_with('\n[enhance.textures]\nsources = ["dump"]\n')
+        dump = os.path.join(d, "scene")
+        px = bytes(64 * 64 * 4)
+        dump_texture(dump, "00000000000000A1", 64, 64, texels=px, **spans(4.0, 3.0))
+        dump_texture(dump, "00000000000000A2", 64, 64, texels=px, **spans(6.0, 0.5))
+        dump_texture(dump, "00000000000000A3", 64, 64, texels=px, **spans(1.0, 1.0))
+        dump_texture(dump, "00000000000000A4", 64, 64, texels=px)
+        textures.run(inv_args(dump=[dump], tiles=True))
+        out = capsys.readouterr().out
+        assert "tiles: 3 of 4 entries have a repeat span" in out
+        assert "ranked (copies per draw u x v, nine draws in ten, by draws): 2" in out
+        ranked = out.split("ranked (")[1].splitlines()[1:]
+        rows = [ln.split()[0] for ln in ranked if ln.startswith("  00000000000000A")]
+        assert rows == ["00000000000000A1", "00000000000000A2"]
+        assert " strip-u " in out
+        raises(textures.run, inv_args(dump=[dump], tiles=True, json=True), match="apart")
+        old = os.path.join(d, "old")
+        dump_texture(old, "00000000000000A5", 64, 64, texels=px)
+        textures.run(inv_args(dump=[old], tiles=True))
+        assert "RECOMP_TRACE=tex_mag" in capsys.readouterr().out
 
 
 def test_palette_variants_count_per_image(d):

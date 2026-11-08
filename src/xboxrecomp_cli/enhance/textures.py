@@ -34,6 +34,7 @@ from . import (
     inventory,
     pack,
     textures_cfg,
+    tiles,
     traced,
 )
 from .sources import SourceError
@@ -85,6 +86,12 @@ def configure(p):
         "--write-rules",
         metavar="FILE",
         help="with --propose: write the proposals into this config as rules",
+    )
+    i.add_argument(
+        "--tiles",
+        action="store_true",
+        help="which textures the trace saw repeat, per axis (RECOMP_TRACE=tex_mag's uv_span), "
+        "and the tiles ranked by how visibly they repeat",
     )
     e = sub.add_parser(
         "estimate",
@@ -324,8 +331,66 @@ def _summary(doc, path, full):
     return out
 
 
+def _tiles(doc, full):
+    """The repeat span's read of the inventory: per axis and kind, by class,
+    then the tiles and strips, the most visible repeat first."""
+    rows = doc["entries"]
+    traced_rows = [e for e in rows if tiles.kind(e) is not None]
+    out = [
+        "tiles: %d of %d entries have a repeat span (repeats over %.2f, nine draws in ten; "
+        "once at or under %.2f in every draw)"
+        % (len(traced_rows), len(rows), tiles.REPEATS, tiles.ONCE)
+    ]
+    if not traced_rows:
+        out.append("  no sidecar has a repeat span: dump a run with RECOMP_TRACE=tex_mag too")
+        return out
+    out.append(
+        "  %-6s %7s | %-19s | %-19s | %s"
+        % ("class", "traced", "u: rep once mixed", "v: rep once mixed", " ".join(tiles.KINDS))
+    )
+    for c in classes.CLASSES + ("all",):
+        mine = [e for e in traced_rows if c == "all" or e["class"] == c]
+        if not mine:
+            continue
+        per_axis, per_kind = tiles.counts(mine)
+        ax = [
+            "%5d %4d %5d"
+            % (per_axis[a][tiles.REPEAT], per_axis[a][tiles.ONE], per_axis[a][tiles.MIXED])
+            for a in tiles.AXES
+        ]
+        out.append(
+            "  %-6s %7d | %-19s | %-19s | %s"
+            % (c, len(mine), ax[0], ax[1], " ".join("%d" % per_kind[k] for k in tiles.KINDS))
+        )
+    ranked = tiles.ranked(traced_rows)
+    out.append("ranked (copies per draw u x v, nine draws in ten, by draws): %d" % len(ranked))
+    out += _lines_capped(
+        ranked,
+        lambda e: (
+            "  %s %-5s %-7s %4dx%-4d u %6.2f (max %7.2f) v %6.2f (max %7.2f) %8d  %s"
+            % (
+                e["hash"],
+                e["class"],
+                tiles.kind(e),
+                e["width"],
+                e["height"],
+                e["uv_span_u"],
+                e["uv_span_u_max"],
+                e["uv_span_v"],
+                e["uv_span_v_max"],
+                e.get("uv_span_draws", 0),
+                _name(e),
+            )
+        ),
+        full,
+    )
+    return out
+
+
 def _check_propose(a):
     """Refused before the sources are read, rather than ignored after."""
+    if a.tiles and a.json:
+        raise CliError("--json prints the inventory, --tiles a table: run them apart")
     if a.propose is None:
         if a.write_rules or a.untraced:
             raise CliError("--write-rules and --untraced go with --propose R")
@@ -426,6 +491,9 @@ def run_inventory(a):
         host.say(line)
     if a.propose is not None:
         for line in _proposal(doc, a):
+            host.say(line)
+    if a.tiles:
+        for line in _tiles(doc, a.list):
             host.say(line)
     return 0
 

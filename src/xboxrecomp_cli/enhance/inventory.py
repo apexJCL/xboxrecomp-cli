@@ -39,7 +39,7 @@ import json
 import os
 import struct
 
-from . import classes, dds, edges, swizzle, texhash, tga, traced, xpr
+from . import classes, dds, edges, swizzle, texhash, tga, tiles, traced, xpr
 from .sources import DumpSource, HookArchive, IpkSource, LooseSource, SourceError
 from .sources.dump import hash_text
 
@@ -400,6 +400,9 @@ def _dump_entry(h, tex, name, volatile):
     if mag is not None:
         e["mag_scale1"] = mag
         e["draws"] = meta.get("mag_draws", 0)
+    spans = tiles.spans_of(meta)
+    if spans is not None:
+        e.update(spans)
     return e
 
 
@@ -414,6 +417,9 @@ def _merge_dump(e, other, name, tex, volatile):
         # The largest scene's p90, not a p90 of every scene's draws pooled.
         e["mag_scale1"] = max(e.get("mag_scale1", 0), mag)
         e["draws"] = e.get("draws", 0) + tex.meta.get("mag_draws", 0)
+    spans = tiles.spans_of(tex.meta)
+    if spans is not None:
+        tiles.merge(e, spans)
     # 2D only if every scene that drew it says so: no `drawn_2d` is a scene
     # that only loaded the texture, which has no say. One read as slopes or
     # rendered to anywhere is that everywhere.
