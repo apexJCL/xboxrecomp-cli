@@ -39,7 +39,7 @@ import json
 import os
 import struct
 
-from . import classes, dds, edges, swizzle, texhash, tga, tiles, traced, xpr
+from . import classes, dds, edges, paired, recolour, swizzle, texhash, tga, tiles, traced, xpr
 from .sources import DumpSource, HookArchive, IpkSource, LooseSource, SourceError
 from .sources.dump import hash_text
 
@@ -99,7 +99,7 @@ class Candidate:
     `note` saying why when this feeder cannot reproduce the guest's bytes."""
 
     __slots__ = ("source", "name", "entry", "width", "height", "levels", "format", "layout")
-    __slots__ += ("hashes", "note", "guess", "probe", "top", "palettes")
+    __slots__ += ("hashes", "note", "guess", "probe", "top", "palettes", "plane", "indices")
 
     def __init__(self, source, name, entry=""):
         self.source = source
@@ -120,6 +120,10 @@ class Candidate:
         # A P8 file's [(key, hash)], one per palette its load may give it:
         # a dump has to confirm one, so `hashes` stays empty (tga.py).
         self.palettes = []
+        # An index plane's hash text, the key of its recolour entry, and
+        # (its bytes, swizzled?) to name a dump's P8 by its colours.
+        self.plane = ""
+        self.indices = None
 
 
 def _prefix_hashes(data, extents):
@@ -219,6 +223,7 @@ def from_tga(c, data):
         c.note = "%dx%d is not a power of two: the game resizes it on load" % (t.width, t.height)
         return
     h = texhash.tex_hash(swizzle.swizzle(t.indices, t.width, t.height, 1))
+    c.plane, c.indices = hash_text(h), (t.indices, False)
     for key in tga.keys(t):
         pal = texhash.tex_hash(tga.guest_palette(tga.keyed(t.colors, key)))
         # nv2a_stage_hash: the palette's hash folded in, times 31.
@@ -322,9 +327,39 @@ def _from_xpr_dds(c, t):
     c.hashes = _prefix_hashes(t.data, ext)
 
 
+def _from_paired(source, name, data):
+    """A file's P8 textures with their palettes (paired.py): an exact
+    candidate per (texture, palette), and the plane's own."""
+    out = []
+    for t in paired.textures(data):
+        ext = [w * h for w, h in _level_sizes(t.width, t.height, t.levels)]
+        lengths = [sum(ext[: i + 1]) for i in range(len(ext))]
+        prefixes = texhash.tex_hash_prefixes(t.indices, lengths)
+        for k, (_, pal) in enumerate(t.palettes):
+            fold = texhash.tex_hash(pal) * 31 & texhash.MASK
+            c = Candidate(source, t.name(name, k), name)
+            c.hashes = [(i + 1, hash_text(p ^ fold)) for i, p in enumerate(prefixes)]
+            out.append(c)
+        c = Candidate(source, t.name(name), name)
+        c.plane, c.indices = hash_text(t.plane), (t.indices, True)
+        out.append(c)
+        for c in out[-len(t.palettes) - 1 :]:
+            c.width, c.height, c.levels = t.width, t.height, t.levels
+            c.format, c.layout = "P8", "swizzled"
+    if not out:
+        # A glob that names another container: listed, not guessed at.
+        c = Candidate(source, name, name)
+        c.note = "no P8 texture in the paired layout (enhance/paired.py)"
+        out.append(c)
+    return out
+
+
 def candidates(source, name, data, reencodes=False):
-    """The textures in one file, by what its bytes are; [] when it holds none."""
+    """The textures in one file, by what its bytes are; [] when it holds none.
+    The `paired` source's files are read for their resource headers alone."""
     try:
+        if source == "paired":
+            return _from_paired(source, name, data)
         if xpr.is_mix(data):
             return _from_container(source, name, xpr.parse_mix(data, raw=True))
         if data[:4] == xpr.XPR_MAGIC:
@@ -488,7 +523,10 @@ def join(cands, dumps):
                 texture_of.setdefault(h, t)
     rest = []
     guesses = []
+    planes = []
     for c in cands:
+        if c.plane:
+            planes.append(c)
         if c.palettes:
             # A map whose last entry is transparent already keys to the same
             # palette: one origin per hash, the unkeyed one (listed first).
@@ -500,11 +538,12 @@ def join(cands, dumps):
                 e = entries[h]
                 e["status"] = JOINED
                 e["origins"].append(dict(_origin(c), key=k) if k is not None else _origin(c))
-            if not hit:
+            if not hit and not c.plane:
                 unhashed.append(c)
             continue
         if not c.hashes:
-            unhashed.append(c)
+            if not c.plane:
+                unhashed.append(c)
             continue
         hit = [(lv, h) for lv, h in c.hashes if h in dumped]
         for _, h in hit:
@@ -542,7 +581,146 @@ def join(cands, dumps):
             if c.guess:
                 e["hash_guess"] = True
         e["origins"].append(_origin(c))
+    _plane_entries(entries, planes, dumps)
     return entries, unhashed
+
+
+def _same_colours(idx, words):
+    """Whether one colour per index explains a dumped level: the plane is
+    the texture's, under whatever palette the run bound."""
+    seen = {}
+    for i, c in zip(idx, words):
+        if seen.setdefault(i, c) != c:
+            return False
+    return True
+
+
+def _by_colours(planes, dumps):
+    """{dump hash: plane hash} of the P8 textures a dump older than the
+    plane hash holds, each named by the one plane of its size whose indices
+    its colours follow. Two such planes name nothing."""
+    by_size = {}
+    for c in planes:
+        if c.indices is not None:
+            by_size.setdefault((c.width, c.height), {})[c.plane] = c
+    out = {}
+    idx_of = {}
+    for d in dumps:
+        for h, t in d.textures.items():
+            m = t.meta
+            if m.get("format") != "P8" or m.get("plane_hash") or not t.path or h in out:
+                continue
+            rows = by_size.get((m["width"], m["height"]))
+            if not rows:
+                continue
+            try:
+                w, ht, bgra = t.read().levels_bgra()[0]
+            except (SourceError, IndexError):
+                continue
+            words = struct.unpack("<%dI" % (w * ht), bgra)
+            if len(set(words)) < 2:
+                # One colour fits every plane of the size: it names none.
+                continue
+            hits = []
+            for p, c in rows.items():
+                if p not in idx_of:
+                    data, swz = c.indices
+                    idx_of[p] = recolour.plane_indices(c.width, c.height, data, swz)
+                if _same_colours(idx_of[p], words):
+                    hits.append(p)
+            if len(hits) == 1:
+                out[h] = hits[0]
+    return out
+
+
+def _plane_entry(h, w, ht, levels):
+    return {
+        "hash": h,
+        "status": NOT_SEEN,
+        "origins": [],
+        "width": w,
+        "height": ht,
+        "levels": levels,
+        "format": "P8",
+        "layout": "swizzled",
+        "texels": _chain_texels(w, ht, levels),
+        "scenes": {},
+        "uses": 0,
+        "has_texels": True,
+        "recolour": True,
+        "palettes": [],
+    }
+
+
+def _link(e, d, h, t):
+    """A dumped palette of the plane: its hash listed, its run's facts the
+    plane's, as _merge_dump folds scenes."""
+    if h in e["palettes"]:
+        return
+    e["palettes"].append(h)
+    e["palettes"].sort()
+    e["scenes"][d.name] = e["scenes"].get(d.name, 0) + t.uses
+    e["uses"] += t.uses
+    m = t.meta
+    for k in ("min_filter", "mag_filter", "lod_min", "lod_max"):
+        if k in m and k not in e:
+            e[k] = m[k]
+    if "drawn_2d" in m:
+        e["drawn_2d"] = e.get("drawn_2d", True) and m["drawn_2d"]
+    for k in ("bump", "rt"):
+        if m.get(k):
+            e[k] = True
+    for k in ("wrap_u", "wrap_v"):
+        if m.get(k):
+            e[k] = edges.merged_address(e.get(k), m[k])
+
+
+def _plane_entries(entries, planes, dumps):
+    """The recolour entries (D5): one per index plane a file or a dump's .xti
+    holds, keyed by the plane hash, with the palettes the dumps saw it under
+    and their facts. A plane only a sidecar names has no indices to build
+    from: its palettes keep their exact entries, and no more."""
+    out = {}
+    for c in planes:
+        e = out.get(c.plane)
+        if e is None:
+            e = out[c.plane] = _plane_entry(c.plane, c.width, c.height, c.levels)
+        elif (e["width"], e["height"]) != (c.width, c.height):
+            # The same bytes at another size: the first plane keeps the key,
+            # and this one is no origin of it.
+            continue
+        e["origins"].append(_origin(c))
+    for d in dumps:
+        for h, (_, w, ht, levels) in d.planes.items():
+            e = out.get(h)
+            if e is None:
+                e = out[h] = _plane_entry(h, w, ht, levels)
+                e["status"] = UNNAMED
+            elif e["status"] == NOT_SEEN:
+                e["status"] = JOINED
+    named = _by_colours(planes, dumps)
+    for d in dumps:
+        for h, t in d.textures.items():
+            p = str(t.meta.get("plane_hash") or named.get(h, "")).upper()
+            if not p:
+                continue
+            if h in entries:
+                entries[h]["plane"] = p
+            e = out.get(p)
+            if e is None:
+                continue
+            if e["status"] == NOT_SEEN:
+                e["status"] = JOINED
+            _link(e, d, h, t)
+    for h, e in out.items():
+        if h in entries:
+            # The hash is of the bytes, not the format: a flat plane can hold
+            # the bytes of a one-colour texture of another format and size.
+            # The exact entry keeps the key, and says so; a flat plane has
+            # nothing to upscale.
+            entries[h]["plane_clash"] = [o["name"] for o in e["origins"]] or [h]
+            continue
+        entries[h] = e
 
 
 def open_sources(cfg, kinds, dump_dirs, game_files, repo):
@@ -558,6 +736,8 @@ def open_sources(cfg, kinds, dump_dirs, game_files, repo):
             feeders += [HookArchive(game_files, a, cfg["hook"], repo) for a in cfg["archives"]]
         elif kind == "loose":
             feeders.append(LooseSource(game_files, cfg["loose"]))
+        elif kind == "paired":
+            feeders.append(LooseSource(game_files, cfg["paired"], "paired", ()))
     return feeders, dumps
 
 

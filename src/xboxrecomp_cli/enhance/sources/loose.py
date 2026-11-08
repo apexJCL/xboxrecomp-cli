@@ -1,4 +1,6 @@
 """The `loose` source: .dds, .xpr and .xbx files under globs of game_files.
+The `paired` source is the same walk over any file its globs name: files
+holding P8 textures with their palettes (paired.py), whatever they are called.
 
 Patterns are fnmatch over the path below game_files, lower case with `/`
 (`data/textures/*`). A file reached through a link that leaves game_files is
@@ -22,8 +24,8 @@ def _inside(root, real):
 
 
 class LooseSource(Source):
-    def __init__(self, game_files, patterns):
-        self.name = "loose"
+    def __init__(self, game_files, patterns, name="loose", extensions=EXTENSIONS):
+        self.name = name
         self.label = game_files
         self._root = os.path.realpath(game_files)
         if not os.path.isdir(self._root):
@@ -36,7 +38,7 @@ class LooseSource(Source):
                 full = os.path.join(top, f)
                 rel = os.path.relpath(full, self._root).replace(os.sep, "/")
                 low = rel.lower()
-                if not low.endswith(EXTENSIONS):
+                if extensions and not low.endswith(extensions):
                     continue
                 if not any(fnmatch.fnmatchcase(low, p) for p in pats):
                     continue

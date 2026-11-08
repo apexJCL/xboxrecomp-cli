@@ -20,7 +20,7 @@ import math
 import tomllib
 
 CLASSES = ("font", "text", "ui", "world")
-SOURCES = ("archive", "hook", "loose", "dump")
+SOURCES = ("archive", "hook", "loose", "paired", "dump")
 PRESETS = ("hud", "ui", "world", "all", "traced")
 # The presets a game cannot redefine: `hud` is its [enhance.hud], `traced`
 # the magnification's (traced.py).
@@ -83,6 +83,7 @@ def game_config(m):
         "sources": srcs,
         "archives": arcs,
         "loose": list(tex.get("loose", [])),
+        "paired": list(tex.get("paired", [])),
         "hook": tex.get("hook") or hud.get("hook", ""),
         "exclude": _low(tex.get("exclude", [])),
         "presets": dict(tex.get("presets", {})),
@@ -386,7 +387,11 @@ def _level_bytes(w, h, encode):
 
 
 def encode_of(e, encode):
-    """`auto` as the build resolves it: BC1 when opaque, BC3 with alpha."""
+    """`auto` as the build resolves it: BC1 when opaque, BC3 with alpha. A
+    recolour entry is always 4 bytes a texel: indices and a weight, which no
+    block format can hold."""
+    if e.get("recolour"):
+        return "raw"
     if encode == "auto":
         return "bc3" if "alpha" in e.get("facts", ()) else "bc1"
     return encode

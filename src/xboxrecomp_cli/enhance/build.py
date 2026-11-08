@@ -33,13 +33,16 @@ from . import (
     inventory,
     mips,
     pack,
+    paired,
     raw,
+    recolour,
     tga,
     detile,
     tone,
     xpr,
 )
 from .sources import SourceError
+from .sources.dump import read_xti
 from .upscalers import Upscaler, UpscalerError, UpscalerMissing, by_name, get
 from .upscalers.builtin import resample
 
@@ -302,27 +305,96 @@ def decode_source(src):
     if kind == "raw":
         _, fmt, w, h, data, swizzled, palette = src
         return w, h, raw.decode_level(fmt, w, h, data, swizzled, palette)
+    if kind == "plane":
+        # A recolour entry seen as one image (preview, compare): its probe.
+        _, w, h, idx, colours = src
+        return w, h, recolour.probes(w, h, idx, colours)[0]
     _, w, h, bgra = src
     return w, h, pack.rgba_to_argb(bgra)
+
+
+class RecolourJob:
+    """A recolour entry's job (recolour.py): the plane's two probes, each a
+    Job of its own through the same upscaler, pad and crop, sent as one list;
+    `encode` reads the index pairs back out of the upscaled probes. No tone
+    and no detile: either would move a probe off the colours the
+    decomposition compares it with."""
+
+    def __init__(self, up, w, h, idx, colours, t, entry):
+        file_rgba, grey_rgba = recolour.probes(w, h, idx, colours)
+        plain = dict(t, tone="none", detile="none")
+        self.file = make_job(up, w, h, file_rgba, plain, entry)
+        self.grey = make_job(up, w, h, grey_rgba, plain, entry)
+        self.w, self.h, self.idx, self.colours = w, h, idx, colours
+        self.native, self.scale = self.file.native, self.file.scale
+        self.detile, self.detile_note = False, None
+        self.seconds = self.file.seconds
+        self.n_file = 0
+
+    def images(self):
+        out = self.file.images()
+        self.n_file = len(out)
+        return out + self.grey.images()
+
+    def finish(self, outs):
+        uw, uh, f = self.file.finish(outs[: self.n_file])
+        _, _, g = self.grey.finish(outs[self.n_file :])
+        for k, v in self.grey.seconds.items():
+            self.seconds[k] += v
+        return uw, uh, (f, g)
+
+    def encode(self, uw, uh, probes, e, t):
+        """(levels, payload, bc3, bc1, notes), as encode_chain's."""
+        tt = TIMED()
+        n = e.get("levels", 1)
+        files = mips.chain(uw, uh, probes[0], t["mips"], n, True)
+        greys = mips.chain(uw, uh, probes[1], t["mips"], n, True)
+        self.seconds["mip chain"] += TIMED() - tt
+        payload = recolour.chain_payload(
+            self.w,
+            self.h,
+            self.idx,
+            self.colours,
+            files,
+            greys,
+            self.file.mode_u,
+            self.file.mode_v,
+        )
+        return len(files), payload, False, False, []
+
+
+def _job_of(up, src, t, e):
+    """The job of a task's source: a plane's is a RecolourJob."""
+    if src[0] == "plane":
+        _, w, h, idx, colours = src
+        return RecolourJob(up, w, h, idx, colours, t, e)
+    w, h, rgba = decode_source(src)
+    return make_job(up, w, h, rgba, t, e)
+
+
+def _complete(job, outs, e, t):
+    """(uw, uh, encode_chain's result) of a job's upscaled images."""
+    uw, uh, out = job.finish(outs)
+    if isinstance(job, RecolourJob):
+        return uw, uh, job.encode(uw, uh, out, e, t)
+    return uw, uh, encode_chain(uw, uh, out, e, t, job.seconds, job.keep_colour)
 
 
 def _work(task):
     """One entry in a worker: everything from source texels to the payload."""
     e, t, src, name, params = task
     t0 = TIMED()
-    w, h, rgba = decode_source(src)
     up = get(name)
-    job = make_job(up, w, h, rgba, t, e)
+    job = _job_of(up, src, t, e)
     imgs = job.images()
     t1 = TIMED()
     outs = up.upscale(imgs, job.native, params)
     upscale_s = TIMED() - t1
-    uw, uh, out = job.finish(outs)
-    done = encode_chain(uw, uh, out, e, t, job.seconds, job.keep_colour)
+    uw, uh, done = _complete(job, outs, e, t)
     return (
         e["hash"],
-        w,
-        h,
+        job.w,
+        job.h,
         uw,
         uh,
         done,
@@ -347,16 +419,14 @@ def _prep_task(task):
     """A batch backend's texture in a worker, up to the images it is sent:
     the decode, the pad and the split cost the parent the GPU's idle time."""
     e, t, src, shape = task
-    w, h, rgba = decode_source(src)
-    job = make_job(shape, w, h, rgba, t, e)
+    job = _job_of(shape, src, t, e)
     return e["hash"], job, job.images(), resources.self_peak()
 
 
 def _finish_task(task):
     """A batch backend's result, on through the crop and the encode."""
     job, outs, e, t = task
-    uw, uh, out = job.finish(outs)
-    done = encode_chain(uw, uh, out, e, t, job.seconds, job.keep_colour)
+    uw, uh, done = _complete(job, outs, e, t)
     return (
         e["hash"],
         job.w,
@@ -401,6 +471,14 @@ class Row:
         data = self.data[: w * h * bpp]
         return ("raw", self.fmt, w, h, data, self.swizzled, palette)
 
+    def plane_source(self):
+        """A P8 row's source for its recolour entry: level 0's indices, rows
+        top down, and the file's colours as the probe's palette."""
+        if self.fmt != "P8" or self.colors is None:
+            return None
+        idx = recolour.plane_indices(self.width, self.height, self.data, self.swizzled)
+        return ("plane", self.width, self.height, idx, list(self.colors))
+
 
 def _dds_row(data):
     d = dds.parse(data)
@@ -414,9 +492,26 @@ def _xpr_row(d):
     return Row(d.width, d.height, d.fourcc.decode(), d.data, swizzled=not d.dxt)
 
 
-def name_rows(data, path):
+def _paired_rows(data, path):
+    """A paired file's rows: each (texture, palette), then the plane under
+    its first palette (none: the plane has no colours to probe with)."""
+    out = []
+    for t in paired.textures(data):
+        rows = [
+            Row(t.width, t.height, "P8", t.indices, True, recolour.colours_of_d3d(pal))
+            for _, pal in t.palettes
+        ]
+        out += [(t.name(path, k), r) for k, r in enumerate(rows)]
+        if rows:
+            out.append((t.name(path), rows[0]))
+    return out
+
+
+def name_rows(data, path, source=""):
     """[(name, Row)] of the textures the file holds; the same names the
-    inventory gave them."""
+    inventory gave them (inventory.candidates, which `source` steers too)."""
+    if source == "paired":
+        return _paired_rows(data, path)
     if xpr.is_mix(data):
         rows = xpr.parse_mix(data, raw=True)
         return [(path + "/" + sub.lower() if sub else path, _xpr_row(d)) for sub, d, _ in rows if d]
@@ -460,7 +555,7 @@ def sources_of(picked, feeders, dumps):
             continue
         for path, data in f.items():
             try:
-                rows = name_rows(data, path)
+                rows = name_rows(data, path, f.name)
             except (dds.DdsError, xpr.XprError, struct.error, ValueError):
                 continue
             for name, row in rows:
@@ -468,7 +563,10 @@ def sources_of(picked, feeders, dumps):
                     pair = todo.get(h)
                     if pair is None:
                         continue
-                    src = row.source(_key_of(pair[0], f.name, name))
+                    if pair[0].get("recolour"):
+                        src = row.plane_source()
+                    else:
+                        src = row.source(_key_of(pair[0], f.name, name))
                     if src is None:
                         continue
                     # The worker decodes it later, so an entry these texels
@@ -477,6 +575,9 @@ def sources_of(picked, feeders, dumps):
                     yield (*pair, src)
     for h in sorted(todo):
         e, t = todo[h]
+        if e.get("recolour"):
+            yield e, t, plane_of(e, dumps)
+            continue
         tex = dump_of(h, dumps)
         if tex is None:
             yield e, t, None
@@ -488,6 +589,35 @@ def sources_of(picked, feeders, dumps):
             yield e, t, None
             continue
         yield e, t, ("bgra", w, ht, bgra)
+
+
+def xti_of(h, dumps):
+    """The .xti path of a plane in the first dump with one, or None."""
+    return next((d.planes[h][0] for d in dumps if h in d.planes), None)
+
+
+def plane_of(e, dumps):
+    """A recolour entry's source from a dump: the .xti's indices, under a
+    palette a sidecar of the plane holds; None when the dumps lack either."""
+    path = xti_of(e["hash"], dumps)
+    colours = None
+    for d in dumps:
+        for p in e.get("palettes", ()):
+            t = d.textures.get(p)
+            if t is not None and t.meta.get("palette_argb"):
+                colours = recolour.colours_of_argb(t.meta["palette_argb"])
+                break
+        if colours:
+            break
+    if path is None or not colours:
+        return None
+    try:
+        x = read_xti(path, e["hash"])
+        idx = recolour.plane_indices(x.width, x.height, x.data, True)
+    except (SourceError, ValueError) as ex:
+        host.say("%s: %s" % (e["hash"], ex))
+        return None
+    return ("plane", x.width, x.height, idx, colours)
 
 
 def params_of(config, up):
@@ -702,7 +832,8 @@ def input_key(picked, dumps, ups, font, cfg):
         # and `fell_back` say that. Left out, a new class upscaler does not
         # rebuild the entries a rule's upscaler ran for, which it never touched.
         treat = {k: v for k, v in t.items() if k != "class_upscaler"}
-        rows.append([facts, treat, buildstate.sha256_file(tex.path) if tex else ""])
+        path = xti_of(e["hash"], dumps) if e.get("recolour") else tex.path if tex else None
+        rows.append([facts, treat, buildstate.sha256_file(path) if path else ""])
     atlas = cfg["hud"] if any(t["upscaler"] == "atlas" for _, t in picked) else {}
     return {
         "entries": buildstate.digest(rows),
@@ -785,6 +916,8 @@ def record_text(entries, ctx):
         ]
         if e.detile:
             lines.append('detile = "hex"')
+        if e.recolour:
+            lines.append("recolour = true")
         lines += [
             'texels_sha256 = "%s"' % e.texels_sha256,
         ]
@@ -1072,6 +1205,7 @@ class Build:
             bc3=is_bc3,
             bc1=is_bc1,
             detile=mark,
+            recolour=bool(e.get("recolour")),
         )
         self.spill.add(entry, payload)
         self.entries.append(entry)

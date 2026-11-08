@@ -252,7 +252,7 @@ def _inventory_path(a):
 
 def _one_line_about_sources(kinds):
     if not {"archive", "hook"} & set(kinds):
-        if "loose" in kinds:
+        if {"loose", "paired"} & set(kinds):
             return "no archive reader here: entries stay unnamed unless a loose file names them"
         return "no archive reader here: every entry stays unnamed"
     return ""
@@ -307,6 +307,12 @@ def _summary(doc, path, full):
     if variants:
         images = round(sum(1 / e["palette_variants"] for e in variants))
         out.append("  palettized: %d entries are variants of %d images" % (len(variants), images))
+    clashes = [e for e in rows if e.get("plane_clash")]
+    if clashes:
+        out.append("  recolour planes whose hash an exact entry keeps: %d" % len(clashes))
+        out += _lines_capped(
+            clashes, lambda e: "    %s %s" % (e["hash"], ", ".join(e["plane_clash"])), full
+        )
     if seen:
         out.append("not seen (in the sources, no dump holds their hash): %d" % len(seen))
         out += _lines_capped(seen, lambda e: "  %s %s" % (e["hash"], _name(e)), full)
@@ -761,8 +767,11 @@ def run_build(a):
             scale,
             text_scale,
             spill=spill.path,
-            # v4 only with a detile mark: a pack without one keeps its v3 bytes.
-            version=pack.VERSION_DETILE
+            # v4 only with a detile mark, v5 with a recolour entry: a pack
+            # without either keeps its v3 bytes, which an older runtime reads.
+            version=pack.VERSION_RECOLOUR
+            if any(e.recolour for e in made.entries)
+            else pack.VERSION_DETILE
             if any(e.detile for e in made.entries)
             else pack.VERSION_CHAINS,
         )

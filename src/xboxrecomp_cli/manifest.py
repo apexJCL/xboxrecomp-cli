@@ -229,7 +229,7 @@ SPEC = {
     "enhance": {},
     "enhance.textures": {
         # The readers, in order (enhance/sources/): archive, hook, loose,
-        # dump. Empty: the [enhance.hud] reader when it names archives, and
+        # paired, dump. Empty: the [enhance.hud] reader when it names archives, and
         # the dump.
         "sources": (STRS, []),
         # Archive basenames (or hook paths) under data.game_files; empty:
@@ -238,6 +238,9 @@ SPEC = {
         # fnmatch patterns ('/', lower case) of the loose files under
         # data.game_files; the hook's script, as enhance.hud.hook.
         "loose": (STRS, []),
+        # fnmatch patterns, as loose, of the files holding P8 textures with
+        # their palettes (enhance/paired.py), any extension.
+        "paired": (STRS, []),
         "hook": (STR, ""),
         # Names never packed, whatever their class.
         "exclude": (STRS, []),
@@ -447,7 +450,7 @@ LANGUAGES = ("en", "ja", "de", "fr", "es", "it", "ko", "zh", "pt")
 # benches (package says the manifest has no [package]). A game without
 # [public] is not published; one without [layout] has the standard one;
 # one without [hud] has no HUD table.
-TEXTURE_SOURCES = ("archive", "hook", "loose", "dump")
+TEXTURE_SOURCES = ("archive", "hook", "loose", "paired", "dump")
 TEXTURE_CLASS_KEYS = ("font", "text", "ui", "world", "grid")
 OPTIONAL = {"package", "enhance", "wizard", "public", "layout", "extract", "hud", "saves"}
 PUBLIC_MODES = ("export", "history")

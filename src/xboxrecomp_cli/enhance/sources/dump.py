@@ -8,6 +8,10 @@ RECOMP_DEBUG=tex_dump=<dir> (the toolkit's docs/formats/texture-dump.md).
                  not name was still uploaded once
   volatile.json  [{offset, width, height, hashes}]: addresses whose hash
                  kept changing
+  <plane>.xti    a P8 index plane, once per plane: the .xtd header (magic
+                 XRTI, the plane hash, the byte count), then the guest's
+                 index bytes, swizzled, every level; a P8 sidecar's
+                 `plane_hash` names it, its `palette_argb` the palette
 
 render_targets.json is in the folder too and is not read: a target has no
 hash, so no pack entry could ever match a row of it. What it can say about a
@@ -24,11 +28,13 @@ import os
 import re
 import struct
 
+from ..texhash import tex_hash
 from .base import Entry, Source, SourceError
 
 XTD_HEADER = struct.Struct("<4sIQ8IQQ")
 XTD_MAGIC = b"XRTD"
 XTD_VERSION = 1
+XTI_MAGIC = b"XRTI"
 HASH_NAME = re.compile(r"^[0-9A-Fa-f]{16}$")
 FLAG_SWIZZLED, FLAG_LINEAR, FLAG_DXT, FLAG_PALETTE = 1, 2, 4, 8
 
@@ -97,6 +103,48 @@ class Xtd:
         return a.count(255) != len(a)
 
 
+class Xti:
+    """A parsed .xti: the plane's size and level count, and `data` its
+    index bytes as the guest holds them (swizzled, every level)."""
+
+    __slots__ = ("hash", "width", "height", "levels", "data")
+
+    def __init__(self, data):
+        if len(data) < XTD_HEADER.size:
+            raise SourceError("too short for an index plane header")
+        magic, version, h, w, ht, levels, _, _, _, _, off, count, _ = XTD_HEADER.unpack_from(
+            data, 0
+        )
+        if magic != XTI_MAGIC:
+            raise SourceError("not an index plane file")
+        if version != XTD_VERSION:
+            raise SourceError("index plane version %d, this reads %d" % (version, XTD_VERSION))
+        if not w or not ht or not levels:
+            raise SourceError("empty index plane")
+        if off < XTD_HEADER.size or off + count != len(data) or count < w * ht:
+            raise SourceError("%d bytes at %d do not fill its %d" % (count, off, len(data)))
+        self.hash = hash_text(h)
+        self.width = w
+        self.height = ht
+        self.levels = levels
+        self.data = data[off:]
+
+
+def read_xti(path, plane):
+    """The checked Xti of a plane: its header's key and the hash of its
+    bytes are the plane hash, or SourceError."""
+    try:
+        with open(path, "rb") as f:
+            x = Xti(f.read())
+    except (OSError, SourceError) as e:
+        raise SourceError("%s: %s" % (path, e)) from e
+    if x.hash != plane:
+        raise SourceError("%s: its header says %s" % (path, x.hash))
+    if hash_text(tex_hash(x.data)) != plane:
+        raise SourceError("%s: its bytes do not hash to %s" % (path, plane))
+    return x
+
+
 class Texture:
     """One sidecar. `meta` is the sidecar's own dict; the keys a reader may
     rely on are checked here, the rest (the magnification, say) pass through."""
@@ -148,7 +196,9 @@ def _drop_bad_facts(meta):
 class DumpSource(Source):
     """`textures` maps each hash to its Texture; `volatile` is the set of
     hashes volatile.json marks, `volatile_addresses` its row count,
-    `bad_facts` the sidecars holding a draw fact that is no true or false."""
+    `bad_facts` the sidecars holding a draw fact that is no true or false,
+    `planes` each index plane's (.xti path, width, height, levels) by its
+    plane hash."""
 
     def __init__(self, directory, name=None):
         self.directory = directory
@@ -159,12 +209,16 @@ class DumpSource(Source):
         self.volatile = set()
         self.volatile_addresses = 0
         self.bad_facts = 0
+        self.planes = {}
         if not os.path.isdir(directory):
             raise SourceError("%s: no such folder" % directory)
         counts = self._counts()
         self._volatile()
         for f in sorted(os.listdir(directory)):
             stem, ext = os.path.splitext(f)
+            if ext == ".xti" and HASH_NAME.match(stem):
+                self._plane(stem.upper(), os.path.join(directory, f))
+                continue
             if ext != ".json" or not HASH_NAME.match(stem):
                 continue
             h = stem.upper()
@@ -202,6 +256,30 @@ class DumpSource(Source):
             for h, t in sorted(self.textures.items())
             if t.path
         ]
+
+    def _plane(self, h, path):
+        """The header alone is read here; its bytes are hashed when a build
+        reads them (read_xti)."""
+        try:
+            with open(path, "rb") as f:
+                head = f.read(XTD_HEADER.size)
+            magic, version, key, w, ht, levels, _, _, _, _, off, count, _ = XTD_HEADER.unpack_from(
+                head, 0
+            )
+        except (OSError, struct.error) as e:
+            self.problems.append("%s.xti: %s" % (h, e))
+            return
+        if (
+            magic != XTI_MAGIC
+            or version != XTD_VERSION
+            or hash_text(key) != h
+            or not w
+            or not ht
+            or off + count != os.path.getsize(path)
+        ):
+            self.problems.append("%s.xti: not a whole index plane of that hash" % h)
+            return
+        self.planes[h] = (path, w, ht, levels)
 
     @staticmethod
     def _bad(meta, h):

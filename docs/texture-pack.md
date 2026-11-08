@@ -37,8 +37,9 @@ machine, for you.
 4. `mygame enhance textures build --preset P`: into
    `dist/enhance/textures/textures.pack`, with `textures-pack.toml`, its record.
    The texels come from the game's files where they hold them (DXT, the
-   uncompressed formats, and P8 TGAs whose colour map a dump confirmed as the
-   palette), else from a dump. An entry neither holds is left out and counted.
+   uncompressed formats, and P8 textures: see [Palettized
+   textures](#palettized-textures)), else from a dump. An entry neither holds
+   is left out and counted.
    Encode notes are counted per kind; `--notes` names each texture.
 5. `mygame package steamos --texture-pack`: the pack in your private bundle,
    enabled in its `config.default.toml`. Or copy the pack beside your build and
@@ -221,6 +222,73 @@ entries a rule asks it for, the build deciding; the manifest says
 [rule."hash:04021505C5771610"]   # a ground tile
 detile = "hex"
 ```
+
+## Palettized textures
+
+A P8 texture's hash folds in the palette the game binds, so one picture has a
+hash per palette, and a game that builds palettes at run time (a character
+editor's tints, a car's paint) has hashes no file and no dump can list. The
+build gives such a texture two kinds of entry:
+
+- **Exact**: one picture under one palette, built like any other entry. It
+  comes from a P8 TGA whose colour map a dump confirmed, a dump's own texels,
+  or a `paired` file's texture under each of its palettes.
+- **Recolour**: the upscaled index plane, under the plane hash (the hash of
+  the index bytes alone). Each texel holds two palette indices and a weight,
+  and the runtime blends the two colours of whatever palette the game binds.
+  One entry serves every palette of the plane. The pack is then written as
+  version 5 (`XRTP_FLAG_RECOLOUR`, flag bit 7), which an older runtime
+  refuses; one without stays version 3 or 4.
+
+An exact entry wins at the runtime's lookup, so a palette a dump confirmed
+keeps its better upscale. The recolour entry covers the rest.
+
+An upscaler makes colours, not indices, so the build upscales two probes of
+the plane: the plane through a known palette (the file's map, or a palette a
+dump saw), and each index as its own grey. The second separates indices the
+palette gives one colour. Each output texel then takes the index pair and
+weight, from the indices around its source texel, whose blend is nearest both
+results. Expect less than an exact entry gives. On BLiNX 2's character parts,
+against upscaling the live palette's picture itself, it measured about 31 dB
+PSNR (26 to 34). A lookup in palette space reached 10 to 17 dB. Such an entry
+is always raw, 4 bytes a texel, never block-encoded. Every mip level is
+decomposed from the level-0 indices and the probes mipped to that level, so
+a coarse level can blend indices a file's own mip would not. The step is pure
+Python, about a microsecond a texel: 2 to 3 seconds for a 512x256 plane at 4x,
+small beside the upscaler's time.
+
+A recolour entry needs the plane's indices from one of:
+
+- a colour-mapped TGA in the game's files;
+- a `paired` file's texture;
+- a dump's `<plane>.xti`, which the runtime writes once per plane, with a
+  P8 sidecar naming the plane (`plane_hash`) for the palette of the first
+  probe.
+
+A plane a dump names but no file or `.xti` holds gets its exact entries only.
+A dump older than `plane_hash` is joined to a file's plane by its colours:
+one colour per index of the one plane of its size that fits. A one-colour
+dump fits every plane, so it names none.
+
+The hash is of the bytes, not the format, so a flat plane can share its hash
+with a one-colour texture of another format. The exact entry keeps the key,
+the inventory marks it `plane_clash` with the plane's names, and its summary
+counts them. Such a plane has nothing to upscale.
+
+`sources = [..., "paired"]` with `paired = ["globs"]` in `[enhance.textures]`
+reads each named file, whatever it is called, for the Direct3D 8 resource
+headers of P8 textures and the palettes after each one. Burnout 3's car files
+hold a texture and up to eight paint palettes, for example. Each (texture,
+palette) is an exact entry named `FILE/p8@OFFSET/palK`, and the plane is a
+recolour entry named `FILE/p8@OFFSET`.
+
+`paired` reads one layout, Burnout 3's: the headers are in the file as the
+game loads it, each Data offset counts from its texture header's place in the
+file, a palette's size is its Common word's D3DPALETTESIZE (256, 128, 64 or
+32 entries), and each palette header follows its texture's header with its
+data past the texture's indices. A header that breaks any of these is
+dropped, and a file with none left is listed under "no hash" rather than
+guessed at. A container of another layout needs its own reader.
 
 ## Upscalers
 

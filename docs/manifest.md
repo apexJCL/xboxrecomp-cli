@@ -579,9 +579,10 @@ This table is optional. Without it, `enhance textures` takes what it can from `[
 
 | Key | Default | Meaning |
 |---|---|---|
-| `sources` | from `[enhance.hud]`, plus `"dump"`; else `["dump"]` | Where textures come from: `"archive"` (IPK1 pairs), `"hook"` (`[enhance.hud]`'s protocol), `"loose"` (files under `data.game_files`), `"dump"` (a run's `RECOMP_DEBUG=tex_dump` directory). With no archive or hook, entries stay unnamed unless a loose file names them. |
+| `sources` | from `[enhance.hud]`, plus `"dump"`; else `["dump"]` | Where textures come from: `"archive"` (IPK1 pairs), `"hook"` (`[enhance.hud]`'s protocol), `"loose"` (files under `data.game_files`), `"paired"` (files holding P8 textures with their palettes), `"dump"` (a run's `RECOMP_DEBUG=tex_dump` directory). With no archive or hook, entries stay unnamed unless a loose file names them. |
 | `archives` | `[enhance.hud]`'s and its languages' | The archives to read, as in `[enhance.hud]`. |
 | `loose` | `[]` | fnmatch patterns of loose files, `/` separators. |
+| `paired` | `[]` | fnmatch patterns of the files `"paired"` reads, whatever their extension: each P8 texture's resource header and its palettes make an exact entry per palette and a recolour entry for the plane ([texture-pack.md](texture-pack.md#palettized-textures)). |
 | `hook` | `[enhance.hud]`'s | The hook script; required with `"hook"`. |
 | `exclude` | `[]` | Patterns of entries left out of every pack. |
 | `classes` | `{}` | Per class (`ui`, `text`, `font`, `world`, and `grid` for a sprite sheet's fact), the name patterns that make an entry of it. `world` is special: when set, a named entry that no pattern holds is excluded. |

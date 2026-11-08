@@ -30,6 +30,7 @@ from xboxrecomp_cli.enhance import (
     png,
     scaler,
     swizzle,
+    texhash,
     textures,
     textures_cfg,
     tga,
@@ -658,7 +659,11 @@ def test_uncompressed_and_p8_archive_textures_are_built_with_no_texels_dumped(d,
         out = capsys.readouterr().out
         assert " 0 left out" in out
         rows = payloads(os.path.join(G.dist, "enhance", "textures", "textures.pack"))
-        assert int(p8_hash(t, 31), 16) in rows and len(rows) == 2
+        # The dumped palette's exact entry, the DDS, and the plane's recolour
+        # entry for the palettes no dump saw.
+        plane = texhash.tex_hash(swizzle.swizzle(t.indices, 16, 16, 1))
+        assert int(p8_hash(t, 31), 16) in rows and len(rows) == 3
+        assert rows.pop(plane)[3] & pack.FLAG_RECOLOUR
         texel = {}
         for h, (w, ht, _, flags, payload) in rows.items():
             fourcc = b"DXT5" if flags & pack.FLAG_BC3 else b"DXT1"
@@ -669,14 +674,17 @@ def test_uncompressed_and_p8_archive_textures_are_built_with_no_texels_dumped(d,
         assert list(texel.values()) == [bytes((255, 0, 0, 255))]
 
 
-def test_a_p8_tga_no_dump_names_is_not_built(d, capsys):
+def test_a_p8_tga_no_dump_names_is_built_as_its_plane_alone(d, capsys):
     with fake_tree(d):
-        G, dumps, _ = raw_game(d)
+        G, dumps, t = raw_game(d)
         assert textures.run(inv_args(dump=dumps)) == 0
         assert textures.run(build_args(preset="all")) == 0
         rows = payloads(os.path.join(G.dist, "enhance", "textures", "textures.pack"))
-        # The red DDS alone: the TGA's palette is the game's to choose.
-        assert len(rows) == 1
+        # The red DDS and the TGA's recolour entry: its palette is the game's
+        # to choose, so no exact entry under the file's.
+        plane = texhash.tex_hash(swizzle.swizzle(t.indices, 16, 16, 1))
+        assert len(rows) == 2 and rows[plane][3] & pack.FLAG_RECOLOUR
+        assert int(p8_hash(t), 16) not in rows
         capsys.readouterr()
 
 
