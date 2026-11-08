@@ -1517,10 +1517,70 @@ def test_the_summary_and_the_record_count_the_defaulted_entries(d, capsys):
         assert textures.run(inv_args()) == 0
         capsys.readouterr()
         assert textures.run(build_args(preset="all")) == 0
-        assert "1: world textures no dump recorded a mode for" in capsys.readouterr().out
+        out = capsys.readouterr().out
+        assert "1: world textures no dump recorded a mode for, padded as wrap" in out
+        assert "(--notes names them)" in out and "wall.dds: no recorded" not in out
         rec = os.path.join(G.dist, "enhance", "textures", "textures-pack.toml")
         with open(rec, "rb") as f:
             assert tomllib.load(f)["wrap_defaulted"] == 1
+
+
+def test_notes_name_each_texture_padded_as_wrap_for_lack_of_a_mode(d, capsys):
+    with fake_tree(d):
+        world_game(d)
+        assert textures.run(inv_args()) == 0
+        capsys.readouterr()
+        assert textures.run(build_args(preset="all", notes=True)) == 0
+        out = capsys.readouterr().out
+        assert "1: world textures no dump recorded a mode for, padded as wrap\n" in out
+        assert "world/wall.dds: no recorded address mode, padded as wrap" in out
+        assert "ui_bar.dds: no recorded" not in out
+
+
+def test_the_wrap_fallback_counts_what_the_pack_pads_by_it():
+    def entry(h, cls, **kw):
+        return dict({"hash": h, "class": cls, "origins": [{"name": "t/%s" % h}]}, **kw)
+
+    auto = {"edges": "auto"}
+    picked = [
+        (entry("0A", "world"), auto),
+        (entry("0B", "world", wrap_u="wrap"), auto),
+        (entry("0C", "world", wrap_u="clamp_edge", wrap_v="wrap"), auto),
+        (entry("0D", "world"), auto),
+        (entry("0E", "ui"), auto),
+        (entry("0F", "world"), {"edges": "clamp"}),
+        ({"hash": "10", "class": "world"}, auto),
+    ]
+    made = [pack.PackEntry(int(e["hash"], 16), 4, 4, None) for e, _ in picked]
+    # One untraced axis is enough: that axis is padded as wrap. A traced pair, a
+    # class that clamps and an explicit mode are not counted, nor an entry
+    # left out of the pack (0D).
+    assert build.wrap_defaulted(picked, [p for p in made if p.hash != 0x0D]) == [
+        "10",
+        "t/0A",
+        "t/0B",
+    ]
+    assert build.wrap_defaulted(picked, []) == []
+
+
+def test_a_world_texture_left_out_is_not_counted_as_padded(d, capsys, monkeypatch):
+    real = build.sources_of
+
+    def no_world_texels(*a):
+        for e, t, src in real(*a):
+            yield e, t, None if e["class"] == "world" else src
+
+    monkeypatch.setattr(build, "sources_of", no_world_texels)
+    with fake_tree(d):
+        G = world_game(d)
+        assert textures.run(inv_args()) == 0
+        capsys.readouterr()
+        assert textures.run(build_args(preset="all")) == 0
+        out = capsys.readouterr().out
+        assert " 1 left out" in out and "padded as wrap" not in out
+        rec = os.path.join(G.dist, "enhance", "textures", "textures-pack.toml")
+        with open(rec, "rb") as f:
+            assert tomllib.load(f)["wrap_defaulted"] == 0
 
 
 def test_an_unrecorded_world_texture_is_seamless_across_its_edge(d):

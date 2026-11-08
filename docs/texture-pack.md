@@ -129,10 +129,17 @@ script, or a plugin that finds its own files, has bytes of its own only: change
 what it runs and the build still says current, so delete the pack yourself.
 
 A world texture no dump recorded an address mode for is padded as `wrap`, since
-world textures mostly tile, and the build's summary counts them. A recorded mode
-always wins. Every other class pads as `clamp` when none is recorded. When scenes
-recorded different modes for a texture, per axis the one that repeats wins: `wrap`
-over `mirror` over the clamps, whatever the order of the dumps.
+world textures mostly tile. A wrapped pad on a texture the game clamps only
+touches its rim, where a clamped pad on a tile puts a seam in every repeat. The
+trace's UV spans (`inventory --tiles`) cannot settle it either: a span over 1.25
+proves a repeat, but one reading "once" does not prove a texture is clamp-safe,
+because the geometry can tile it with one quad per repeat. The build counts the
+textures padded this way (any axis with no recorded mode) among its encode
+notes, `--notes` names them, and the record keeps the count as
+`wrap_defaulted`. A recorded mode always wins. Every other class pads as
+`clamp` when none is recorded. When scenes recorded different modes for a
+texture, per axis the one that repeats wins: `wrap` over `mirror` over the
+clamps, whatever the order of the dumps.
 
 `dering = true` in a class or a rule clamps each upscaled pixel, per channel, to
 the lowest and highest value of the 3x3 texels around its source texel, after

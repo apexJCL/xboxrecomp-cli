@@ -573,9 +573,16 @@ def notes_of(picked, ups):
     return lines
 
 
-def wrap_defaulted(picked):
-    """How many entries have a pad mode no dump recorded (edges.UNRECORDED)."""
-    return sum(1 for e, t in picked if edges.defaulted(e, t["edges"]))
+def wrap_defaulted(picked, entries):
+    """The names of the pack's entries (PackEntry) padded by edges.UNRECORDED
+    on an axis no dump recorded a mode for. Only what made the pack counts: an
+    entry left out was padded as nothing."""
+    built = {p.hash for p in entries}
+    return sorted(
+        e["origins"][0]["name"] if e.get("origins") else e["hash"]
+        for e, t in picked
+        if int(e["hash"], 16) in built and edges.defaulted(e, t["edges"])
+    )
 
 
 def dump_of(h, dumps):
@@ -635,6 +642,7 @@ def record_text(entries, ctx):
         "reproducible_scope = %s" % _toml(ctx["scope"]),
         "languages = [%s]" % ", ".join(_toml(x) for x in ctx["languages"]),
         "only = [%s]" % ", ".join(_toml(x) for x in ctx["only"]),
+        "# World entries no dump recorded an address mode for, padded as wrap.",
         "wrap_defaulted = %d" % ctx.get("wrap_defaulted", 0),
         "entries = %d" % len(entries),
     ]

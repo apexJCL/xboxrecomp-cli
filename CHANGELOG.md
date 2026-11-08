@@ -15,6 +15,13 @@ a release by its tag in `game.toml`'s `[cli]` table.
   row asks; strength 0.7 by default. `--list` shows it, and the preview
   renders it.
 
+### Changed
+- `enhance textures build`: the world textures padded as `wrap` because no
+  dump recorded an address mode for them are an encode note now: `--notes`
+  names each, entries left out of the pack are no longer counted, and the
+  texture-pack doc says why `wrap` stays the fallback (a trace span reading
+  "once" does not prove a texture can clamp).
+
 ## [0.22.0] - 2026-11-07
 
 ### Added

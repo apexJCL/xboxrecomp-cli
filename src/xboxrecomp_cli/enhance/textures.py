@@ -750,7 +750,7 @@ def run_build(a):
     finally:
         spill.discard()
     pack.read_index(path)
-    defaulted = build.wrap_defaulted(picked)
+    defaulted = build.wrap_defaulted(picked, made.entries)
     ctx = {
         "tool": "xboxrecomp-cli " + __version__,
         "scale": scale,
@@ -761,7 +761,7 @@ def run_build(a):
         "config_path": _record_path(conf.path, G.root),
         "config_sha256": conf.sha256,
         "scope": build.scope_of(made.upscalers, made.font_info),
-        "wrap_defaulted": defaulted,
+        "wrap_defaulted": len(defaulted),
         "languages": languages,
         "only": list(a.only or ()),
         "upscalers": made.upscalers,
@@ -799,7 +799,15 @@ def run_build(a):
     for n, c in sorted(made.notes.items()):
         host.say("  %d: %s%s" % (c, n, "" if a.notes else " (--notes names them)"))
     if defaulted:
-        host.say("  %d: world textures no dump recorded a mode for, padded as wrap" % defaulted)
+        # An encode note like the others: a world texture with no traced mode
+        # may be one the game clamps, so these are the ones to look at.
+        host.say(
+            "  %d: world textures no dump recorded a mode for, padded as wrap%s"
+            % (len(defaulted), "" if a.notes else " (--notes names them)")
+        )
+        if a.notes:
+            for name in defaulted:
+                host.say("%s: no recorded address mode, padded as wrap" % name)
     budget = config.get("budget", {}).get("pack_mb", 0)
     if budget and os.path.getsize(path) > budget * 1e6:
         host.say("  over budget.pack_mb %d: rules or lower scales bring it down" % budget)
