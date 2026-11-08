@@ -11,8 +11,9 @@ import ntpath
 import os
 import shutil
 import subprocess
+import tomllib
 
-from xboxrecomp_cli import build, host, main, manifest, pipeline, toolkit, wizard
+from xboxrecomp_cli import build, host, main, manifest, pad_setups, pipeline, toolkit, wizard
 from xboxrecomp_cli import package as pkg
 from xboxrecomp_cli.bench import sync
 from xboxrecomp_cli.package import lib as pl
@@ -217,6 +218,65 @@ def test_notice_optional(d, monkeypatch):
         write(G.path("NOTICE"), "third parties\n")
         pkg.write_common(payload, "windows", "v", pl)
         assert "NOTICE" in os.listdir(payload)
+
+
+def test_saves_signing_staged(d, monkeypatch):
+    """The Saves page's re-sign recipes go beside the exe in every package
+    (pad-recording-ui 3.5c); a game with no [saves] gets no file."""
+    recipe = {"glob": "*/a.bin", "size": 64, "data": [0, 40], "digest": 40, "key": "roamable"}
+    with game2_tree(d) as (G, _):
+        host.g().m["package"] = {"content": "packaging"}
+        G.content = G.path("packaging")
+        write(os.path.join(G.content, "launch.env.default.windows"), "LOG_KEEP=10\n")
+        write(os.path.join(G.content, "config.default.toml"), "# none\n")
+        write(G.path("LICENSE"), "MIT\n")
+        monkeypatch.setattr(pkg, "readme", lambda *a: None)
+        monkeypatch.setattr(toolkit, "toolkit_dir", lambda: os.path.join(d, "no-toolkit"))
+        payload = os.path.join(d, "payload")
+        os.makedirs(payload)
+        pkg.write_common(payload, "windows", "v", pl, game_files=False)
+        assert "saves-signing.toml" not in os.listdir(payload)
+        host.g().m["saves"] = {"title_ids": [1], "signing": "resign", "signed": [recipe]}
+        pkg.write_common(payload, "windows", "v", pl, game_files=False)
+        with open(os.path.join(payload, "saves-signing.toml"), "rb") as f:
+            assert tomllib.load(f) == {"format": 1, "signing": "resign", "signed": [recipe]}
+
+
+def test_pad_setups_staged(d, monkeypatch):
+    """config/pad-setups/*.pad go to <payload>/pad-setups with LF ends
+    (pad-recording-ui 3.3b); a game without the folder gets none, and a
+    rebuild drops a setup the repo no longer has."""
+    with game2_tree(d) as (G, _):
+        host.g().m["package"] = {"content": "packaging"}
+        G.content = G.path("packaging")
+        write(os.path.join(G.content, "launch.env.default.windows"), "LOG_KEEP=10\n")
+        write(os.path.join(G.content, "config.default.toml"), "# none\n")
+        write(G.path("LICENSE"), "MIT\n")
+        monkeypatch.setattr(pkg, "readme", lambda *a: None)
+        monkeypatch.setattr(toolkit, "toolkit_dir", lambda: os.path.join(d, "no-toolkit"))
+        payload = os.path.join(d, "payload")
+        os.makedirs(payload)
+        pkg.write_common(payload, "windows", "v", pl, game_files=False)
+        assert "pad-setups" not in os.listdir(payload)
+        src = G.path("config", "pad-setups")
+        write(os.path.join(src, "stage.pad"), "# xbr-export: pad 1\r\ng0:a:2\r\n")
+        write(os.path.join(src, "old.pad"), "g0:b:1\n")
+        write(os.path.join(src, "notes.txt"), "not a setup\n")
+        pkg.write_common(payload, "windows", "v", pl, game_files=False)
+        out = os.path.join(payload, "pad-setups")
+        assert sorted(os.listdir(out)) == ["old.pad", "stage.pad"]
+        with open(os.path.join(out, "stage.pad"), "rb") as f:
+            assert f.read() == b"# xbr-export: pad 1\ng0:a:2\n"
+        os.remove(os.path.join(src, "old.pad"))
+        assert pad_setups.stage(G.root, payload) == 1
+        assert os.listdir(out) == ["stage.pad"]
+        with open(os.path.join(src, "big.pad"), "wb") as f:
+            f.truncate(pad_setups.FILE_MAX + 1)
+        try:
+            pad_setups.stage(G.root, payload)
+            raise AssertionError("a setup over the cap was staged")
+        except host.CliError as e:
+            assert "big.pad" in str(e)
 
 
 def test_toolkit_licenses_staged(d, monkeypatch):

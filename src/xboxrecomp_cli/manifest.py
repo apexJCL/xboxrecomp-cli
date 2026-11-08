@@ -8,6 +8,8 @@ to build from blinx2.py's ROOT. use(game) makes it the current game for the
 modules that act on one (current()).
 """
 
+import fnmatch
+import functools
 import math
 import os
 import re
@@ -1560,6 +1562,11 @@ def _check_values(m):
 SAVES_SIGNED_KEYS = ("glob", "size", "data", "digest", "key")
 SAVES_SIGN_KEYS = ("roamable",)
 SAVES_DIGEST = 20  # HMAC-SHA1
+# The runtime's saves-signing.toml reader (toolkit saves_sign.h) holds this
+# many recipes of globs this long; a game.toml past them would build a file
+# the game refuses whole.
+SAVES_SIGNED_MAX = 64
+SAVES_GLOB_MAX = 128  # bytes, UTF-8
 
 
 def _int(v):
@@ -1586,7 +1593,10 @@ def _check_saves(m):
         errors.append('saves.signed: signing = "resign" needs at least one [[saves.signed]]')
     if s["signed"] and s["signing"] != "resign":
         errors.append('saves.signed: only with signing = "resign"')
+    if len(s["signed"]) > SAVES_SIGNED_MAX:
+        errors.append("saves.signed: at most %d entries" % SAVES_SIGNED_MAX)
     by_glob = {}
+    ok = []
     for i, e in enumerate(s["signed"]):
         name = "saves.signed[%d]" % i
         bad = sorted(set(e) - set(SAVES_SIGNED_KEYS))
@@ -1602,9 +1612,24 @@ def _check_saves(m):
             or not g
             or g.startswith("/")
             or "\\" in g
+            or '"' in g
+            or any(ord(c) < 0x20 for c in g)
             or ".." in g.split("/")
         ):
-            errors.append("%s.glob: a pattern below UDATA/<tid>/, with /, no '..'" % name)
+            # No quote or control byte either: saves-signing.toml carries
+            # the glob as a TOML string without escapes.
+            errors.append(
+                "%s.glob: a pattern below UDATA/<tid>/, with /, no '..', quote or backslash" % name
+            )
+            continue
+        if not g.isascii():
+            # The runtime folds case in ASCII only and .lower() folds
+            # Unicode, so a non-ASCII glob could match in one and not the
+            # other.
+            errors.append("%s.glob: ASCII only" % name)
+            continue
+        if len(g.encode("utf-8")) > SAVES_GLOB_MAX:
+            errors.append("%s.glob: at most %d bytes" % (name, SAVES_GLOB_MAX))
             continue
         if not _int(size) or size <= 0:
             errors.append("%s.size: a positive byte count" % name)
@@ -1620,17 +1645,74 @@ def _check_saves(m):
         if e["key"] not in SAVES_SIGN_KEYS:
             errors.append('%s.key: "roamable"' % name)
         by_glob.setdefault(g.lower(), []).append((name, size, data, dg))
+        ok.append((name, g.lower(), size, data, dg))
     for rs in by_glob.values():
         if len({r[1] for r in rs}) > 1:
             errors.append("%s: entries for one glob must share size" % rs[0][0])
-        for name, _, _, dg in rs:
-            for other, _, data, _ in rs:
-                if dg < data[1] and data[0] < dg + SAVES_DIGEST:
-                    errors.append("%s.digest: inside %s's data range" % (name, other))
-            for other, _, _, dg2 in rs:
-                if other != name and abs(dg - dg2) < SAVES_DIGEST:
-                    errors.append("%s.digest: overlaps %s's" % (name, other))
+    # Every recipe a file matches is applied to it, so the overlap checks
+    # cover every pair of one size whose globs can match one name, not
+    # only the pairs of one glob (as the runtime's saves_sign.c).
+    for name, g, size, _, dg in ok:
+        for other, g2, size2, data, dg2 in ok:
+            inside = dg < data[1] and data[0] < dg + SAVES_DIGEST
+            over = other != name and abs(dg - dg2) < SAVES_DIGEST
+            if size2 != size or not (inside or over) or (g2 != g and not globs_meet(g, g2)):
+                continue
+            if inside:
+                errors.append("%s.digest: inside %s's data range" % (name, other))
+            if over:
+                errors.append("%s.digest: overlaps %s's" % (name, other))
     return errors
+
+
+@functools.lru_cache(maxsize=256)
+def _glob_tokens(g):
+    """A glob's tokens: None for '*', else the set of characters one
+    position matches, as fnmatch.fnmatchcase takes that token (the runtime
+    tokenizes the same way: an unclosed '[' is a literal)."""
+    out = []
+    i = 0
+    while i < len(g):
+        if g[i] == "*":
+            out.append(None)
+            i += 1
+            continue
+        n = 1
+        if g[i] == "[":
+            c = i + 1
+            if c < len(g) and g[c] == "!":
+                c += 1
+            close = c
+            if close < len(g) and g[close] == "]":
+                close += 1
+            while close < len(g) and g[close] != "]":
+                close += 1
+            if close < len(g):
+                n = close - i + 1
+        tok = g[i : i + n]
+        out.append(frozenset(chr(b) for b in range(1, 256) if fnmatch.fnmatchcase(chr(b), tok)))
+        i += n
+    return tuple(out)
+
+
+def globs_meet(a, b):
+    """True when some name matches both globs."""
+    ta, tb = _glob_tokens(a), _glob_tokens(b)
+    na, nb = len(ta), len(tb)
+    # r[i][j]: one string matches a's tokens from i and b's from j.
+    r = [[False] * (nb + 1) for _ in range(na + 1)]
+    for i in range(na, -1, -1):
+        for j in range(nb, -1, -1):
+            if i == na and j == nb:
+                v = True
+            elif i < na and ta[i] is None:
+                v = r[i + 1][j] or (j < nb and r[i][j + 1])
+            elif j < nb and tb[j] is None:
+                v = r[i][j + 1] or (i < na and r[i + 1][j])
+            else:
+                v = i < na and j < nb and r[i + 1][j + 1] and bool(ta[i] & tb[j])
+            r[i][j] = v
+    return r[0][0]
 
 
 # A hook_functions entry: a VA, or a [mods.signatures] row by name.

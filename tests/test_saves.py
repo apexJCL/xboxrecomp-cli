@@ -20,7 +20,7 @@ from conftest import GAME
 
 from xboxrecomp_cli import main as cli_main
 from xboxrecomp_cli import manifest
-from xboxrecomp_cli.saves import importer, procs, sources
+from xboxrecomp_cli.saves import importer, procs, signing_file, sources
 from xboxrecomp_cli.saves.importer import Config, SaveError
 from xboxrecomp_cli.saves.sources import SourceError
 
@@ -901,7 +901,37 @@ def test_manifest_saves_defaults():
             },
             "overlaps",
         ),
+        # Two globs that can match one file overlap as one glob would.
+        (
+            {
+                "signing": "resign",
+                "signed": [RECIPE, dict(RECIPE, glob="S1/*", data=[2000, 3000], digest=1010)],
+            },
+            "overlaps",
+        ),
+        (
+            {
+                "signing": "resign",
+                "signed": [
+                    dict(RECIPE, glob="s[0-9]/a?", data=[0, 1000], digest=2000),
+                    dict(RECIPE, glob="s?/[!b]x", data=[0, 100], digest=500),
+                ],
+            },
+            "inside",
+        ),
+        # The runtime folds case in ASCII only.
+        ({"signing": "resign", "signed": [dict(RECIPE, glob="*/caf\u00e9.bin")]}, "ASCII only"),
         ({"title_ids": []}, "at least one title"),
+        # The runtime's reader caps (toolkit saves_sign.h).
+        (
+            {
+                "signing": "resign",
+                "signed": [dict(RECIPE, glob="*/f%d.bin" % i) for i in range(65)],
+            },
+            "at most 64 entries",
+        ),
+        ({"signing": "resign", "signed": [dict(RECIPE, glob="*/" + "x" * 127)]}, "128 bytes"),
+        ({"signing": "resign", "signed": [dict(RECIPE, glob='*/a"b')]}, ".glob"),
     ],
 )
 def test_manifest_saves_errors(saves, msg):
@@ -909,6 +939,104 @@ def test_manifest_saves_errors(saves, msg):
     doc["saves"] = saves
     with pytest.raises(manifest.ManifestError, match=msg.replace("[", r"\[").replace("(", r"\(")):
         manifest.validate(doc)
+
+
+def test_manifest_saves_caps_reached_ok():
+    doc = _doc()
+    doc["saves"] = {
+        "signing": "resign",
+        "signed": [dict(RECIPE, glob="*/f%d.bin" % i) for i in range(63)]
+        + [dict(RECIPE, glob="*/" + "x" * 126)],
+    }
+    assert len(manifest.validate(doc)["saves"]["signed"]) == 64
+
+
+def test_manifest_saves_globs_apart_ok():
+    # One layout for files no glob pair can share: no overlap to refuse.
+    doc = _doc()
+    doc["saves"] = {
+        "signing": "resign",
+        "signed": [
+            RECIPE,
+            dict(RECIPE, glob="*/other.bin"),
+            dict(RECIPE, glob="s[0-9]/a"),
+            dict(RECIPE, glob="s[!0-9]/a"),
+        ],
+    }
+    assert len(manifest.validate(doc)["saves"]["signed"]) == 4
+
+
+@pytest.mark.parametrize(
+    "a,b,meet",
+    [
+        ("*/game.bin", "s1/*", True),
+        ("*/game.bin", "*/other.bin", False),
+        ("s[0-9]/a", "s[!0-9]/a", False),
+        ("s?/a", "s[x]/a", True),
+        ("*", "", True),
+        ("a*", "*b", True),
+        ("a[", "a[", True),
+        ("a[", "ab", False),
+        ("f1.bin", "f10.bin", False),
+        ("*f1.bin", "*f10.bin", False),
+    ],
+)
+def test_globs_meet(a, b, meet):
+    assert manifest.globs_meet(a, b) is meet
+    assert manifest.globs_meet(b, a) is meet
+
+
+# ---- saves-signing.toml (the runtime's copy of the recipes) ----
+
+
+def test_signing_file_with_recipes(d):
+    doc = _doc()
+    doc["saves"] = {"signing": "resign", "signed": [RECIPE]}
+    saves = manifest.validate(doc)["saves"]
+    path = signing_file.write(saves, d)
+    with open(path, "rb") as f:
+        raw = f.read()
+    assert b"\r" not in raw
+    got = tomllib.loads(raw.decode("utf-8"))
+    assert got == {"format": 1, "signing": "resign", "signed": [RECIPE]}
+
+
+def test_signing_file_without_recipes(d):
+    doc = _doc()
+    doc["saves"] = {"signing": "none"}
+    path = signing_file.write(manifest.validate(doc)["saves"], d)
+    with open(path, "rb") as f:
+        assert tomllib.load(f) == {"format": 1, "signing": "none"}
+    # signing unset: the file says only its format, so the game skips
+    # every signed save under a keys mismatch.
+    doc["saves"] = {}
+    doc["saves"]["title_ids"] = [TID]
+    signing_file.write(manifest.validate(doc)["saves"], d)
+    with open(path, "rb") as f:
+        assert tomllib.load(f) == {"format": 1}
+    # No [saves] at all: no file, and a stale one goes.
+    assert signing_file.write(manifest.validate(_doc()).get("saves"), d) is None
+    assert not os.path.exists(path)
+
+
+def test_resign_refuses_misfits():
+    b = bytes(SIZE)
+    # A short file: the size check, before any write.
+    with pytest.raises(SaveError, match="not 4096"):
+        importer.resign(b[:-1], [RECIPE])
+    # A digest past the end (a Config built without manifest.py).
+    with pytest.raises(SaveError, match="does not fit"):
+        importer.resign(b, [dict(RECIPE, digest=SIZE - 10)])
+    with pytest.raises(SaveError, match="outside"):
+        importer.resign(b, [dict(RECIPE, data=[0, SIZE + 1])])
+    # A digest inside its own data range would sign its own output.
+    with pytest.raises(SaveError, match="inside its data range"):
+        importer.resign(b, [dict(RECIPE, digest=500)])
+    # The second recipe's misfit stops the first's write too.
+    data = bytearray(b)
+    with pytest.raises(SaveError):
+        importer.resign(data, [RECIPE, dict(RECIPE, digest=SIZE)])
+    assert data == bytearray(SIZE)
 
 
 def test_manifest_two_recipes_one_glob_ok():

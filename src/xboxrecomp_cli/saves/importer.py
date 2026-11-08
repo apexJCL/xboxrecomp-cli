@@ -113,13 +113,36 @@ def recipes_for(cfg, rel):
 def resign(data, recipes):
     """data re-signed under the zero key: each recipe's HMAC-SHA1 over its
     data range written at its digest. Idempotent: a save this build wrote
-    comes back byte for byte."""
+    comes back byte for byte. Every recipe is checked against data before
+    the first write, as the runtime's port (toolkit saves_sign.c) does: a
+    recipe that does not fit raises SaveError and nothing is changed."""
+    for r in recipes:
+        why = recipe_misfit(r, len(data))
+        if why:
+            raise SaveError("cannot re-sign %s: %s" % (r.get("glob", "a save file"), why))
     b = bytearray(data)
     for r in recipes:
         s, e = r["data"]
         d = r["digest"]
         b[d : d + DIGEST] = hmac.new(ZERO_KEY, bytes(b[s:e]), hashlib.sha1).digest()
     return bytes(b)
+
+
+def recipe_misfit(r, n):
+    """Why recipe r cannot sign an n-byte file, or "". manifest.py checks
+    the same bounds on game.toml; this guards a Config built another way
+    and a file of the wrong size."""
+    s, e = r["data"]
+    d = r["digest"]
+    if "size" in r and n != r["size"]:
+        return "the file is %d bytes, not %d" % (n, r["size"])
+    if not 0 <= s < e <= n:
+        return "data range [%d, %d) is outside the file's %d bytes" % (s, e, n)
+    if not 0 <= d <= n - DIGEST:
+        return "digest at %d does not fit in the file's %d bytes" % (d, n)
+    if d < e and s < d + DIGEST:
+        return "digest at %d is inside its data range [%d, %d)" % (d, s, e)
+    return ""
 
 
 def signed_ok(data, recipes):

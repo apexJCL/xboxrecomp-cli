@@ -24,6 +24,7 @@ from .. import (
     host,
     layout,
     manifest,
+    pad_setups,
     pipeline,
     resources,
     setup,
@@ -31,6 +32,7 @@ from .. import (
     xbe,
 )
 from ..host import CliError
+from ..saves import signing_file
 from . import incr, patch, tweaks
 from . import lib as lib_mod
 
@@ -817,6 +819,14 @@ def write_common(
     # where the payload goes), never copied to the player's config/.
     if enhance:
         copy_lf(config_default_path(G), os.path.join(payload, "config.default.toml"))
+    # Read beside the exe like config.default.toml: the Saves page's
+    # re-sign recipes (pad-recording-ui 3.5c). Not under enhance: the menu
+    # is the only reader, and it ships in every build.
+    signing_file.write(G.m.get("saves"), payload)
+    # The Recordings page's setups (pad-recording-ui 3.3b), the same way.
+    n = pad_setups.stage(G.root, payload)
+    if n:
+        host.say("pad setups: %d staged" % n)
     if seed is not None:
         with open(os.path.join(payload, SEED_NAME), "w", encoding="utf-8", newline="\n") as f:
             f.write(seed)

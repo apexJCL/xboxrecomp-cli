@@ -7,8 +7,9 @@ import re
 import shutil
 import sys
 
-from . import fetch, host, names, pipeline, resources, toolkit
+from . import fetch, host, names, pad_setups, pipeline, resources, toolkit
 from .host import CliError
+from .saves import signing_file
 
 
 def build_tools(system_tools, os_name=None):
@@ -411,6 +412,11 @@ def configure_and_compile(
     exe = g.exe(bdir, target)
     if not os.path.isfile(exe):
         raise CliError("the build finished but %s is missing" % exe)
+    # The game re-signs imported saves by these recipes, read only from
+    # beside its exe (a run from the build dir included).
+    signing_file.write(g.m.get("saves"), os.path.dirname(exe))
+    # The Recordings page's setups, read from beside the exe too.
+    pad_setups.stage(g.root, os.path.dirname(exe))
     return exe
 
 
