@@ -14,8 +14,17 @@ a release by its tag in `game.toml`'s `[cli]` table.
   detail and mean colour. Only on textures that wrap both ways; off unless a
   row asks; strength 0.7 by default. `--list` shows it, and the preview
   renders it.
+- `enhance textures build --no-fallback`: refuse the build when a rule's
+  upscaler is not installed here.
 
 ### Changed
+- A rule's upscaler this machine lacks (its tool or plugin not installed,
+  or its model file not named or not there) no longer refuses a build: the
+  rule's entries get their class's upscaler, and keep the rule's other keys.
+  The summary says which fell back and why, and the record counts them
+  (`fell_back`) and marks each (`fell_back_from`). The input key follows what
+  ran, so the fallen-back pack and the real one never pass for each other. A
+  class's own upscaler, or a tool that is here but wrong, still refuses.
 - `enhance textures build`: the world textures padded as `wrap` because no
   dump recorded an address mode for them are an encode note now: `--notes`
   names each, entries left out of the pack are no longer counted, and the

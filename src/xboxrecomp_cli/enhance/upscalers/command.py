@@ -17,7 +17,7 @@ import tempfile
 import tomllib
 
 from .. import png
-from .base import Param, Upscaler, UpscalerError
+from .base import Param, Upscaler, UpscalerError, UpscalerMissing
 
 PLACEHOLDERS = (
     "in",
@@ -254,6 +254,20 @@ class Command(Upscaler):
                     self._identity["flag"] = flag
         return dict(self._identity, **self.reported)
 
+    def ready(self):
+        """UpscalerMissing when the template takes a model this machine names
+        none for, or a model path that is not here: a tracked table names the
+        preset, and the model file is the local table's. A bare name is the
+        tool's to look up."""
+        model = self.table.get("model") or self.preset.get("model", "")
+        if "{model}" in self.template and not model:
+            raise UpscalerMissing(
+                "%s: no model here: its file goes as model in [upscaler.%s] of %s"
+                % (self.name, self.name, "config/enhance-textures.local.toml")
+            )
+        if ("/" in model or os.sep in model) and not os.path.exists(model):
+            raise UpscalerMissing("%s: no model file %s" % (self.name, model))
+
     def input_key(self):
         """What the result follows besides the config's text: the tool's bytes
         and the model files', wherever they live. Names only: the key is the
@@ -315,7 +329,7 @@ class Command(Upscaler):
             head, base = os.path.split(model)
             twin = os.path.join(head, base.replace(old, new))
         if not os.path.isfile(twin):
-            raise UpscalerError("%s: denoise: no file %s" % (self.name, twin))
+            raise UpscalerMissing("%s: denoise: no file %s" % (self.name, twin))
         return twin
 
     def blend(self):
@@ -529,12 +543,16 @@ def from_config(name, config, local):
         preset["binary"] = shlex.split(table["template"])[0]
     path = find_tool(preset, table)
     if path is None:
-        raise UpscalerError(
+        raise UpscalerMissing(
             "%s: %s is not installed here. It is yours to install (%s, %s), and its models "
             "its own; the CLI downloads nothing. A path goes in %s"
             % (
                 name,
-                preset.get("binary", "its program"),
+                # A local path that is not there is named, or a typo in it
+                # reads as a tool never installed.
+                "path %s" % table["path"]
+                if table.get("path")
+                else preset.get("binary", "its program"),
                 preset.get("homepage", "no homepage known"),
                 preset.get("licence", "licence unknown"),
                 "config/enhance-textures.local.toml",

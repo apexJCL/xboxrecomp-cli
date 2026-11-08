@@ -5,6 +5,12 @@ class UpscalerError(Exception):
     pass
 
 
+class UpscalerMissing(UpscalerError):
+    """What this machine lacks: the tool, the plugin or the model file. A rule's
+    upscaler missing this way leaves its entries to their class's (build.py);
+    any other error is the config's or the tool's, and refuses the build."""
+
+
 class Param:
     """One knob, as `describe()` hands it to whoever draws a form."""
 
@@ -87,6 +93,10 @@ class Upscaler:
     def identity(self):
         """What the pack's record says this was: no path, no URL."""
         return {"backend": self.kind, "name": self.name}
+
+    def ready(self):
+        """UpscalerMissing when something it runs on is not here. A built-in
+        has all it needs."""
 
     def native_for(self, scale):
         """The scale to run at for a target: the target, else the smallest

@@ -301,6 +301,7 @@ def treatment(e, config=None, preset=None, cfg=None, proposal=None):
     elif proposal is not None and not t["skip"]:
         t["skip"] = TRACE_SKIP
     never = any(f in e.get("facts", ()) for f in NEVER)
+    base = t["upscaler"]
     for key, rule in config.get("rule", {}).items():
         if not _rule_matches(key, e):
             continue
@@ -310,6 +311,10 @@ def treatment(e, config=None, preset=None, cfg=None, proposal=None):
             t["skip"] = 'rule "%s"' % key if rule["skip"] else ""
         elif "scale" in rule and t["skip"] == TRACE_SKIP:
             t["skip"] = ""
+    if t["upscaler"] != base:
+        # What the entry falls back to when this machine lacks the rule's
+        # upscaler (build.upscalers_of): the class's, which sized the scale.
+        t["class_upscaler"] = base
     if never:
         t["skip"] = next(f for f in NEVER if f in e["facts"])
     elif e.get("hash_guess"):

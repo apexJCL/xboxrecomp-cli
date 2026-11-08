@@ -39,7 +39,7 @@ from . import (
     xpr,
 )
 from .sources import SourceError
-from .upscalers import Upscaler, UpscalerError, by_name, get
+from .upscalers import Upscaler, UpscalerError, UpscalerMissing, by_name, get
 from .upscalers.builtin import resample
 
 TOML_NAME = "textures-pack.toml"
@@ -530,19 +530,57 @@ def scope_of(ups, font=None):
     return order[max(worst, order.index("host") if font else 0)]
 
 
-def upscalers_of(picked, config):
-    """{name: upscaler} of what the entries use, each known to run and to reach
-    its scales, before a texture is read: a missing tool or a plugin of another
-    contract costs nothing this way. `atlas` is the kernel the fit starts from."""
-    ups = {}
+def _kernel(name):
+    """The upscaler a treatment's name runs: `atlas` is the kernel the fit
+    starts from."""
+    return "xbr" if name == "atlas" else name
+
+
+def upscalers_of(picked, config, strict=False):
+    """(picked, {name: upscaler}, fell) for what the entries use, each known to
+    run and to reach its scales, before a texture is read: a missing tool or a
+    plugin of another contract costs nothing this way.
+
+    A rule's upscaler this machine lacks (UpscalerMissing: no tool, plugin or
+    model file) leaves its entries to their class's upscaler, the one that
+    sized their scale; their other keys (dering, edges) stay. Such an entry's
+    treatment says so in `fell_back`, so the input key and the record are not
+    those of the build that had it. `fell` is {(rule's, class's): (count,
+    why)}. `strict` (--no-fallback), a class's own upscaler, or any other
+    error refuses the build."""
+    ups, broken, out, fell = {}, {}, [], {}
     tables = config.get("upscaler", {})
-    for _, t in picked:
-        name = "xbr" if t["upscaler"] == "atlas" else t["upscaler"]
+
+    def resolve(name):
+        if name in broken:
+            raise broken[name]
         up = ups.get(name)
-        try:
-            if up is None:
-                up = ups[name] = by_name(name, tables)
+        if up is None:
+            try:
+                up = by_name(name, tables)
+                # ready first: identity() reads the denoise twin off the
+                # model's name, and with no model that is no config error.
+                up.ready()
                 up.identity()
+            except UpscalerError as ex:
+                broken[name] = ex
+                raise
+            ups[name] = up
+        return up
+
+    for e, t in picked:
+        name = _kernel(t["upscaler"])
+        try:
+            try:
+                up = resolve(name)
+            except UpscalerMissing as ex:
+                base = t.get("class_upscaler")
+                if strict or base is None:
+                    raise
+                t = dict(t, upscaler=base, fell_back=t["upscaler"])
+                n, _ = fell.get((name, base), (0, ""))
+                fell[name, base] = (n + 1, str(ex))
+                up = resolve(_kernel(base))
         except UpscalerError as ex:
             raise CliError(str(ex)) from ex
         if up.native_for(t["scale"]) is None:
@@ -550,7 +588,17 @@ def upscalers_of(picked, config):
                 "%s cannot reach %dx: its scales are %s"
                 % (up.name, t["scale"], ", ".join(str(s) for s in up.scales))
             )
-    return ups
+        out.append((e, t))
+    return out, ups, fell
+
+
+def fallback_notes(fell):
+    """The build summary's lines for what fell back, one per (rule's, class's)."""
+    return [
+        "%d textures fell back from %s to their class's %s: %s (--no-fallback refuses)"
+        % (n, frm, to, why)
+        for (frm, to), (n, why) in sorted(fell.items())
+    ]
 
 
 def notes_of(picked, ups):
@@ -563,7 +611,7 @@ def notes_of(picked, ups):
         t["upscaler"]
         for _, t in picked
         if t["alpha"] == "native"
-        and ups["xbr" if t["upscaler"] == "atlas" else t["upscaler"]].alpha != "rgba"
+        and ups[_kernel(t["upscaler"])].alpha != "rgba"
     )
     for name, n in sorted(split.items()):
         lines.append("%d textures: %s drops alpha, so split and not native" % (n, name))
@@ -610,7 +658,11 @@ def input_key(picked, dumps, ups, font, cfg):
     for e, t in sorted(picked, key=lambda p: p[0]["hash"]):
         tex = dump_of(e["hash"], dumps)
         facts = {k: v for k, v in e.items() if k not in COUNTS_ONLY}
-        rows.append([facts, t, buildstate.sha256_file(tex.path) if tex else ""])
+        # class_upscaler says what a fallback would be, not what ran: `upscaler`
+        # and `fell_back` say that. Left out, a new class upscaler does not
+        # rebuild the entries a rule's upscaler ran for, which it never touched.
+        treat = {k: v for k, v in t.items() if k != "class_upscaler"}
+        rows.append([facts, treat, buildstate.sha256_file(tex.path) if tex else ""])
     atlas = cfg["hud"] if any(t["upscaler"] == "atlas" for _, t in picked) else {}
     return {
         "entries": buildstate.digest(rows),
@@ -644,6 +696,7 @@ def record_text(entries, ctx):
         "only = [%s]" % ", ".join(_toml(x) for x in ctx["only"]),
         "# World entries no dump recorded an address mode for, padded as wrap.",
         "wrap_defaulted = %d" % ctx.get("wrap_defaulted", 0),
+        "fell_back = %d" % len(ctx.get("fell_back", {})),
         "entries = %d" % len(entries),
     ]
     font = ctx.get("font")
@@ -683,8 +736,11 @@ def record_text(entries, ctx):
             'kind = "%s"' % pack.ALL_KINDS[e.kind],
             'encode = "%s"' % ("bc3" if e.bc3 else "bc1" if e.bc1 else "raw"),
             'texels_sha256 = "%s"' % e.texels_sha256,
-            "",
         ]
+        if e.hash in ctx.get("fell_back", {}):
+            # The rule's upscaler this machine lacked: the class's ran instead.
+            lines.append("fell_back_from = %s" % _toml(ctx["fell_back"][e.hash]))
+        lines.append("")
     return "\n".join(lines)
 
 

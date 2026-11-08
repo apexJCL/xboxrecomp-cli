@@ -166,6 +166,12 @@ def configure(p):
         help="print each entry's class, rule and reason; build nothing",
     )
     b.add_argument(
+        "--no-fallback",
+        action="store_true",
+        help="refuse the build when a rule's upscaler is not here, instead of giving its "
+        "entries their class's upscaler",
+    )
+    b.add_argument(
         "--notes",
         action="store_true",
         help="name each texture an encode note is about, not only how many",
@@ -686,7 +692,7 @@ def run_build(a):
     path = os.path.join(out_dir, pack_name)
     dump_dirs = a.dump or _read_dump_paths(_inv_only(a))
     font = _font_of(a, config, cfg, picked)
-    ups = build.upscalers_of(picked, config)
+    picked, ups, fell = build.upscalers_of(picked, config, strict=a.no_fallback)
     feeders, dumps = _open(cfg, dump_dirs, G)
     with open(G.xbe, "rb") as f:
         xbe_sha = hashlib.sha256(f.read()).hexdigest()
@@ -712,6 +718,10 @@ def run_build(a):
     stage = "textures:" + preset
     if not st.check(stage, key, inputs, up):
         host.say("%s is current (same game files, settings and CLI): kept" % G.rel(path))
+        if fell:
+            # Kept, but not the pack the config names: say what it lacks.
+            gone = ", ".join(sorted({f for f, _ in fell}))
+            host.say("  a fallen-back pack: %s not here (--no-fallback refuses)" % gone)
         return 0
     want = sum(classes.pack_bytes(e, t["scale"], t["encode"], t["mips"]) for e, t in picked)
     # The spill and the pack it is copied to are on disk together.
@@ -728,7 +738,7 @@ def run_build(a):
         "building %d textures, about %.1f MB, %d jobs: the pack is made from your game files"
         % (len(picked), want / 1e6, jobs)
     )
-    for line in build.notes_of(picked, ups):
+    for line in build.fallback_notes(fell) + build.notes_of(picked, ups):
         host.say("  " + line)
     made = build.Build(
         picked, config, cfg, feeders, dumps, spill, jobs, font, ups, each_note=a.notes
@@ -751,6 +761,7 @@ def run_build(a):
         spill.discard()
     pack.read_index(path)
     defaulted = build.wrap_defaulted(picked, made.entries)
+    fallen = {int(e["hash"], 16): t["fell_back"] for e, t in picked if "fell_back" in t}
     ctx = {
         "tool": "xboxrecomp-cli " + __version__,
         "scale": scale,
@@ -762,6 +773,8 @@ def run_build(a):
         "config_sha256": conf.sha256,
         "scope": build.scope_of(made.upscalers, made.font_info),
         "wrap_defaulted": len(defaulted),
+        # Over what the pack holds: a fallen-back entry left out is not in it.
+        "fell_back": {e.hash: fallen[e.hash] for e in made.entries if e.hash in fallen},
         "languages": languages,
         "only": list(a.only or ()),
         "upscalers": made.upscalers,

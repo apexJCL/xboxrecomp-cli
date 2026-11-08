@@ -624,6 +624,8 @@ def build_texture_preset(a):
         font=None,
         list=False,
         notes=False,
+        # A player's machine without the owner's plugin still gets a pack.
+        no_fallback=False,
         jobs=getattr(a, "jobs", 0) or 0,
         ignore_disk_space=getattr(a, "ignore_disk_space", False),
     )

@@ -217,6 +217,21 @@ denoise_sha256 = "..."           # optional, 64 hex digits
 model = "/models/realesr-general-x4v3.pth"
 ```
 
+A rule's upscaler this machine lacks falls back. When its tool or plugin is
+not installed, or the model file its template takes is not named or not there
+(a tracked `[upscaler.portrait]` names the preset, and the model is the local
+file's), the build gives the rule's entries their class's upscaler instead,
+the one that sized their scale. The rule's other keys (`dering`, `edges`,
+`scale`, `tone`) still apply. The summary says how many fell back, from what to what
+and why, and the record counts them (`fell_back`) and marks each such entry
+with `fell_back_from`. The input key follows what ran, so a fallen-back pack
+is never kept as current where the tool is installed, nor the other way
+round. A class's own upscaler never falls back: with it missing the build is
+refused, as is a tool that is here but wrong (another plugin contract, a bad
+parameter, a scale it cannot reach). `build --no-fallback` refuses any
+missing upscaler, for an owner who wants the pack the config names or
+nothing.
+
 Over a service: a table with a `url` upscales on another machine's GPU, or
 through AUTOMATIC1111 or ComfyUI, and `enhance serve` is the server to run on
 that machine. See [upscale-service.md](upscale-service.md).

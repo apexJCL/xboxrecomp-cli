@@ -456,6 +456,7 @@ def build_args(**kw):
                 font=None,
                 list=False,
                 notes=False,
+                no_fallback=False,
                 jobs=1,
                 ignore_disk_space=False,
             ),

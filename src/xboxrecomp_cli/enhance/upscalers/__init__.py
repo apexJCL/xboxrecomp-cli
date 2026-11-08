@@ -6,10 +6,10 @@ Built-ins are always here. Command presets (presets.toml) are registered by
 A table with a `url` (or an `api`) is a service (http.py).
 """
 
-from .base import Param, Upscaler, UpscalerError
+from .base import Param, Upscaler, UpscalerError, UpscalerMissing
 from .builtin import ALL as BUILTINS
 
-__all__ = ["BUILTINS", "Param", "Upscaler", "UpscalerError", "by_name", "get"]
+__all__ = ["BUILTINS", "Param", "Upscaler", "UpscalerError", "UpscalerMissing", "by_name", "get"]
 
 
 def get(name):
