@@ -468,3 +468,27 @@ def test_ship_scripts_handle_shaders():
     assert "Get-ChildItem -LiteralPath $seed |" not in ps
     build = (BENCH_PKG / "host" / "windows" / "build.ps1").read_text(encoding="utf-8")
     assert "$rel.Replace('\\', '/')" in build
+
+
+@pytest.mark.parametrize(
+    "script",
+    [
+        "bench/host/windows/build.ps1",
+        "bench/host/windows/run_game.ps1",
+        "benchdb/host/clean_apply.ps1",
+    ],
+)
+def test_lock_wait_treats_a_lock_being_deleted_as_held(script):
+    """While its holder deletes the lock (delete pending), CreateNew throws
+    UnauthorizedAccess, not IOException: each wait loop retries on both,
+    and an empty read of the lock never tries the stale takeover."""
+    ps = (BENCH_PKG.parent / script).read_text(encoding="utf-8")
+    assert ps.count("[IO.FileMode]::CreateNew") == 1
+    wait = ps.split("[IO.FileMode]::CreateNew")[1]
+    catch = wait[wait.index("} catch [") :].split("{", 1)[0]
+    assert "[System.IO.IOException]" in catch
+    assert "[System.UnauthorizedAccessException]" in catch
+    body = wait.split(catch, 1)[1]
+    read = body[: body.index("Test-StaleLock")]
+    assert "Get-Content -Raw" in read and read.rstrip().endswith("-and (")
+    assert "Start-Sleep -Seconds 5" in body

@@ -28,7 +28,10 @@ while (-not $held) {
         $s.Close()
         $held = $true
         break
-    } catch [System.IO.IOException] {
+    } catch [System.IO.IOException], [System.UnauthorizedAccessException] {
+        # A lock being deleted (delete pending) refuses CreateNew with
+        # UnauthorizedAccess, not IOException: wait as for a live holder.
+        # The read below may then be empty, which skips the takeover.
         $text = "$(Get-Content -Raw -LiteralPath $Lock -ErrorAction SilentlyContinue)".Trim()
         if ($text -and (Test-StaleLock $text)) {
             try {

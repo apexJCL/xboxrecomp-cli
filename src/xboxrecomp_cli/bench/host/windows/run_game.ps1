@@ -60,7 +60,10 @@ if ($p.lock_held) {
             $lockStream.Write($bytes, 0, $bytes.Length)
             $lockStream.Close()
             break
-        } catch [System.IO.IOException] {
+        } catch [System.IO.IOException], [System.UnauthorizedAccessException] {
+            # A lock being deleted (delete pending) refuses CreateNew with
+            # UnauthorizedAccess, not IOException: wait as for a live holder.
+            # The read below may then be empty, which skips the takeover.
             $held = "$(Get-Content -Raw -LiteralPath $p.lock -ErrorAction SilentlyContinue)".Trim()
             if ($held -and (Test-StaleLock $held)) {
                 try {
