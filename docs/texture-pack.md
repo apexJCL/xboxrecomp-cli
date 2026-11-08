@@ -183,6 +183,45 @@ tone_strength = 0.6
 Leave out the strips that join two ground textures (they wrap one way and fade
 to their neighbour) and anything a mask or a decal draws over.
 
+`detile = "hex"` on a class or rule marks a world tile for hex-tile sampling
+at run time: with the runtime's `textures.detile` on, the stage blends three
+copies of the tile, each moved by an offset fixed per cell of a triangle grid
+(the offsets-only form of Mikkelsen 2022), so the repeat stops showing. The
+texels are the same with or without the mark; a pack with a marked entry is
+written as version 4 (`XRTP_FLAG_DETILE_HEX`, flag bit 6), one without stays
+version 3. A runtime older than the mark refuses a version 4 pack, so the
+toolkit with `textures.detile` ships before or with the CLI that writes it.
+
+It suits organic ground: rock, sand, grass, dirt. The build takes the mark only
+on an entry that:
+
+- is a world entry that wraps both ways;
+- the trace sees repeat on both axes (`uv_span` over 1.25 in nine draws of
+  ten; `inventory --tiles` after a `tex_mag` trace). An untraced entry is
+  refused;
+- is opaque (every texel's alpha at 250 or over). The copies blend alpha too,
+  so a cutout's alpha-test edge, a colour key's hole or a blended layer's
+  coverage would move at every cell; an alpha-only format has no colour for
+  the blend to weigh;
+- has no line across or down it: no row or column whose step to the next
+  stands over 3 times the tile's median (mortar courses, plank joints), since
+  a line is cut and shifted at every cell seam.
+
+Each refusal is a build note. The line check is a safety net, not a
+classifier. It misses a regular pattern without one strong line (a tread
+plate, a riveted panel), lines on the diagonal or in herringbone, soft or
+blurred mortar, dense courses whose every row steps alike, low-contrast
+joints, and staggered joints that never cross the whole tile. Ask for the
+mark only on tiles you have looked at; `detile = "none"` on a narrower rule
+takes it back from one entry of a class. `--list` shows `detile=hex?` on the
+entries a rule asks it for, the build deciding; the manifest says
+`detile = "hex"` on the entries marked:
+
+```toml
+[rule."hash:04021505C5771610"]   # a ground tile
+detile = "hex"
+```
+
 ## Upscalers
 
 Built in: `nearest`, `box`, `xbr` (edge-directed, for HUD art and text), `epx`,

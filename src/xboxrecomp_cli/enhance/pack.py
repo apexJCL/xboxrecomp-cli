@@ -18,6 +18,11 @@ of the three encodings (level 0 first, each level halving, floor, minimum 1;
 a level under 4x4 is still whole blocks) and turns the reserved u32 into
 `classes`, one bit per kind present, which the runtime only logs. `xbr enhance
 hud` keeps writing version 2, its bytes unchanged.
+
+Version 4 adds FLAG_DETILE_HEX, on world entries only: the runtime samples a
+marked entry hex-tiled when the player turns textures.detile on. The build
+writes version 4 only when some entry is marked, so a pack without marks
+keeps its version 3 bytes.
 """
 
 import hashlib
@@ -28,7 +33,8 @@ import struct
 MAGIC = b"XRTP"
 VERSION = 2
 VERSION_CHAINS = 3
-VERSIONS = (1, 2, 3)
+VERSION_DETILE = 4
+VERSIONS = (1, 2, 3, 4)
 HEADER = struct.Struct("<4sIIIQQ")
 ENTRY = struct.Struct("<QIIIIQ")
 
@@ -38,6 +44,7 @@ ALL_KINDS = KINDS + ("world",)
 KIND_MASK = 0x3
 FLAG_BC3 = 0x10
 FLAG_BC1 = 0x20
+FLAG_DETILE_HEX = 0x40
 MAX_SIDE = 16384
 MAX_COUNT = 1 << 20
 
@@ -46,7 +53,8 @@ class PackEntry:
     """`texels` is A8R8G8B8 little-endian bytes for every level, level 0
     first, or BC3 or BC1 blocks when `bc3` or `bc1`; `name` and `source` are
     for the manifest only. An entry Spill.add wrote has texels None and
-    its payload's place in the spill file instead."""
+    its payload's place in the spill file instead. `detile`: the entry
+    carries FLAG_DETILE_HEX (a world entry of version 4)."""
 
     __slots__ = (
         "hash",
@@ -60,6 +68,7 @@ class PackEntry:
         "kind",
         "bc3",
         "bc1",
+        "detile",
         "spilled",
     )
 
@@ -76,6 +85,7 @@ class PackEntry:
         kind=KIND_ART,
         bc3=False,
         bc1=False,
+        detile=False,
     ):
         self.hash = hash_
         self.width = width
@@ -88,11 +98,17 @@ class PackEntry:
         self.kind = kind
         self.bc3 = bc3
         self.bc1 = bc1
+        self.detile = detile
         self.spilled = None  # (offset, length, sha256) in the spill file
 
     @property
     def flags(self):
-        return self.kind | (FLAG_BC3 if self.bc3 else 0) | (FLAG_BC1 if self.bc1 else 0)
+        return (
+            self.kind
+            | (FLAG_BC3 if self.bc3 else 0)
+            | (FLAG_BC1 if self.bc1 else 0)
+            | (FLAG_DETILE_HEX if self.detile else 0)
+        )
 
     @property
     def nbytes(self):
@@ -159,6 +175,12 @@ def _check_entry(e, version):
                 "entry %s needs texture pack version %d (BC1, world or a BC chain)"
                 % (e.name, VERSION_CHAINS)
             )
+    if e.detile and e.kind != KIND_WORLD:
+        raise ValueError("entry %s: a detile mark on a non-world entry" % e.name)
+    if e.detile and version < VERSION_DETILE:
+        raise ValueError(
+            "entry %s needs texture pack version %d (detile)" % (e.name, VERSION_DETILE)
+        )
 
 
 def write(path, entries, scale, text_scale=0, spill=None, version=VERSION):
@@ -168,7 +190,8 @@ def write(path, entries, scale, text_scale=0, spill=None, version=VERSION):
     `scale`; the runtime only logs it. spill: the closed Spill file the
     entries' payloads are in (each entry's `spilled`), copied in hash
     order in COPY_CHUNK pieces, then removed; the bytes are the same as
-    from texels held in memory. version: 2, or 3 for what `build` makes."""
+    from texels held in memory. version: 2, or 3 for what `build` makes (4
+    when an entry is marked detile)."""
     entries = sorted(entries, key=lambda e: e.hash)
     for a, b in zip(entries, entries[1:]):
         if a.hash == b.hash:
@@ -253,7 +276,7 @@ def read_header(path):
     if magic != MAGIC:
         raise ValueError("not a texture pack (bad magic)")
     if version not in VERSIONS:
-        raise ValueError("texture pack version %d, this CLI reads 1 to 3" % version)
+        raise ValueError("texture pack version %d, this CLI reads 1 to 4" % version)
     return count, scale
 
 
@@ -299,7 +322,12 @@ def read_index(path):
     rows = []
     prev = None
     kinds = 4 if version >= VERSION_CHAINS else 3
-    known = KIND_MASK | FLAG_BC3 | (FLAG_BC1 if version >= VERSION_CHAINS else 0)
+    known = (
+        KIND_MASK
+        | FLAG_BC3
+        | (FLAG_BC1 if version >= VERSION_CHAINS else 0)
+        | (FLAG_DETILE_HEX if version >= VERSION_DETILE else 0)
+    )
     for i in range(count):
         h, w, ht, levels, flags, off = ENTRY.unpack_from(raw, i * ENTRY.size)
         where = "entry %016X" % h
@@ -314,6 +342,8 @@ def read_index(path):
             raise ValueError("%s: flags 0x%x" % (where, flags))
         if flags & FLAG_BC3 and flags & FLAG_BC1:
             raise ValueError("%s: two block formats" % where)
+        if flags & FLAG_DETILE_HEX and (flags & KIND_MASK) != KIND_WORLD:
+            raise ValueError("%s: a detile mark on a non-world entry" % where)
         if flags & (FLAG_BC3 | FLAG_BC1) and (w % 4 or ht % 4):
             raise ValueError("%s: block-compressed, not a multiple of 4" % where)
         if off < HEADER.size or off + payload_bytes(w, ht, levels, flags) > size:
@@ -392,6 +422,8 @@ def manifest_text(
         lines.append('kind = "%s"' % ALL_KINDS[e.kind])
         if e.bc3:
             lines.append("bc3 = true")
+        if e.detile:
+            lines.append('detile = "hex"')
         lines.append('texels_sha256 = "%s"' % e.texels_sha256)
         lines.append("")
     return "\n".join(lines)

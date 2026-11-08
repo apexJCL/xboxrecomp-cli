@@ -16,6 +16,15 @@ a release by its tag in `game.toml`'s `[cli]` table.
   renders it.
 - `enhance textures build --no-fallback`: refuse the build when a rule's
   upscaler is not installed here.
+- `detile = "hex"` on a texture class or rule: the build marks the world
+  tile `XRTP_FLAG_DETILE_HEX` (texture pack version 4, written only when an
+  entry is marked), and the runtime samples it hex-tiled with
+  `textures.detile` on, hiding its repeat. The build refuses the mark on a
+  tile with lines across it (bricks, planks), one that is not opaque, a
+  non-world or non-wrapping entry, and one the trace does not see repeat
+  both ways (or does not see at all). `--list` and the manifest show it; the
+  pack reader takes version 4. A runtime without `textures.detile` refuses a
+  version 4 pack.
 
 ### Changed
 - A rule's upscaler this machine lacks (its tool or plugin not installed,

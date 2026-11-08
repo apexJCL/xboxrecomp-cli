@@ -755,7 +755,10 @@ def run_build(a):
             scale,
             text_scale,
             spill=spill.path,
-            version=pack.VERSION_CHAINS,
+            # v4 only with a detile mark: a pack without one keeps its v3 bytes.
+            version=pack.VERSION_DETILE
+            if any(e.detile for e in made.entries)
+            else pack.VERSION_CHAINS,
         )
     finally:
         spill.discard()

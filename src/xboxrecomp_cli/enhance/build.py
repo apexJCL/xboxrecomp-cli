@@ -35,6 +35,7 @@ from . import (
     pack,
     raw,
     tga,
+    detile,
     tone,
     xpr,
 )
@@ -98,6 +99,9 @@ class Job:
         self.dering = dering
         self.sent = []
         self.seconds = dict.fromkeys(STEPS, 0.0)
+        # make_job's: the entry carries the detile mark (detile.decide), and
+        # why a row's ask was refused.
+        self.detile, self.detile_note = False, None
 
     def _tiles(self):
         """(x, y, w, h) of what is padded alone: the image, or each cell."""
@@ -216,9 +220,20 @@ def make_job(up, w, h, rgba, t, entry):
         # keeps it. Said once, by notes_of.
         mode = "split"
     mode_u, mode_v = edges.resolve(t["edges"], entry)
+    # On the game's texels, before the tone: the guard reads their lines.
+    mark, why = detile.decide(
+        t.get("detile", "none"),
+        t.get("kind_as", entry.get("class")),
+        mode_u,
+        mode_v,
+        entry,
+        w,
+        h,
+        rgba,
+    )
     if tone.applies(t.get("tone", "none"), mode_u, mode_v):
         rgba = tone.flatten(w, h, rgba, strength=t.get("tone_strength", tone.STRENGTH))
-    return Job(
+    job = Job(
         w,
         h,
         rgba,
@@ -231,6 +246,8 @@ def make_job(up, w, h, rgba, t, entry):
         needs_pad(up, mode_u, mode_v, native, t["scale"]),
         t.get("dering", False),
     )
+    job.detile, job.detile_note = mark, why
+    return job
 
 
 def resolve_encode(e, t, rgba):
@@ -313,6 +330,7 @@ def _work(task):
         upscale_s,
         TIMED() - t0,
         resources.self_peak(),
+        (job.detile, job.detile_note),
     )
 
 
@@ -339,7 +357,19 @@ def _finish_task(task):
     job, outs, e, t = task
     uw, uh, out = job.finish(outs)
     done = encode_chain(uw, uh, out, e, t, job.seconds, job.keep_colour)
-    return e["hash"], job.w, job.h, uw, uh, done, job.seconds, 0.0, 0.0, resources.self_peak()
+    return (
+        e["hash"],
+        job.w,
+        job.h,
+        uw,
+        uh,
+        done,
+        job.seconds,
+        0.0,
+        0.0,
+        resources.self_peak(),
+        (job.detile, job.detile_note),
+    )
 
 
 class Row:
@@ -506,6 +536,9 @@ def listing(entries, preset, config, cfg):
                 what += " dering"
             if t.get("tone", "none") != "none":
                 what += " tone=%s:%g" % (t["tone"], t.get("tone_strength", tone.STRENGTH))
+            if t.get("detile", "none") != "none":
+                # Asked for: the build's guard on the texels has the last word.
+                what += " detile=%s?" % t["detile"]
         else:
             what = "skipped: %s" % classes.why(t["skip"] or classes.TRACE_SKIP)
         rows.append("%s %-5s rule=%s %s %s" % (e["hash"], e["class"], rules, what, name))
@@ -735,6 +768,10 @@ def record_text(entries, ctx):
             "levels = %d" % e.levels,
             'kind = "%s"' % pack.ALL_KINDS[e.kind],
             'encode = "%s"' % ("bc3" if e.bc3 else "bc1" if e.bc1 else "raw"),
+        ]
+        if e.detile:
+            lines.append('detile = "hex"')
+        lines += [
             'texels_sha256 = "%s"' % e.texels_sha256,
         ]
         if e.hash in ctx.get("fell_back", {}):
@@ -996,8 +1033,10 @@ class Build:
         return u
 
     def _add(self, r, source):
-        h, w, ht, uw, uh, done, seconds, upscale_s, _, _ = r
+        h, w, ht, uw, uh, done, seconds, upscale_s, _, _, (mark, why) = r
         levels, payload, is_bc3, is_bc1, notes = done
+        if why:
+            notes = list(notes) + [why]
         e, t = self.by_hash[h]
         label = e["origins"][0]["name"] if e.get("origins") else h
         for n in notes:
@@ -1018,6 +1057,7 @@ class Build:
             kind=KIND[t.get("kind_as", e["class"])],
             bc3=is_bc3,
             bc1=is_bc1,
+            detile=mark,
         )
         self.spill.add(entry, payload)
         self.entries.append(entry)
@@ -1049,7 +1089,10 @@ class Build:
             % (it.entry.path, n, self.font_info.get("face") or self.font_info["name"])
         )
         done = encode_chain(uw, uh, fit, e, t, job.seconds)
-        return (e["hash"], w, h, uw, uh, done, job.seconds, 0.0, 0.0, 0), "font (%d glyphs)" % n
+        return (
+            (e["hash"], w, h, uw, uh, done, job.seconds, 0.0, 0.0, 0, (False, None)),
+            "font (%d glyphs)" % n,
+        )
 
     def _sources(self):
         """(kind, upscaler, task) per entry, in the sources' order: `work` a
@@ -1152,7 +1195,8 @@ class Build:
                 if kind == "prep":
                     continue  # taken in order above, once the ones before it are
                 r = f.result()
-                self.peaks.append(r[-1])
+                # The worker's peak memory sits before the detile mark.
+                self.peaks.append(r[9])
                 self._add(r, name)
 
 
