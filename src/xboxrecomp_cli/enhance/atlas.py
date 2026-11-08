@@ -21,7 +21,8 @@ counters and curves are the font's own and the weight is even. Its
 outline box is centred across on the stock ink box and its baseline is
 the band's. A glyph that would overrun the region its quad samples (the
 stock ink box grown by `font_margin`, or the slot between its
-neighbours) is shifted inside it where there is slack, else shrunk by one
+neighbours, no nearer them than the stock ink is, by `font_gap` texels
+at most) is shifted inside it where there is slack, else shrunk by one
 factor on both axes, about the stock centre and the baseline: never
 enlarged. Descenders and overshoots keep the
 baseline; only a mark the font draws clear of it (a dash, an underscore,
@@ -305,6 +306,29 @@ def measure(w, h, rgba, rows, font):
     return [g for band in glyphs for g in band], metrics
 
 
+def guard(g, cap=None):
+    """The box a glyph's ink keeps to, in stock texels, so that it comes
+    no nearer its neighbours than the stock glyph's ink does: across, the
+    stock ink box (alpha >= INK); down, the slot. The game's quads sample
+    up to the slot edge, and a bilinear or mip footprint there picks up a
+    neighbour's ink drawn up to it as a speck at RS > 1.
+
+    Ink, not any coverage: in BLiNX 2's atlas no faint column at a slot
+    edge is ink the game shows. Each is DXT5 noise (alpha 1-7), the
+    fringe of a 1-texel gap that falls in one glyph's slot (16-33), or a
+    glyph's own anti-aliased column beside ink that stays a texel clear
+    (13-62), so any floor under INK would give some glyph the whole slot
+    on that side. A glyph whose stock ink reaches its slot edge keeps the
+    slot there. `cap` bounds the clearance kept on each side (0: the
+    whole slot); an edge it places falls between pack pixels when
+    cap * scale is not whole, which the fit takes as it is."""
+    sl, vt, sr, vb = g.slot
+    left, right = g.box[0], g.box[2]
+    if cap is not None:
+        left, right = min(left, sl + cap), max(right, sr - cap)
+    return (left, vt, right, vb)
+
+
 def _fit(lo, hi, a0, a1):
     """The shift that moves [lo, hi] inside [a0, a1], 0 when it is."""
     if lo < a0:
@@ -314,12 +338,16 @@ def _fit(lo, hi, a0, a1):
     return 0.0
 
 
-def render(stock, rows, font, scale, fallback, margin=None, stretch=0, full=""):
+def render(stock, rows, font, scale, fallback, margin=None, stretch=0, full="", gap=None):
     """The atlas at `scale`: stock is (w, h, rgba) of the stock atlas,
     fallback the upscaled stock rgba (the same size as the result) that a
     glyph keeps when the font has no glyph for it. `margin` is [left,
     top, right, bottom] in stock atlas texels: how far past its stock
-    ink box a glyph may draw (None: its whole slot). `stretch` is the most,
+    ink box a glyph may draw, inside its slot (None: the guard). `gap` is
+    the most clearance, in stock texels, a glyph keeps from its slot's
+    edges where the stock ink keeps more (None: all of the stock's, 0:
+    none; see guard); with a margin it applies only when given. `stretch`
+    is the most,
     in percent, a glyph is widened or narrowed towards its stock ink width,
     and `full` the glyphs drawn at their stock ink box's height and place.
     Returns (rgba, rendered, notes): the number of glyphs drawn from the
@@ -333,9 +361,13 @@ def render(stock, rows, font, scale, fallback, margin=None, stretch=0, full=""):
     cap_units = font.cap_height()
     rendered = 0
     shrunk = 0
+    big = 0
     limited = 0
     notes = []
-    where = "slot" if margin is None else "stock ink box and margin"
+    if margin is not None:
+        where = "stock ink box and margin"
+    else:
+        where = "slot" if gap == 0 else "slot, clear of its neighbours"
     for g in glyphs:
         if g.char == KEEP:
             continue
@@ -387,15 +419,18 @@ def render(stock, rows, font, scale, fallback, margin=None, stretch=0, full=""):
             ky = (bb_ - bt) * scale / (bb[3] - bb[1])
         fw, fh = (bb[2] - bb[0]) * kx, (bb[3] - bb[1]) * ky
         # The allowed box, in pack pixels: what the game's quad samples,
-        # never past the slot (a neighbour's ink).
+        # never nearer a neighbour than the stock ink (its guard). A
+        # margin is the game's own measure of what the quads sample, so it
+        # keeps to the slot alone unless the game also sets a gap.
         if margin is None:
-            a = (sl, vt, sr, vb)
+            a = guard(g, gap)
         else:
+            a = guard(g, gap) if gap is not None else (sl, vt, sr, vb)
             a = (
-                max(sl, bl - margin[0]),
-                max(vt, bt - margin[1]),
-                min(sr, br + margin[2]),
-                min(vb, bb_ + margin[3]),
+                max(a[0], bl - margin[0]),
+                max(a[1], bt - margin[1]),
+                min(a[2], br + margin[2]),
+                min(a[3], bb_ + margin[3]),
             )
         a0, at, a1, ab = (v * scale for v in a)
         # The outline box centred across on the stock ink box, the font's
@@ -430,6 +465,7 @@ def render(stock, rows, font, scale, fallback, margin=None, stretch=0, full=""):
             top += _fit(top, top + fh * f, at, ab)
         if f < 1.0 - 1e-9:
             if f < 1.0 - FIT:
+                big += 1
                 notes.append(
                     "%r: shrunk %.2f to stay in its %s (more than %d%%: it is thinner and shorter)"
                     % (g.char, f, where, round(FIT * 100))
@@ -458,6 +494,13 @@ def render(stock, rows, font, scale, fallback, margin=None, stretch=0, full=""):
         "font: cap %s px, one proportional scale; %d glyphs shrunk within %d%% to fit their %s"
         % (capstr, shrunk, round(FIT * 100), where),
     )
+    if big and gap is None and margin is None:
+        # The whole stock clearance is the strict default; a game whose
+        # face is wider than the stock one picks how much of it to keep.
+        notes.append(
+            "font: %d glyph(s) shrunk more than %d%% to keep the stock ink's clearance;"
+            " [enhance.hud] font_gap keeps less of it" % (big, round(FIT * 100))
+        )
     if stretch:
         notes.insert(
             1,

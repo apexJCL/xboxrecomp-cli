@@ -39,6 +39,13 @@ a release by its tag in `game.toml`'s `[cli]` table.
   names each, entries left out of the pack are no longer counted, and the
   texture-pack doc says why `wrap` stays the fallback (a trace span reading
   "once" does not prove a texture can clamp).
+- `enhance hud`: a redrawn font glyph's ink keeps the clear space the stock
+  glyph's ink had to its slot's left and right edges, so it no longer
+  reaches the edge, where the neighbour's quad picked it up as a speck at
+  render scale 2 and 3. `[enhance.hud] font_gap` caps the kept space per
+  side in stock texels (`0` is the old fit, the whole slot); with no key all
+  of it is kept, and a note names the key when that shrinks glyphs more
+  than 8%. With `font_margin` and no `font_gap` the fit is unchanged.
 
 ## [0.22.0] - 2026-11-07
 

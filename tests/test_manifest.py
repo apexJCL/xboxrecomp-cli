@@ -180,6 +180,7 @@ def test_enhance_hud_table():
         "font_atlas": "",
         "font_rows": [],
         "font_margin": [],
+        "font_gap": None,
         "font_stretch": 0,
         "font_full_height": "",
         "font": "",
@@ -204,6 +205,7 @@ def test_enhance_hud_table():
     assert parse(MINIMAL + hud + "font_margin = [1, 0, 1, 2]\n")["enhance"]["hud"][
         "font_margin"
     ] == [1, 0, 1, 2]
+    assert parse(MINIMAL + hud + "font_gap = 0.5\n")["enhance"]["hud"]["font_gap"] == 0.5
     for extra, key in (
         ("scale = 5\n", "enhance.hud.scale: 2, 3 or 4"),
         ("max_texels = -1\n", "enhance.hud.max_texels"),
@@ -212,6 +214,7 @@ def test_enhance_hud_table():
         ("font_grid = 16\n", "enhance.hud.font_grid: unknown key"),
         ("font_margin = [1, 1]\n", "enhance.hud.font_margin: four texel counts"),
         ("font_margin = [1, -1, 1, 1]\n", "enhance.hud.font_margin: four texel counts"),
+        ("font_gap = -1\n", "enhance.hud.font_gap: stock texels, 0 or more"),
         ("font_stretch = 100\n", "enhance.hud.font_stretch: a percent, 0 to 99"),
         ("font_stretch = -1\n", "enhance.hud.font_stretch: a percent, 0 to 99"),
         ('font_margin = ["1", 1, 1, 1]\n', "enhance.hud.font_margin: must be a list of integers"),

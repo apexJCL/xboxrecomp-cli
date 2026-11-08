@@ -553,7 +553,7 @@ def test_atlas_fit():
     assert [g.box for g in glyphs] == [stock_box(g.char) for g in glyphs]
     assert metrics == [(11, 9), (28, 9)]
     fallback = scaler.scale_nearest(w, h, rgba, 4)
-    out, n, notes = atlas.render((w, h, rgba), ROWS, f, 4, fallback)
+    out, n, notes = atlas.render((w, h, rgba), ROWS, f, 4, fallback, gap=0)
     assert n == 5 and len(notes) == 2, notes
     assert notes[0].startswith("font: cap 9 px, one proportional scale; 0 glyphs shrunk")
     assert "'z'" in notes[1]
@@ -602,21 +602,17 @@ FIT_STOCK = {
 FIT_W, FIT_H = 44, 12
 
 
-def fit_render(margin=None):
-    """The fit atlas at 4x: (out, notes, {char: pack ink box})."""
+def fit_render(margin=None, gap=0):
+    """The fit atlas at 4x: (out, notes, {char: pack ink box}); `gap` 0
+    (the whole slot) unless a test is about the guard."""
 
-    def ink(x, y):
-        return any(x0 <= x < x1 and y0 <= y < y1 for x0, y0, x1, y1 in FIT_STOCK.values())
-
-    w, h, rgba = dds.decode(
-        dds.parse(dds_file(FIT_W, FIT_H, b"DXT5", dxt5_blocks(FIT_W, FIT_H, ink)))
-    )
+    w, h, rgba = fit_stock()
     f = font.Font(ttf(FIT_GLYPHS))
     glyphs, metrics = atlas.measure(w, h, rgba, ["HIlNM"], f)
     assert [g.box for g in glyphs] == list(FIT_STOCK.values())
     assert metrics == [(9, 7)]
     fallback = scaler.scale_nearest(w, h, rgba, 4)
-    out, n, notes = atlas.render((w, h, rgba), ["HIlNM"], f, 4, fallback, margin)
+    out, n, notes = atlas.render((w, h, rgba), ["HIlNM"], f, 4, fallback, margin, gap=gap)
     assert n == 5
     boxes = {}
     for g in glyphs:
@@ -701,6 +697,124 @@ def test_atlas_margin():
     assert all("shrunk 0" not in x for x in notes)
 
 
+def fit_stock(aa=False):
+    """The fit atlas, decoded. `aa` adds what BLiNX 2's stock atlas has
+    past its ink: a faint anti-aliased column each side of a
+    glyph (alpha 40, under INK) and DXT5 noise (alpha 5) everywhere else,
+    up to the slot edges."""
+    if not aa:
+
+        def ink(x, y):
+            return any(x0 <= x < x1 and y0 <= y < y1 for x0, y0, x1, y1 in FIT_STOCK.values())
+
+        return dds.decode(
+            dds.parse(dds_file(FIT_W, FIT_H, b"DXT5", dxt5_blocks(FIT_W, FIT_H, ink)))
+        )
+    rgba = bytearray(b"\xff" * (FIT_W * FIT_H * 4))
+    for y in range(FIT_H):
+        for x in range(FIT_W):
+            a = 5
+            for x0, y0, x1, y1 in FIT_STOCK.values():
+                if y0 <= y < y1 and x0 <= x < x1:
+                    a = 255
+                elif y0 <= y < y1 and x in (x0 - 1, x1):
+                    a = max(a, 40)
+            rgba[(y * FIT_W + x) * 4 + 3] = a
+    return FIT_W, FIT_H, bytes(rgba)
+
+
+def pack_ink_span(out, ow, slot, scale=4):
+    """(first, end) of the pack columns with ink (alpha >= INK) in a slot."""
+    sl, vt, sr, vb = (v * scale for v in slot)
+    cols = [
+        x
+        for x in range(sl, sr)
+        if any(out[(y * ow + x) * 4 + 3] >= atlas.INK for y in range(vt, vb))
+    ]
+    return cols[0], cols[-1] + 1
+
+
+def test_atlas_guard_keeps_stock_clearance():
+    """No redrawn glyph's ink comes nearer its slot's edges than the stock
+    ink does (the neighbours' quads sample up to them), or at
+    most `gap` texels nearer; 0 is the whole slot. The stock atlas here
+    is anti-aliased and noisy, as BLiNX 2's is, so the clearance is the
+    ink's and not any coverage's. Its glyphs keep 2 px on the left and 1
+    on the right (M 4); N and M are wider than their stock ink."""
+    w, h, rgba = fit_stock(aa=True)
+    f = font.Font(ttf(FIT_GLYPHS))
+    glyphs, _ = atlas.measure(w, h, rgba, ["HIlNM"], f)
+    assert [g.box for g in glyphs] == list(FIT_STOCK.values())
+    fallback = scaler.scale_nearest(w, h, rgba, 4)
+    sizes = {}
+    for gap in (None, 1, 0.5, 0):
+        out, n, notes = atlas.render((w, h, rgba), ["HIlNM"], f, 4, fallback, gap=gap)
+        assert n == 5
+        cap = float("inf") if gap is None else gap
+        for g in glyphs:
+            sl, _vt, sr, _vb = g.slot
+            left, right = g.box[0] - sl, sr - g.box[2]
+            first, end = pack_ink_span(out, w * 4, g.slot)
+            assert first >= (sl + min(left, cap)) * 4, (gap, g.char, first)
+            assert end <= (sr - min(right, cap)) * 4, (gap, g.char, end)
+            sizes[gap, g.char] = end - first
+        if gap is None:
+            strict = notes
+    # Held to the stock ink: N (25.2 px into 24) and M (30 into 24) shrink,
+    # and the note names the knob that keeps less of the clearance.
+    assert sizes[None, "N"] == sizes[None, "M"] == 24
+    assert strict[1:] == [
+        "'M': shrunk 0.80 to stay in its slot, clear of its neighbours "
+        "(more than 8%: it is thinner and shorter)",
+        "font: 1 glyph(s) shrunk more than 8% to keep the stock ink's clearance;"
+        " [enhance.hud] font_gap keeps less of it",
+    ]
+    # Half a texel each side: both keep their natural size.
+    assert sizes[0.5, "N"] == sizes[0, "N"] and sizes[0.5, "M"] == sizes[0, "M"] > 24
+
+
+def test_atlas_guard_is_the_ink_box():
+    """The guard is the stock ink box across and the slot down: faint
+    coverage and noise up to the slot edge do not move it; `cap` bounds
+    the clearance kept; ink that reaches the slot edge keeps the slot."""
+    w, h, rgba = fit_stock(aa=True)
+    glyphs, _ = atlas.measure(w, h, rgba, ["HIlNM"], font.Font(ttf(FIT_GLYPHS)))
+    for g in glyphs:
+        sl, vt, sr, vb = g.slot
+        assert atlas.guard(g) == (g.box[0], vt, g.box[2], vb), g.char
+        assert atlas.guard(g, 0) == g.slot
+        assert atlas.guard(g, 0.5) == (
+            min(g.box[0], sl + 0.5),
+            vt,
+            max(g.box[2], sr - 0.5),
+            vb,
+        )
+    # Stock ink touching the slot's left edge, 2 texels clear on the right.
+    g = atlas.Glyph("H", (0, 0, 9, 4), (0, 1, 7, 4), 0)
+    assert atlas.guard(g) == (0, 0, 7, 4)
+    assert atlas.guard(g, 1) == (0, 0, 8, 4)
+    # Touching both: the guard is the slot whatever the cap.
+    g = atlas.Glyph("H", (0, 0, 9, 4), (0, 0, 9, 4), 0)
+    assert atlas.guard(g) == atlas.guard(g, 0.5) == (0, 0, 9, 4)
+
+
+def test_atlas_margin_with_guard():
+    """font_margin without font_gap is the slot cut to the stock ink box
+    plus the margin, as before the guard; with font_gap the guard cuts it
+    too."""
+    # A margin wider than the slot slack: the slot alone, as gap 0 is.
+    _, _, wide = fit_render([3, 0, 3, 0], gap=None)
+    _, _, free = fit_render(None, gap=0)
+    assert wide == free
+    # With font_gap the guard applies under the margin too.
+    _, _, both = fit_render([3, 0, 3, 0], gap=0.5)
+    _, _, guarded = fit_render(None, gap=0.5)
+    assert both == guarded
+    # And a margin tighter than the guard wins: M held to its ink box.
+    _, _, tight = fit_render([0, 0, 0, 0], gap=0.5)
+    assert size(tight["M"])[0] == 24
+
+
 # A one-band atlas for the other fits, 12 px tall with the baseline at 9:
 # the slot has 36 px above the baseline at 4x and 12 below. V and W are
 # H's outline in 3 px boxes, one with little slack on the left, one with
@@ -743,6 +857,7 @@ def vfit_render(glyphs=VFIT_GLYPHS, **options):
     assert [g.box for g in measured] == list(VFIT_STOCK.values())
     assert metrics == [(9, 7)]
     fallback = scaler.scale_nearest(w, h, rgba, 4)
+    options.setdefault("gap", 0)
     out, n, notes = atlas.render((w, h, rgba), [VFIT_ROW], f, 4, fallback, **options)
     assert n == 8
     boxes = {}

@@ -385,6 +385,7 @@ def render_font(it, up, cfg, font_path, face, s):
             cfg.get("font_margin") or None,
             cfg.get("font_stretch", 0),
             cfg.get("font_full_height", ""),
+            cfg.get("font_gap"),
         )
     except atlas.AtlasError as e:
         raise CliError("%s: %s (game.toml [enhance.hud] font_rows)" % (it.entry.path, e)) from e
@@ -578,7 +579,7 @@ def run(a):
 # default is left out of the digest, so a table that does not use it
 # digests as it did before the key existed: a kept pack is not remade, nor
 # reported changed by package, over a CLI update.
-LATER_DEFAULTS = {"source": "ipk", "hook": "", "exclude": [], "pow2": False}
+LATER_DEFAULTS = {"source": "ipk", "hook": "", "exclude": [], "pow2": False, "font_gap": None}
 
 
 def config_digest(cfg):

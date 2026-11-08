@@ -290,6 +290,12 @@ SPEC = {
         # may fill. Empty: the glyph's whole slot (the gaps to its
         # neighbours), clipped to the slot either way.
         "font_margin": (INTS, []),
+        # The most clearance, in stock atlas texels, a redrawn glyph keeps
+        # from its slot's edges where the stock glyph keeps more: the
+        # neighbours' quads sample up to the edge. Absent: all of the
+        # stock's (no glyph comes nearer a neighbour than the stock one);
+        # 0: none (the whole slot).
+        "font_gap": (FLOAT, None),
         # The most, in percent, a redrawn glyph is widened or narrowed
         # towards its stock ink width (0: never; the font's own widths).
         "font_stretch": (INT, 0),
@@ -1490,6 +1496,8 @@ def _check_values(m):
             errors.append(
                 "enhance.hud.font_margin: four texel counts [left, top, right, bottom], none negative"
             )
+        if hud["font_gap"] is not None and hud["font_gap"] < 0:
+            errors.append("enhance.hud.font_gap: stock texels, 0 or more")
         if not 0 <= hud["font_stretch"] < 100:
             errors.append("enhance.hud.font_stretch: a percent, 0 to 99")
         for i, row in enumerate(hud["font_rows"]):
