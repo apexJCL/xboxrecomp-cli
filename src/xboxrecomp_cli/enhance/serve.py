@@ -106,6 +106,9 @@ class Worker(Upscaler):
                 "tile": self.table.get("tile", 0),
                 "expected_sha256": self.table.get("sha256", ""),
                 "allow_model_mismatch": self.table.get("allow_model_mismatch", False),
+                # `denoise`, as the command line has it: without it the worker
+                # would run the plain model under a record that names the blend.
+                **self.cmd.blend(),
             }
         )
         self.report = head
@@ -158,11 +161,10 @@ class Worker(Upscaler):
 
     def identity(self):
         out = dict(self.cmd.identity())
-        out.update(
-            {k: self.report[k] for k in ("arch", "native_scale", "model_sha256", "device", "dtype")}
-            if all(k in self.report for k in ("arch", "native_scale", "model_sha256"))
-            else {}
-        )
+        if all(k in self.report for k in ("arch", "native_scale", "model_sha256")):
+            keys = ("arch", "native_scale", "model_sha256", "device", "dtype")
+            keys += ("blend_sha256", "blend_weight")
+            out.update({k: self.report[k] for k in keys if k in self.report})
         return out
 
     def abort(self):

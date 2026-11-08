@@ -34,6 +34,7 @@ LOCAL_KEYS = (
     "workflow",
     "load_node",
     "save_node",
+    "denoise_model",
 )
 TOP_KEYS = {
     "schema",
@@ -57,6 +58,7 @@ ROW_KEYS = {
     "max_texels": "0 (no cap) or more",
     "max_side": "0 (no cap) or more",
     "skip": "true or false",
+    "dering": "true or false",
 }
 BARE_KEY = re.compile(r"[A-Za-z0-9_-]+")
 ARRAY_HEADER = re.compile(r"^\s*\[\[.*\]\]\s*(#.*)?$")
@@ -123,7 +125,7 @@ def _check_row(where, row):
             or (k == "mips" and v not in ("none", "keep", "full"))
             or (k == "encode" and v not in ("raw", "bc1", "bc3", "auto"))
             or (k in ("max_texels", "max_side") and (type(v) is not int or v < 0))
-            or (k == "skip" and not isinstance(v, bool))
+            or (k in ("skip", "dering") and not isinstance(v, bool))
             or (k == "upscaler" and not isinstance(v, str))
             or (
                 k == "cell"
@@ -157,6 +159,7 @@ _TABLE_TYPES = {
             "workflow",
             "load_node",
             "save_node",
+            "denoise_model",
         ),
         (str, "a string"),
     ),
@@ -179,13 +182,28 @@ def _check_table_numbers(name, up, table):
         v = table["scales"]
         if not (isinstance(v, list) and v and all(type(x) is int and x > 0 for x in v)):
             raise ConfigError("%s: [upscaler.%s] scales: a list of whole numbers" % (name, up))
+    if "denoise" in table:
+        v = table["denoise"]
+        if type(v) not in (int, float) or not 0 <= v <= 1:
+            raise ConfigError("%s: [upscaler.%s] denoise: a number from 0 to 1" % (name, up))
+        preset = command.presets()["tool"].get(table.get("preset", up), {})
+        if "contract" not in preset:
+            raise ConfigError(
+                "%s: [upscaler.%s] denoise: a weight blend the torch plugin does "
+                '(preset = "torch")' % (name, up)
+            )
     if "api" in table and table["api"] not in http.APIS:
         raise ConfigError("%s: [upscaler.%s] api: %s" % (name, up, " or ".join(http.APIS)))
     # It goes on the tool's command line, so it holds a hash and nothing else.
-    if "sha256" in table and not (
-        isinstance(table["sha256"], str) and re.fullmatch(r"[0-9a-fA-F]{64}", table["sha256"])
-    ):
-        raise ConfigError("%s: [upscaler.%s] sha256: 64 hex digits" % (name, up))
+    for k in ("sha256", "denoise_sha256"):
+        if k in table and not (
+            isinstance(table[k], str) and re.fullmatch(r"[0-9a-fA-F]{64}", table[k])
+        ):
+            raise ConfigError("%s: [upscaler.%s] %s: 64 hex digits" % (name, up, k))
+    if "denoise_sha256" in table and "denoise" not in table:
+        raise ConfigError(
+            "%s: [upscaler.%s] denoise_sha256: the twin's hash, with denoise" % (name, up)
+        )
 
 
 def validate(doc, name="the config"):

@@ -3,7 +3,7 @@
 # prints the line that installs it; the models are the owner's own files.
 [project]
 name = "xbr-upscale-torch"
-version = "0.1.0"
+version = "0.2.0"
 description = "Runs an upscaling model file the owner downloaded, for xbr enhance textures"
 requires-python = ">=3.11"
 license = { text = "MIT" }

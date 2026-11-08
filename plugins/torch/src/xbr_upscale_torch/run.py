@@ -37,17 +37,69 @@ def pick_device(want):
     return "cpu"
 
 
-class Model:
-    """A loaded model and what the record says about it."""
+def _load(path, device):
+    try:
+        loaded = spandrel.ModelLoader(device=device).load_from_file(path)
+    except Exception as e:  # noqa: BLE001
+        # The restricted unpickler and every unknown file end here alike.
+        raise ModelError("%s: not loaded: %s" % (path, e)) from e
+    if not isinstance(loaded, spandrel.ImageModelDescriptor):
+        raise ModelError("%s: not an image-to-image model" % path)
+    return loaded
 
-    def __init__(self, path, device="auto", dtype="fp32", tile=0, expected="", allow=False):
+
+def blend_into(loaded, other, weight, path):
+    """`loaded`'s weights become (1 - weight) of its own and `weight` of
+    `other`'s: network interpolation (DNI), as Real-ESRGAN's denoise strength
+    blends realesr-general-x4v3 with realesr-general-wdn-x4v3. Only two files
+    of one network blend: the same architecture, keys and shapes."""
+    if not 0.0 <= weight <= 1.0:
+        raise ModelError("--blend-weight %r: from 0 to 1" % weight)
+    if other.architecture.name != loaded.architecture.name or other.scale != loaded.scale:
+        raise ModelError(
+            "%s: %s %dx, not the model's %s %dx: only one network's files blend"
+            % (path, other.architecture.name, other.scale, loaded.architecture.name, loaded.scale)
+        )
+    a, b = loaded.model.state_dict(), other.model.state_dict()
+    if a.keys() != b.keys() or any(a[k].shape != b[k].shape for k in a):
+        raise ModelError("%s: other layers than the model's: only one network's files blend" % path)
+    mixed = {
+        k: (1.0 - weight) * v + weight * b[k] if v.is_floating_point() else v for k, v in a.items()
+    }
+    loaded.model.load_state_dict(mixed)
+
+
+class Model:
+    """A loaded model and what the record says about it; `blend`, a second
+    file of the same network mixed in at `blend_weight`."""
+
+    def __init__(
+        self,
+        path,
+        device="auto",
+        dtype="fp32",
+        tile=0,
+        expected="",
+        allow=False,
+        blend="",
+        blend_weight=0.0,
+        blend_expected="",
+    ):
         self.sha256 = sha256_of(path)
-        self.mismatch = bool(expected) and expected.lower() != self.sha256
-        if self.mismatch and not allow:
-            raise ModelError(
-                "%s has sha256 %s, the config expects %s: not loaded "
-                "(--allow-model-mismatch to load it anyway)" % (path, self.sha256, expected)
-            )
+        self.blend_sha256 = sha256_of(blend) if blend else ""
+        self.mismatch = False
+        for file, sha, want in (
+            (path, self.sha256, expected),
+            (blend, self.blend_sha256, blend_expected),
+        ):
+            if not (file and want and want.lower() != sha):
+                continue
+            self.mismatch = True
+            if not allow:
+                raise ModelError(
+                    "%s has sha256 %s, the config expects %s: not loaded "
+                    "(--allow-model-mismatch to load it anyway)" % (file, sha, want)
+                )
         self.device = pick_device(device)
         self.dtype = dtype
         self.tile = tile
@@ -56,13 +108,10 @@ class Model:
         self.scope = "host" if self.device == "cpu" else "none"
         if self.scope == "host":
             torch.use_deterministic_algorithms(True)
-        try:
-            loaded = spandrel.ModelLoader(device=self.device).load_from_file(path)
-        except Exception as e:  # noqa: BLE001
-            # The restricted unpickler and every unknown file end here alike.
-            raise ModelError("%s: not loaded: %s" % (path, e)) from e
-        if not isinstance(loaded, spandrel.ImageModelDescriptor):
-            raise ModelError("%s: not an image-to-image model" % path)
+        loaded = _load(path, self.device)
+        self.blend_weight = float(blend_weight) if blend else 0.0
+        if blend:
+            blend_into(loaded, _load(blend, self.device), self.blend_weight, blend)
         self.model = loaded
         self.arch = loaded.architecture.name
         self.native_scale = loaded.scale
@@ -86,6 +135,11 @@ class Model:
             "reproducible": False,
             "reproducible_scope": self.scope,
             "allow_model_mismatch": self.mismatch,
+            **(
+                {"blend_sha256": self.blend_sha256, "blend_weight": self.blend_weight}
+                if self.blend_sha256
+                else {}
+            ),
         }
 
     def _forward(self, x):

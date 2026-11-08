@@ -21,7 +21,22 @@ import time
 
 from .. import buildstate, host, resources
 from ..host import CliError
-from . import alpha, bc1, bc3, classes, dds, edges, estimate, inventory, mips, pack, raw, tga, xpr
+from . import (
+    alpha,
+    bc1,
+    bc3,
+    classes,
+    dds,
+    dering,
+    edges,
+    estimate,
+    inventory,
+    mips,
+    pack,
+    raw,
+    tga,
+    xpr,
+)
 from .sources import SourceError
 from .upscalers import Upscaler, UpscalerError, by_name, get
 from .upscalers.builtin import resample
@@ -35,7 +50,7 @@ KIND = {
     "world": pack.KIND_WORLD,
 }
 # Labels of the rows in build-logs/timings.json, beside the upscalers' own.
-STEPS = ("pad", "alpha split", "down-to-scale", "mip chain", "bc1", "bc3")
+STEPS = ("pad", "alpha split", "down-to-scale", "dering", "mip chain", "bc1", "bc3")
 TIMED = time.perf_counter
 # Batches made and not yet finished, past which the parent reads no more
 # sources: what it holds is that many batches' images, never a game's.
@@ -46,9 +61,23 @@ class Job:
     """One texture between its source texels and the upscaled, cropped image.
     `images()` is what goes to the upscaler at `native`; `finish(outs)` makes
     the texture of those images, whichever process they were upscaled in.
-    Cells (D2) make a job of each cell's padded images, in the same one list."""
+    Cells (D2) make a job of each cell's padded images, in the same one list.
+    `dering` clamps each result to the images it was made of (dering.py)."""
 
-    def __init__(self, w, h, rgba, scale, native, alpha_mode, mode_u, mode_v, cell=None, pad=None):
+    def __init__(
+        self,
+        w,
+        h,
+        rgba,
+        scale,
+        native,
+        alpha_mode,
+        mode_u,
+        mode_v,
+        cell=None,
+        pad=None,
+        dering=False,
+    ):
         self.w, self.h, self.rgba = w, h, rgba
         self.scale, self.native = scale, native
         self.mode_u, self.mode_v = mode_u, mode_v
@@ -65,6 +94,8 @@ class Job:
             self.alpha_mode = "split"
         self.cover = alpha.coverage(rgba) if self.alpha_mode == "binary" else None
         self.pad = edges.PAD if pad is None else pad
+        self.dering = dering
+        self.sent = []
         self.seconds = dict.fromkeys(STEPS, 0.0)
 
     def _tiles(self):
@@ -101,19 +132,39 @@ class Job:
                 out.append((pw, ph, alpha.colour_image(padded)))
                 out.append((pw, ph, alpha.alpha_image(padded)))
             self.seconds["alpha split"] += TIMED() - t
+        if self.dering:
+            self.sent = list(out)
         return out
 
-    def _down(self, img, w, h):
-        """`img` at the target scale of a padded (w, h); premultiplied, then the
-        colour under transparent texels is put back for the mips and the sampler."""
+    def _down(self, img, w, h, sent):
+        """`img` at the target scale of a padded (w, h), and clamped to the next
+        image sent when `dering` is on; premultiplied, then the colour under
+        transparent texels is put back for the mips and the sampler."""
         if self.native == self.scale:
-            return img[2]
+            return self._clamped(img[2], sent)
         t = TIMED()
         out = resample(img[0], img[1], img[2], w * self.scale, h * self.scale)
+        self.seconds["down-to-scale"] += TIMED() - t
+        # Before the colour is put back: what was sent holds the raw colour
+        # under clear texels, so a clamp after it would pull the put-back
+        # colour to that again.
+        out = self._clamped(out, sent)
+        t = TIMED()
         if not self.keep_colour and not alpha.opaque(out):
             out = alpha.extend_colour(w * self.scale, h * self.scale, out)
         self.seconds["down-to-scale"] += TIMED() - t
         return out
+
+    def _clamped(self, img, sent):
+        """The dering clamp, after the down-to-scale, whose overshoot it takes
+        too."""
+        if not self.dering:
+            return img
+        t = TIMED()
+        sw, sh, src = next(sent)
+        img = dering.clamp(sw, sh, src, img, self.scale)
+        self.seconds["dering"] += TIMED() - t
+        return img
 
     def finish(self, outs):
         """(w, h, rgba) at the target scale, past the crop."""
@@ -121,14 +172,15 @@ class Job:
         uw, uh = self.w * s, self.h * s
         full = bytearray(uw * uh * 4)
         outs = iter(outs)
+        sent = iter(self.sent)
         for x, y, w, h in self._tiles():
             pw, ph = w + 2 * self.pad, h + 2 * self.pad
             n = self.pad * s
-            colour = self._down(next(outs), pw, ph)
+            colour = self._down(next(outs), pw, ph, sent)
             rgba = colour
             t = TIMED()
             if self.alpha_mode != "native":
-                grey = self._down(next(outs), pw, ph)
+                grey = self._down(next(outs), pw, ph, sent)
                 rgba = alpha.recombine(colour, grey)
             self.seconds["alpha split"] += TIMED() - t
             t = TIMED()
@@ -174,6 +226,7 @@ def make_job(up, w, h, rgba, t, entry):
         mode_v,
         t.get("cell"),
         needs_pad(up, mode_u, mode_v, native, t["scale"]),
+        t.get("dering", False),
     )
 
 
@@ -446,6 +499,8 @@ def listing(entries, preset, config, cfg):
                 t["mips"],
                 t["encode"],
             )
+            if t.get("dering"):
+                what += " dering"
         else:
             what = "skipped: %s" % classes.why(t["skip"] or classes.TRACE_SKIP)
         rows.append("%s %-5s rule=%s %s %s" % (e["hash"], e["class"], rules, what, name))
@@ -455,8 +510,8 @@ def listing(entries, preset, config, cfg):
 def _toml(v):
     if isinstance(v, bool):
         return "true" if v else "false"
-    if isinstance(v, int):
-        return str(v)
+    if isinstance(v, (int, float)):
+        return repr(v)
     # An escaped JSON string is a valid TOML basic string, as in hud-pack.toml.
     return json.dumps(str(v), ensure_ascii=True)
 

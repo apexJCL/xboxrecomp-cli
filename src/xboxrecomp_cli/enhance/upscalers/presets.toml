@@ -85,7 +85,7 @@ licence = "MIT (the plugin); the model's own"
 homepage = "plugins/torch in this repository"
 template = "xbr-upscale-torch upscale --model {model} --scale {scale} --in-dir {in_dir} --out-dir {out_dir} --device {device} --tile {tile} --dtype fp32 --expected-sha256={sha256}"
 scales = [4]
-contract = "1.0"
+contract = "1.1"
 
 # Files the owner downloads from the homepage, and points `model` at. `sha256`
 # is left out where the file's publisher does not state one.
@@ -93,6 +93,14 @@ contract = "1.0"
 [model.realesr-general-x4v3]
 licence = "BSD-3-Clause"
 homepage = "https://github.com/xinntao/Real-ESRGAN"
+native_scale = 4
+
+[model.realesr-general-wdn-x4v3]
+# The same network as realesr-general-x4v3 without its denoise, from release
+# v0.2.5.0: keeps fine detail such as fur. `denoise` on a torch upscaler blends
+# the two.
+licence = "BSD-3-Clause"
+homepage = "https://github.com/xinntao/Real-ESRGAN/releases/tag/v0.2.5.0"
 native_scale = 4
 
 [model.realesrgan-x4plus]

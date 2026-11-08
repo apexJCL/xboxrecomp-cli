@@ -4,6 +4,7 @@ finishes in, bounded, and shut down on a failure."""
 
 import concurrent.futures
 import hashlib
+import json
 import os
 import random
 import sys
@@ -129,7 +130,7 @@ class Lifo(concurrent.futures.Executor):
             self.thread.join()
 
 
-def entries(n=13, world_only=False):
+def entries(n=13, world_only=False, extra=None):
     """(picked, sources): seven world entries through the batcher, six ui
     through lanczos, interleaved as a game's archives are."""
     r = random.Random(3)
@@ -139,15 +140,17 @@ def entries(n=13, world_only=False):
         cls = "world" if world else "ui"
         w, h = (8, 4) if i % 3 else (4, 4)
         e = {"hash": "%016X" % (0x1000 + i), "class": cls, "levels": 1}
-        t = dict(T, scale=2, upscaler="batcher" if world else "lanczos")
+        t = dict(T, scale=2, upscaler="batcher" if world else "lanczos", **(extra or {}))
         rgba = bytes(r.randbytes(w * h * 4))
         picked.append((e, t))
         rows.append((e, t, ("bgra", w, h, pack.rgba_to_argb(rgba))))
     return picked, rows
 
 
-def build_once(d, name, jobs, monkeypatch, up=None, pool=None, lanes=None, n=13, world_only=False):
-    picked, rows = entries(n, world_only)
+def build_once(
+    d, name, jobs, monkeypatch, up=None, pool=None, lanes=None, n=13, world_only=False, extra=None
+):
+    picked, rows = entries(n, world_only, extra)
     monkeypatch.setattr(build, "sources_of", lambda by_hash, feeders, dumps: iter(rows))
     up = up or Batcher()
     spill = pack.Spill(os.path.join(d, name + ".tmp"))
@@ -320,7 +323,12 @@ while True:
         if "hangload" in head["model"]:
             time.sleep(60)
         hang = "hang" in head["model"]
-        frame(dict(REPORT, ok=True, id=0))
+        blend = {}
+        if head.get("blend"):
+            with open(%r, "a") as f:
+                f.write(json.dumps({k: v for k, v in head.items() if k.startswith("blend")}))
+            blend = {"blend_sha256": "cd" * 32, "blend_weight": head["blend_weight"]}
+        frame(dict(REPORT, ok=True, id=0, **blend))
     elif hang:
         time.sleep(60)
     else:
@@ -330,14 +338,14 @@ while True:
 """
 
 
-def plugin(d, monkeypatch, model="2x-Compact.pth"):
+def plugin(d, monkeypatch, model="2x-Compact.pth", denoise=None):
     """The fake plugin, and a Command over it: the interpreter for its
     program, run where its two folders are."""
     src = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(pack.__file__))))
     for mode in ("upscale", "worker"):
         os.makedirs(os.path.join(d, mode), exist_ok=True)
         with open(os.path.join(d, mode, "__main__.py"), "w", encoding="utf-8") as f:
-            f.write(FAKE_PLUGIN % (src, os.path.join(d, "starts.log")))
+            f.write(FAKE_PLUGIN % (src, os.path.join(d, "starts.log"), os.path.join(d, "load.log")))
     monkeypatch.chdir(d)
     table = {
         "path": sys.executable,
@@ -345,7 +353,14 @@ def plugin(d, monkeypatch, model="2x-Compact.pth"):
         "scales": [2],
         "batch": 3,
     }
-    up = command.from_config("torch", {"torch": table}, {})
+    local = {}
+    if denoise is not None:
+        twin = os.path.join(d, "2x-Compact-wdn.pth")
+        with open(twin, "wb") as f:
+            f.write(b"wdn")
+        table["denoise"] = denoise
+        local = {"torch": {"denoise_model": twin}}
+    up = command.from_config("torch", {"torch": table}, local)
     up.name = "batcher"
     # The interpreter's --version is not a plugin's contract line.
     up._identity = {"backend": "command", "name": "batcher", "tool_version": "0.1.0"}
@@ -375,6 +390,27 @@ def test_the_plugin_runs_as_one_worker_with_the_folder_modes_bytes(d, monkeypatc
     # The record writes a nested dict in the order it was read.
     assert list(resident.identity()["versions"]) == list(folder.identity()["versions"])
     assert resident.identity()["reproducible_scope"] == "host"
+
+
+def test_the_resident_worker_loads_the_denoise_blend(d, monkeypatch):
+    up = plugin(d, monkeypatch, denoise=0.25)
+    build_once(d, "blend", 3, monkeypatch, up=up)
+    assert starts(d) == ["worker"]
+    with open(os.path.join(d, "load.log"), encoding="utf-8") as f:
+        head = json.loads(f.read())
+    assert head == {"blend": os.path.join(d, "2x-Compact-wdn.pth"), "blend_weight": 0.75}
+    # The record pins the twin the worker blended.
+    idn = up.identity()
+    assert idn["blend_sha256"] == "cd" * 32 and idn["blend_weight"] == 0.75
+
+
+def test_dering_through_the_pool_makes_the_same_bytes_at_any_job_count(d, monkeypatch):
+    # A job crosses the pool twice (prep, then finish): what it sent goes with
+    # it, or the clamp in the finish would have no reference.
+    on = {"dering": True}
+    _, _, ref = build_once(d, "dering1", 1, monkeypatch, extra=on)
+    _, _, got = build_once(d, "dering3", 3, monkeypatch, extra=on)
+    assert got == ref
 
 
 def test_a_stuck_worker_is_killed_at_the_tools_timeout(d, monkeypatch):

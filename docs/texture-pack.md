@@ -134,6 +134,24 @@ always wins. Every other class pads as `clamp` when none is recorded. When scene
 recorded different modes for a texture, per axis the one that repeats wins: `wrap`
 over `mirror` over the clamps, whatever the order of the dumps.
 
+`dering = true` in a class or a rule clamps each upscaled pixel, per channel, to
+the lowest and highest value of the 3x3 texels around its source texel, after
+the upscaler and after the shrink to the class's scale. A model sharpens and a
+Lanczos shrink overshoots, so a hard edge against a saturated flat colour gets
+a fringe of a colour the source never had there (magenta beside pure green);
+the clamp takes that away and keeps the detail inside the range. The window is
+the image the upscaler was given, padded and split as sent; in `native` alpha
+mode the clamp comes before the colour under clear texels is put back. It is off
+by default. `xbr` and `nearest` pick source colours, so at their own scale it
+changes nothing; one shrunk to a smaller scale goes through Lanczos, which can
+overshoot, and the clamp takes that too.
+
+```toml
+[rule."*mess_mix/face_*"]
+upscaler = "portrait"
+dering = true
+```
+
 ## Upscalers
 
 Built in: `nearest`, `box`, `xbr` (edge-directed, for HUD art and text), `epx`,
@@ -145,6 +163,28 @@ each is on your `PATH`. `backend install torch` prints the line that installs
 the torch plugin, for a model file you already have, and runs nothing. A pack
 built with one of these is reproducible at most on one machine, and its record
 says so (`reproducible_scope`).
+
+`denoise = 0.25` in a torch table is Real-ESRGAN's denoise strength: the
+plugin blends the weights of `realesr-general-x4v3` (weight `denoise`) with its
+no-denoise twin `realesr-general-wdn-x4v3` (the rest), from 0 (the twin, which
+keeps fine detail and some compression grain) to 1 (the model, which smooths
+both). The twin is the model's path with that name swapped, or
+`denoise_model` in the local file, and its bytes count as the model's.
+`denoise_sha256` in the tracked table pins the twin as `sha256` pins the model:
+the plugin refuses a twin that differs, unless `allow_model_mismatch`. The
+record keeps the twin's `blend_sha256` and `blend_weight` as the plugin reports
+them, from a build or from `enhance serve`'s worker. It needs the plugin's
+contract 1.1; no other tool can blend weights.
+
+```toml
+[upscaler.portrait]              # tracked
+preset = "torch"
+denoise = 0.25
+denoise_sha256 = "..."           # optional, 64 hex digits
+
+[upscaler.portrait]              # config/enhance-textures.local.toml
+model = "/models/realesr-general-x4v3.pth"
+```
 
 Over a service: a table with a `url` upscales on another machine's GPU, or
 through AUTOMATIC1111 or ComfyUI, and `enhance serve` is the server to run on

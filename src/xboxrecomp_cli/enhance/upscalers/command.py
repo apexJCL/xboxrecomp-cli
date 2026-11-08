@@ -43,9 +43,15 @@ TABLE_KEYS = (
     "tile",
     "sha256",
     "allow_model_mismatch",
+    "denoise",
+    "denoise_sha256",
 )
 # The torch plugin's interface: another major is refused, a newer minor warned of.
-PLUGIN_CONTRACT = (1, 0)
+# 1.1 added --blend, which `denoise` needs.
+PLUGIN_CONTRACT = (1, 1)
+# Real-ESRGAN's denoise strength blends this model with its no-denoise twin;
+# its inference script finds the twin by this same swap of the name.
+DENOISE_SWAP = ("realesr-general-x4v3", "realesr-general-wdn-x4v3")
 # plugins/torch/pyproject.toml's exact pins; a test keeps the two equal.
 PLUGIN_PINS = ("torch==2.6.0", "spandrel==0.4.1")
 PLUGIN_REPO = "https://github.com/apexJCL/xboxrecomp-cli"
@@ -192,6 +198,13 @@ class Command(Upscaler):
         self.input_name = preset.get("input_name", "")
         self.min_side = preset.get("min_side", 0)
         self.is_plugin = "contract" in preset
+        self.denoise = table.get("denoise")
+        if self.denoise is not None and not self.is_plugin:
+            # A weight blend needs the network's weights: ncnn and the other
+            # tools take a model file whole.
+            raise UpscalerError(
+                "%s: denoise is a weight blend the torch plugin does (preset torch)" % name
+            )
         self.reported = {}
         self.params = (
             Param("model", "str", preset.get("model", ""), None, None, "the model's name"),
@@ -227,6 +240,9 @@ class Command(Upscaler):
             if self.is_plugin:
                 self._check_contract(line)
             model = self.table.get("model") or self.preset.get("model")
+            if self.denoise is not None:
+                self._identity["denoise"] = self.denoise
+                self._identity["denoise_model"] = os.path.basename(self.denoise_model())
             if model:
                 # A file's name, never the folder it is in.
                 self._identity["model"] = os.path.basename(model)
@@ -255,6 +271,9 @@ class Command(Upscaler):
         if not model:
             return {}
         files = {}
+        if self.denoise is not None:
+            twin = self.denoise_model()
+            files[os.path.basename(twin)] = _sha256_file(twin)
         beside = os.path.dirname(os.path.realpath(self.path))
         # A bare name is the tool's to look up, not the working directory's: a
         # folder of that name there says nothing of the model.
@@ -280,6 +299,45 @@ class Command(Upscaler):
                     files[name] = _sha256_file(path)
         return files
 
+    def denoise_model(self):
+        """The no-denoise twin `denoise` blends with: `denoise_model`, else the
+        model's path with Real-ESRGAN's swap of the name."""
+        twin = self.table.get("denoise_model")
+        if not twin:
+            model = self.table.get("model") or self.preset.get("model", "")
+            old, new = DENOISE_SWAP
+            if old not in os.path.basename(model):
+                raise UpscalerError(
+                    "%s: denoise blends %s with %s; for model %s, name the second file "
+                    "as denoise_model in %s"
+                    % (self.name, old, new, model, "config/enhance-textures.local.toml")
+                )
+            head, base = os.path.split(model)
+            twin = os.path.join(head, base.replace(old, new))
+        if not os.path.isfile(twin):
+            raise UpscalerError("%s: denoise: no file %s" % (self.name, twin))
+        return twin
+
+    def blend(self):
+        """The plugin's blend, one dict for the command line and the worker's
+        load: `denoise` is the denoising model's weight, as Real-ESRGAN's -dn,
+        so the twin's is the rest. {} without `denoise`."""
+        if self.denoise is None:
+            return {}
+        out = {"blend": self.denoise_model(), "blend_weight": 1.0 - self.denoise}
+        if self.table.get("denoise_sha256"):
+            out["blend_expected_sha256"] = self.table["denoise_sha256"]
+        return out
+
+    def _blend_args(self):
+        b = self.blend()
+        if not b:
+            return []
+        argv = ["--blend", b["blend"], "--blend-weight", repr(b["blend_weight"])]
+        if "blend_expected_sha256" in b:
+            argv.append("--blend-expected-sha256=" + b["blend_expected_sha256"])
+        return argv
+
     def _check_contract(self, line):
         got = contract_of(line)
         install = "xbr enhance textures backend install torch prints the line that matches"
@@ -287,6 +345,11 @@ class Command(Upscaler):
             raise UpscalerError(
                 "%s: contract %s, this CLI speaks %d.x: %s"
                 % (self.name, "%d.%d" % got if got else "unknown", PLUGIN_CONTRACT[0], install)
+            )
+        if self.denoise is not None and got < (1, 1):
+            raise UpscalerError(
+                "%s: denoise needs the plugin's contract 1.1, it has %d.%d: %s"
+                % (self.name, *got, install)
             )
         if got[1] > PLUGIN_CONTRACT[1]:
             self.warning = "%s: contract %d.%d is newer than this CLI's %d.%d" % (
@@ -296,7 +359,7 @@ class Command(Upscaler):
             )
 
     def _run(self, argv):
-        argv = [self.path] + argv[1:]
+        argv = [self.path] + argv[1:] + self._blend_args()
         try:
             r = subprocess.run(
                 argv,
@@ -335,6 +398,8 @@ class Command(Upscaler):
                         "dtype",
                         "tile",
                         "allow_model_mismatch",
+                        "blend_sha256",
+                        "blend_weight",
                     )
                     if k in doc
                 }
@@ -485,8 +550,9 @@ def stage_table(table):
     is too: its identity says what answered."""
     where = ("path", "model_dir", "url", "token_env", "allow_plain_http", "workflow")
     out = {k: v for k, v in table.items() if k not in where}
-    if "model" in out:
-        out["model"] = os.path.basename(out["model"])
+    for k in ("model", "denoise_model"):
+        if k in out:
+            out[k] = os.path.basename(out[k])
     return out
 
 

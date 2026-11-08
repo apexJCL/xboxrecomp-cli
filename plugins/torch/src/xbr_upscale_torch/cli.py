@@ -30,6 +30,11 @@ def _parser():
     u.add_argument("--dtype", choices=DTYPES, default="fp32")
     u.add_argument("--expected-sha256", default="", help="refuse a model file that differs")
     u.add_argument("--allow-model-mismatch", action="store_true")
+    u.add_argument("--blend", default="", help="a second file of the same network, mixed in")
+    u.add_argument(
+        "--blend-weight", type=float, default=0.0, help="the --blend file's weight, 0 to 1"
+    )
+    u.add_argument("--blend-expected-sha256", default="", help="refuse a --blend file that differs")
     sub.add_parser("worker", help="frames on stdin and stdout; models loaded once")
     return p
 
@@ -38,7 +43,17 @@ def cmd_upscale(a):
     from .run import Model, ModelError
 
     try:
-        m = Model(a.model, a.device, a.dtype, a.tile, a.expected_sha256, a.allow_model_mismatch)
+        m = Model(
+            a.model,
+            a.device,
+            a.dtype,
+            a.tile,
+            a.expected_sha256,
+            a.allow_model_mismatch,
+            a.blend,
+            a.blend_weight,
+            a.blend_expected_sha256,
+        )
     except ModelError as e:
         print("xbr-upscale-torch: %s" % e, file=sys.stderr)
         return 2
@@ -97,6 +112,9 @@ def _worker_one(head, body, models):
             head.get("tile", 0),
             head.get("expected_sha256", ""),
             head.get("allow_model_mismatch", False),
+            head.get("blend", ""),
+            head.get("blend_weight", 0.0),
+            head.get("blend_expected_sha256", ""),
         )
         models.append(m)
         return dict(m.report(), ok=True, id=len(models) - 1), b""

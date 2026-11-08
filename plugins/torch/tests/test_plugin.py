@@ -149,4 +149,83 @@ def test_the_contract_line():
         text=True,
         check=True,
     )
-    assert r.stdout.strip() == "xbr-upscale-torch 0.1.0 contract " + CONTRACT
+    assert r.stdout.strip() == "xbr-upscale-torch 0.2.0 contract " + CONTRACT
+
+
+def _other(tmp_path, seed=8, upscale=2, name="other.pth"):
+    torch.manual_seed(seed)
+    net = Compact(num_in_ch=3, num_out_ch=3, num_feat=4, num_conv=2, upscale=upscale)
+    path = tmp_path / name
+    torch.save(net.state_dict(), path)
+    return str(path)
+
+
+def test_a_blend_is_the_weighted_mix_of_two_files(model, tmp_path):
+    other = _other(tmp_path)
+    own = Model(model, "cpu").upscale(9, 7, 3, image())
+    theirs = Model(other, "cpu").upscale(9, 7, 3, image())
+    assert Model(model, "cpu", blend=other, blend_weight=0.0).upscale(9, 7, 3, image()) == own
+    assert Model(model, "cpu", blend=other, blend_weight=1.0).upscale(9, 7, 3, image()) == theirs
+    half = Model(model, "cpu", blend=other, blend_weight=0.5)
+    a = half.model.model.state_dict()
+    b, c = (
+        Model(model, "cpu").model.model.state_dict(),
+        Model(other, "cpu").model.model.state_dict(),
+    )
+    assert all(torch.allclose(a[k], 0.5 * b[k] + 0.5 * c[k]) for k in a)
+    rep = half.report()
+    assert rep["blend_weight"] == 0.5
+    assert rep["blend_sha256"] == hashlib.sha256(open(other, "rb").read()).hexdigest()
+    assert "blend_sha256" not in Model(model, "cpu").report()
+
+
+def test_a_blend_of_another_network_or_weight_is_refused(model, tmp_path):
+    with pytest.raises(ModelError, match="only one network"):
+        Model(model, "cpu", blend=_other(tmp_path, upscale=4), blend_weight=0.5)
+    with pytest.raises(ModelError, match="from 0 to 1"):
+        Model(model, "cpu", blend=_other(tmp_path), blend_weight=1.5)
+
+
+def test_the_blend_flags(model, tmp_path, capsys):
+    ind, out = folder(tmp_path)
+    other = _other(tmp_path)
+    args = upscale_args(
+        model, ind, out, "--device", "cpu", "--blend", other, "--blend-weight", "0.25"
+    )
+    assert cli.main(args) == 0
+    doc = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
+    assert doc["blend_weight"] == 0.25 and doc["contract"] == "1.1"
+
+
+def test_the_blend_file_is_checked_against_its_hash(model, tmp_path, capsys):
+    ind, out = folder(tmp_path)
+    other = _other(tmp_path)
+    sha = hashlib.sha256(open(other, "rb").read()).hexdigest()
+    blend = ("--device", "cpu", "--blend", other, "--blend-weight", "0.25")
+    ok = upscale_args(model, ind, out, *blend, "--blend-expected-sha256", sha)
+    assert cli.main(ok) == 0
+    capsys.readouterr()
+    bad = upscale_args(model, ind, out, *blend, "--blend-expected-sha256", "0" * 64)
+    assert cli.main(bad) == 2
+    assert "other.pth has sha256" in capsys.readouterr().err
+    let = Model(model, "cpu", allow=True, blend=other, blend_weight=0.5, blend_expected="0" * 64)
+    assert let.report()["allow_model_mismatch"] is True
+
+
+def test_the_worker_loads_a_blend(model, tmp_path):
+    other = _other(tmp_path)
+    load = {"op": "load", "model": model, "device": "cpu", "blend": other, "blend_weight": 0.5}
+    stdin = frame(load) + frame(dict(load, blend_expected_sha256="0" * 64)) + frame({"op": "quit"})
+    r = subprocess.run(
+        [sys.executable, "-m", "xbr_upscale_torch.cli", "worker"],
+        input=stdin,
+        capture_output=True,
+        check=True,
+    )
+    import io
+
+    f = io.BytesIO(r.stdout)
+    good, _ = cli.read_frame(f)
+    assert good["ok"] and good["blend_weight"] == 0.5
+    assert good["blend_sha256"] == hashlib.sha256(open(other, "rb").read()).hexdigest()
+    assert not cli.read_frame(f)[0]["ok"]
