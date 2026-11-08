@@ -1008,6 +1008,7 @@ def test_build_goes_through_a_command_and_says_it_is_not_reproducible(d, capsys)
         rec = tomllib.loads(open(os.path.join(out_dir, "textures-pack.toml"), "rb").read().decode())
         assert rec["reproducible"] is False and rec["reproducible_scope"] == "none"
         assert rec["upscaler"]["fake"]["backend"] == "command"
+        assert "model_files" not in rec["upscaler"]["fake"]
         assert (
             tool not in open(os.path.join(out_dir, "textures-pack.toml"), encoding="utf-8").read()
         )
@@ -1209,10 +1210,138 @@ def test_backend_lists_and_prints_the_plugin_line_and_runs_nothing(d, capsys, mo
         assert "download.pytorch.org/whl/cu" in out and "rocm" in out
         for pin in command.PLUGIN_PINS:
             assert pin in out
+        # Every line names the Python, the clone's too: uv's newest has no torch.
+        lines = [x for x in out.splitlines() if "uv tool install" in x]
+        assert len(lines) == 4
+        assert all("--python %s " % command.PLUGIN_PYTHON in x for x in lines)
         monkeypatch.undo()
-        assert textures.run(A(verb="backend", action="list", what=None)) == 0
+        assert textures.run(A(verb="backend", action="list", what=None, config=None)) == 0
         out = capsys.readouterr().out
         assert "xbr" in out and "realesrgan-ncnn-vulkan" in out and "check its licence" in out
+
+
+def test_backend_says_what_the_configs_own_tools_are(d, capsys, monkeypatch):
+    # An unzipped ncnn bundle is on no PATH: the preset row says "not
+    # installed", and the config's table says the build finds it.
+    monkeypatch.setattr(command.shutil, "which", lambda name: None)
+    with fake_tree(d):
+        world_game(d)
+        tool = fake_tool(d, "realesrgan-ncnn-vulkan")
+        for ext in ("param", "bin"):
+            write(os.path.join(d, "models", "realesrgan-x4plus." + ext), ext)
+        write(os.path.join(d, "models", "realesrgan-x4plus-anime.bin"), "another model")
+        cfgp = world_config(
+            d,
+            '[upscaler.ncnn]\npreset = "realesrgan-ncnn-vulkan"\n\n'
+            '[upscaler.gone]\npreset = "realesrgan-ncnn-vulkan"\n\n'
+            '[upscaler.odd]\npreset = "realesrgan-ncnn-vulkan"\n\n'
+            "[upscaler.xbr]\nlevel = 1\n",
+        )
+        write(
+            textures_cfg.local_path_of(cfgp),
+            '[upscaler.ncnn]\npath = "%s"\nmodel = "realesrgan-x4plus"\n\n'
+            '[upscaler.gone]\npath = "%s"\n\n'
+            '[upscaler.odd]\npath = "%s"\nmodel = "mystery"\n'
+            % (
+                tool.replace("\\", "/"),
+                os.path.join(d, "nope").replace("\\", "/"),
+                tool.replace("\\", "/"),
+            ),
+        )
+
+        def no_run(*a, **k):
+            raise AssertionError("backend list runs no tool")
+
+        def no_hash(path):
+            raise AssertionError("backend list hashes no model")
+
+        monkeypatch.setattr(subprocess, "run", no_run)
+        monkeypatch.setattr(command, "_sha256_file", no_hash)
+        assert textures.run(A(verb="backend", action="list", what=None, config=cfgp)) == 0
+        out = capsys.readouterr().out
+        assert "realesrgan-ncnn-vulkan     not installed" in out
+        ncnn = next(x for x in out.splitlines() if x.strip().startswith("ncnn "))
+        assert "found (path in the local file, preset realesrgan-ncnn-vulkan)" in ncnn
+        assert "2 model file(s) of realesrgan-x4plus" in ncnn and "native 4x" in ncnn
+        gone = next(x for x in out.splitlines() if x.strip().startswith("gone "))
+        assert "nope" in gone and "not installed" in gone
+        assert not any(x.strip().startswith("xbr ") for x in out.splitlines())
+        # A model the presets do not know has no native scale to say.
+        odd = next(x for x in out.splitlines() if x.strip().startswith("odd "))
+        assert "no file of model mystery" in odd and "scales 4" in odd and "native" not in odd
+
+
+def test_backend_lists_over_a_broken_default_config(d, capsys, monkeypatch):
+    monkeypatch.setattr(command.shutil, "which", lambda name: None)
+    with fake_tree(d):
+        G = world_game(d)
+        write(os.path.join(G.root, textures.DEFAULT_CONFIG), "schema = [\n")
+        assert textures.run(A(verb="backend", action="list", what=None, config=None)) == 0
+        out = capsys.readouterr().out
+        assert "realesrgan-ncnn-vulkan" in out
+        assert "upscalers of %s: not read" % textures.DEFAULT_CONFIG in out
+        # Named on the command line, the same file is an error.
+        raises(
+            textures.run,
+            A(
+                verb="backend",
+                action="list",
+                what=None,
+                config=os.path.join(G.root, textures.DEFAULT_CONFIG),
+            ),
+        )
+
+
+def _ncnn(d, template=None, **table):
+    tool = fake_tool(d, "realesrgan-ncnn-vulkan")
+    t = {"preset": "realesrgan-ncnn-vulkan", "path": tool, "model": "realesrgan-x4plus", **table}
+    if template:
+        t["template"] = template
+    return command.from_config("ncnn", {"ncnn": t}, {})
+
+
+def test_model_files_are_the_ones_the_tool_opens_and_hashed_once(d, monkeypatch):
+    # ncnn opens models/<name>.param from its working directory first, then
+    # from its own folder: the record hashes the files it loaded.
+    tooldir, cwd = os.path.join(d, "tool"), os.path.join(d, "here")
+    write(os.path.join(tooldir, "models", "realesrgan-x4plus.param"), "beside")
+    write(os.path.join(cwd, "models", "realesrgan-x4plus.param"), "cwd")
+    write(os.path.join(cwd, "models", "other.param"), "not ours")
+    monkeypatch.chdir(cwd)
+    up = _ncnn(tooldir)
+    assert up.model_paths() == {
+        "realesrgan-x4plus.param": os.path.join(cwd, "models", "realesrgan-x4plus.param")
+    }
+    calls = []
+    real = command._sha256_file
+    monkeypatch.setattr(command, "_sha256_file", lambda p: calls.append(p) or real(p))
+    want = {"realesrgan-x4plus.param": hashlib.sha256(b"cwd").hexdigest()}
+    assert up.model_files() == want
+    assert up.input_key()["model"] == want and up.model_files() == want
+    # The tool's own bytes are hashed by identity(); the model's once.
+    assert [c for c in calls if c.endswith(".param")] == [
+        os.path.join(cwd, "models", "realesrgan-x4plus.param")
+    ]
+    # With none of its files in the working directory, the tool's folder.
+    os.remove(os.path.join(cwd, "models", "realesrgan-x4plus.param"))
+    assert _ncnn(tooldir).model_files() == {
+        "realesrgan-x4plus.param": hashlib.sha256(b"beside").hexdigest()
+    }
+
+
+def test_model_dir_counts_only_when_the_template_passes_it(d, monkeypatch):
+    tooldir, mine = os.path.join(d, "tool"), os.path.join(d, "mine")
+    write(os.path.join(tooldir, "models", "realesrgan-x4plus.bin"), "beside")
+    write(os.path.join(mine, "realesrgan-x4plus.bin"), "mine")
+    monkeypatch.chdir(d)
+    unused = _ncnn(tooldir, model_dir=mine)
+    assert unused.model_files() == {"realesrgan-x4plus.bin": hashlib.sha256(b"beside").hexdigest()}
+    used = _ncnn(
+        tooldir,
+        template="realesrgan-ncnn-vulkan -i {in_dir} -o {out_dir} -m {model_dir} -n {model}",
+        model_dir=mine,
+    )
+    assert used.model_files() == {"realesrgan-x4plus.bin": hashlib.sha256(b"mine").hexdigest()}
 
 
 def test_the_plugins_pins_are_the_ones_the_line_prints():
@@ -2089,3 +2218,47 @@ def test_allow_model_mismatch_is_true_or_false(d, value):
     with pytest.raises(textures_cfg.ConfigError, match="allow_model_mismatch"):
         textures_cfg.load(world_config(d, "[upscaler.fake]\nallow_model_mismatch = %s\n" % value))
     textures_cfg.load(world_config(d, "[upscaler.fake]\nallow_model_mismatch = true\n"))
+
+
+def test_the_record_writes_a_reported_table_as_toml():
+    # The torch plugin's report carries {"torch": ..., "spandrel": ...}: the
+    # record was a Python repr in a string, unreadable as a table.
+    v = {"torch": "2.6.0+cu124", "spandrel": "0.4.1"}
+    doc = tomllib.loads(
+        "versions = %s\nn = %s\nl = %s\n"
+        % (build._toml(v), build._toml({}), build._toml([2, "x", (3, True)]))
+    )
+    assert doc["versions"] == v
+    assert doc["n"] == {}
+    assert doc["l"] == [2, "x", [3, True]]
+
+
+def test_the_record_keeps_the_bytes_of_a_command_tools_model(d, capsys):
+    # realesrgan-ncnn-vulkan has no --version and reports nothing: without the
+    # model files' sha256 the record could not say which x4plus made the pack.
+    with fake_tree(d):
+        G = world_game(d)
+        tool = fake_tool(d)
+        os.makedirs(os.path.join(d, "models"))
+        write(os.path.join(d, "models", "mymodel.param"), "p")
+        write(os.path.join(d, "models", "mymodel.bin"), "b")
+        assert textures.run(inv_args()) == 0
+        cfgp = world_config(
+            d,
+            '[class.world]\nscale = 2\nupscaler = "fake"\n\n[upscaler.fake]\nscales = [2]\n',
+        )
+        write(
+            textures_cfg.local_path_of(cfgp),
+            '[upscaler.fake]\ntemplate = "faketool -i {in_dir} -o {out_dir} -s {scale}"\n'
+            'path = "%s"\nmodel = "mymodel"\n' % tool.replace("\\", "/"),
+        )
+        assert textures.run(build_args(preset="all", config=cfgp)) == 0
+        out_dir = os.path.join(G.dist, "enhance", "textures")
+        with open(os.path.join(out_dir, "textures-pack.toml"), "rb") as f:
+            up = tomllib.load(f)["upscaler"]["fake"]
+        assert up["model"] == "mymodel"
+        assert up["model_files"] == {
+            "mymodel.bin": hashlib.sha256(b"b").hexdigest(),
+            "mymodel.param": hashlib.sha256(b"p").hexdigest(),
+        }
+        capsys.readouterr()

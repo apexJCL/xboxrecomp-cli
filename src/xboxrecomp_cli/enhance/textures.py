@@ -38,7 +38,8 @@ from . import (
     traced,
 )
 from .sources import SourceError
-from .upscalers import command
+from .upscalers import UpscalerError, command
+from .upscalers import get as get_upscaler
 
 LIST_CAP = 20
 DEFAULT_CONFIG = os.path.join("config", "enhance-textures.toml")
@@ -236,6 +237,11 @@ def configure(p):
     )
     w.add_argument("action", nargs="?", choices=("list", "install"), default="list")
     w.add_argument("what", nargs="?", choices=("torch",), help="with install: the plugin")
+    w.add_argument(
+        "--config",
+        help="the config whose [upscaler.NAME] tables to check "
+        "(default config/enhance-textures.toml, if there)",
+    )
 
 
 def _inventory_path(a):
@@ -914,7 +920,57 @@ def run_backend(a):
     for m in command.model_rows():
         flag = m.get("flag") or command.model_flag(m.get("licence", ""))
         host.say("  %s: %s%s" % (m["name"], m.get("licence", ""), " (%s)" % flag if flag else ""))
+    try:
+        conf = _load_build_config(a)
+    except CliError as e:
+        if a.config:
+            raise
+        # The list above stands without it: a broken default config is the
+        # build's to refuse, not the list's.
+        host.say("upscalers of %s: not read (%s)" % (DEFAULT_CONFIG, e))
+        return 0
+    _say_configured(conf)
     return 0
+
+
+def _say_configured(conf):
+    """The config's own command upscalers, as a build would find them. A tool
+    the local file names by path is seldom on PATH (an unzipped ncnn bundle
+    is not), so the preset list above says "not installed" of it; this says
+    what the build will run. Nothing is run: no --version, no model load."""
+    tables = {
+        k: v
+        for k, v in conf.doc.get("upscaler", {}).items()
+        if isinstance(v, dict) and "url" not in v and "api" not in v and get_upscaler(k) is None
+    }
+    if not tables:
+        return
+    host.say("upscalers %s names:" % (os.path.basename(conf.path) or "the config"))
+    for name, table in sorted(tables.items()):
+        try:
+            up = command.from_config(name, conf.doc.get("upscaler", {}), {})
+            up.ready()
+            files = up.model_paths()
+        except (UpscalerError, OSError) as e:
+            host.say("  %-26s %s" % (name, e))
+            continue
+        where = "path in the local file" if table.get("path") else "on PATH"
+        model = table.get("model") or up.preset.get("model", "")
+        if files:
+            seen = "%d model file(s) of %s" % (len(files), os.path.basename(model))
+        elif model:
+            # A bare name the tool resolves itself, or a file a wrapper finds.
+            seen = "no file of model %s seen; the tool looks it up" % os.path.basename(model)
+        else:
+            seen = "no model"
+        if up.native:
+            scales = "native %sx" % "/".join(str(x) for x in up.native)
+        else:
+            scales = "scales %s" % "/".join(str(x) for x in up.scales)
+        host.say(
+            "  %-26s found (%s, preset %s), %s, %s"
+            % (name, where, up.preset.get("name", name), seen, scales)
+        )
 
 
 def run(a):

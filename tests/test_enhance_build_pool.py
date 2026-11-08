@@ -438,3 +438,38 @@ def test_an_owners_own_template_keeps_the_folder_mode(d, monkeypatch):
     up.table = dict(up.table, template=up.template + " --extra")
     assert lanes.backend(up) is up
     lanes.close()
+
+
+def test_the_denoise_twin_is_among_the_model_files(d, monkeypatch):
+    up = plugin(d, monkeypatch, denoise=0.25)
+    with open(os.path.join(d, "2x-Compact.pth"), "wb") as f:
+        f.write(b"model")
+    assert up.model_files() == {
+        "2x-Compact-wdn.pth": hashlib.sha256(b"wdn").hexdigest(),
+        "2x-Compact.pth": hashlib.sha256(b"model").hexdigest(),
+    }
+
+
+def test_a_plugins_reported_model_sha256_stands_for_its_files(d, monkeypatch):
+    up = plugin(d, monkeypatch)
+    with open(os.path.join(d, "2x-Compact.pth"), "wb") as f:
+        f.write(b"model")
+    assert up.model_files()
+    ctx = {
+        "tool": "t",
+        "scale": 2,
+        "text_scale": 0,
+        "preset": "world",
+        "xbe_sha256": "x",
+        "pack_sha256": "p",
+        "config_path": "c",
+        "config_sha256": "c",
+        "scope": "none",
+        "languages": [],
+        "only": [],
+        "upscalers": {"batcher": up},
+    }
+    up.reported = {"model_sha256": "ab" * 32}
+    assert "model_files" not in build.record_text([], ctx)
+    up.reported = {}
+    assert "model_files = {" in build.record_text([], ctx)

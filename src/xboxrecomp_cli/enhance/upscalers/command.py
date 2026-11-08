@@ -55,6 +55,10 @@ DENOISE_SWAP = ("realesr-general-x4v3", "realesr-general-wdn-x4v3")
 # plugins/torch/pyproject.toml's exact pins; a test keeps the two equal.
 PLUGIN_PINS = ("torch==2.6.0", "spandrel==0.4.1")
 PLUGIN_REPO = "https://github.com/apexJCL/xboxrecomp-cli"
+# torch 2.6.0 has wheels for CPython 3.9 to 3.13 only, on PyPI and on both GPU
+# indexes: `uv tool install` takes the newest Python it finds, and on 3.14
+# finds no torch at all. 3.12 is the one run on a GPU (CUDA, an RTX 2060).
+PLUGIN_PYTHON = "3.12"
 PLUGIN_INDEX = {
     "cuda": "https://download.pytorch.org/whl/cu126",
     "rocm": "https://download.pytorch.org/whl/rocm6.2.4",
@@ -189,6 +193,9 @@ class Command(Upscaler):
         model_row = presets().get("model", {}).get(_stem(model), {})
         native = [model_row["native_scale"]] if "native_scale" in model_row else None
         native = model_row.get("scales") or native
+        # The model's own scales, when its row says them; None for a model the
+        # presets do not know, whose scales are the table's or the preset's.
+        self.native = tuple(native) if native else None
         self.scales = tuple(table.get("scales") or native or preset.get("scales", (2, 3, 4)))
         self.batch = table.get("batch") or (64 if self.mode == "dir" else 1)
         self.licence = preset.get("licence", "")
@@ -211,6 +218,7 @@ class Command(Upscaler):
             Param("tile", "int", 0, 0, 4096, "tile size, 0 for the tool's own choice"),
         )
         self._identity = None
+        self._model_files = None
 
     def values(self, scale, table):
         # No default for model_dir: a template that needs it says so at the run.
@@ -272,45 +280,72 @@ class Command(Upscaler):
         """What the result follows besides the config's text: the tool's bytes
         and the model files', wherever they live. Names only: the key is the
         state file's, and a moved file with the same bytes is the same tool."""
-        return {"tool": self.identity()["tool_sha256"], "model": self._model_files()}
+        return {"tool": self.identity()["tool_sha256"], "model": self.model_files()}
 
-    def _model_files(self):
-        """{name: sha256} of the files `model` names: the file or folder, at a
-        path as written or a bare name beside the tool (a folder is how waifu2x
-        and RealCUGAN name one), and <name>.* or <name>-x<scale>.* in
-        model_dir, or in the models folder beside the tool, where ncnn looks
-        when it is given none. A model a wrapper or a plugin finds by itself is
-        not seen here."""
+    def model_files(self):
+        """{name: sha256} of model_paths(), hashed once per upscaler: the
+        build's key and the pack's record read the same bytes."""
+        if self._model_files is None:
+            self._model_files = {k: _sha256_file(p) for k, p in self.model_paths().items()}
+        return dict(self._model_files)
+
+    def _tool_relative(self, rel, test):
+        """Where the tool finds its relative default `rel` (the models
+        folder): the ncnn tools open it from their working directory, which is
+        the build's, and only then from their own folder. The first that
+        passes `test` is the one loaded."""
+        beside = os.path.dirname(os.path.realpath(self.path))
+        for base in (os.getcwd(), beside):
+            where = os.path.join(base, rel)
+            if test(where):
+                return where
+        return None
+
+    def model_paths(self):
+        """{name: path} of the files `model` names: the file or folder, at a
+        path as written or a bare name beside the tool (a folder is how
+        waifu2x and RealCUGAN name one), and <name>.* or <name>-x<scale>.* in
+        model_dir when the template passes it, else in the models folder the
+        tool looks in when it is given none. A model a wrapper or a plugin
+        finds by itself is not seen here. Nothing is read."""
         model = self.table.get("model") or self.preset.get("model", "")
         if not model:
             return {}
         files = {}
         if self.denoise is not None:
             twin = self.denoise_model()
-            files[os.path.basename(twin)] = _sha256_file(twin)
+            files[os.path.basename(twin)] = twin
+        # A bare name is the tool's to look up beside itself, not the working
+        # directory's: a folder of that name there says nothing of the model.
         beside = os.path.dirname(os.path.realpath(self.path))
-        # A bare name is the tool's to look up, not the working directory's: a
-        # folder of that name there says nothing of the model.
         where = model if "/" in model or os.sep in model else os.path.join(beside, model)
         if os.path.isfile(where):
-            files[os.path.basename(where)] = _sha256_file(where)
+            files[os.path.basename(where)] = where
         elif os.path.isdir(where):
             for root, dirs, names in os.walk(where):
                 dirs.sort()
                 for name in sorted(names):
                     path = os.path.join(root, name)
-                    files[os.path.relpath(path, where)] = _sha256_file(path)
-        folder = self.table.get("model_dir") or os.path.join(beside, "models")
-        if os.path.isdir(folder):
-            stem = _stem(model)
-            # An ncnn model is <name>.param and <name>.bin, or <name>-x2.bin for
-            # the one it names by scale; a name that only starts the same is
-            # another model.
-            ours = re.compile(re.escape(stem) + r"(?:-x\d)?(?:\..*)?", re.DOTALL)
+                    files[os.path.relpath(path, where)] = path
+        stem = _stem(model)
+        # An ncnn model is <name>.param and <name>.bin, or <name>-x2.bin for
+        # the one it names by scale; a name that only starts the same is
+        # another model.
+        ours = re.compile(re.escape(stem) + r"(?:-x\d)?(?:\..*)?", re.DOTALL)
+
+        def holds(folder):
+            return os.path.isdir(folder) and any(ours.fullmatch(n) for n in os.listdir(folder))
+
+        if "{model_dir}" in self.template and self.table.get("model_dir"):
+            folder = self.table["model_dir"]
+        else:
+            # A model_dir the template never passes is not where the tool looks.
+            folder = self._tool_relative("models", holds)
+        if folder and os.path.isdir(folder):
             for name in sorted(os.listdir(folder)):
                 path = os.path.join(folder, name)
                 if ours.fullmatch(name) and os.path.isfile(path):
-                    files[name] = _sha256_file(path)
+                    files[name] = path
         return files
 
     def denoise_model(self):
@@ -580,7 +615,7 @@ def plugin_install_lines(version):
     tag. `uv tool install` ignores a lockfile: the pins go on the line too. A
     GPU index because PyPI's Windows torch is CPU-only."""
     source = "xbr-upscale-torch @ git+%s@v%s#subdirectory=plugins/torch" % (PLUGIN_REPO, version)
-    pins = " ".join("--with %s" % p for p in PLUGIN_PINS)
+    pins = "--python %s %s" % (PLUGIN_PYTHON, " ".join("--with %s" % p for p in PLUGIN_PINS))
     base = 'uv tool install "%s" %s' % (source, pins)
     return [
         ("macOS (MPS) and CPU-only hosts", base),

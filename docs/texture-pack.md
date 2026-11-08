@@ -107,7 +107,7 @@ machine's and never tracked: per upscaler its `template`, `binary`, `path`,
 of those keys is refused before anything runs, with the line that says where it
 goes. A preset's template ships in the CLI, so a preset stays selectable by name
 from the tracked file. The pack's record keeps a tool's sha256, version and
-licence, never a path.
+licence and its model files' sha256 (`model_files`), never a path.
 
 ```toml
 [upscaler.esrgan]
@@ -229,8 +229,12 @@ Built in: `nearest`, `box`, `xbr` (edge-directed, for HUD art and text), `epx`,
 textures, and the estimate says how slow.
 
 Over your own tools: `enhance textures backend` lists the presets and whether
-each is on your `PATH`. `backend install torch` prints the line that installs
-the torch plugin, for a model file you already have, and runs nothing. A pack
+each is on your `PATH`; with `--config` it also says, for each tool the config
+names, whether the `path` in its local file is there, which model files it sees
+and the tool's native scale. It runs no tool. `backend install torch` prints
+the line that installs the torch plugin, for a model file you already have, and
+runs nothing. A model of one fixed scale (the `x4plus` ones are 4x only) runs
+at that scale, and the build shrinks its output to the class's. A pack
 built with one of these is reproducible at most on one machine, and its record
 says so (`reproducible_scope`).
 

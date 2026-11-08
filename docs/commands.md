@@ -403,7 +403,7 @@ A cube map is listed and never packable (the runtime looks up no cube in a pack)
 
 `pick CLASS UPSCALER [--scale S] [--config FILE]`: writes the class's row into the config, keeping its comments.
 
-`backend [list]`: the built-in upscalers, the presets over tools you install (found or not, licence, homepage) and the models they know of. `backend install torch`: prints the line that installs the optional torch plugin on each platform. It runs nothing, and the CLI downloads no tool and no model.
+`backend [list]`: the built-in upscalers, the presets over tools you install (found or not, licence, homepage) and the models they know of; `--config FILE` adds the tools that config and its local file name, found or not, their model files and native scale. `backend install torch`: prints the line that installs the optional torch plugin on each platform. It runs nothing, and the CLI downloads no tool and no model.
 
 ### `mygame enhance serve`
 

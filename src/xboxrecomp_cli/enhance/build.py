@@ -550,6 +550,14 @@ def _toml(v):
         return "true" if v else "false"
     if isinstance(v, (int, float)):
         return repr(v)
+    if isinstance(v, (list, tuple)):
+        return "[%s]" % ", ".join(_toml(x) for x in v)
+    if isinstance(v, dict):
+        # The torch plugin reports its library versions as a table: an inline
+        # table keeps them readable as TOML, where str() wrote a Python repr.
+        return "{%s}" % ", ".join(
+            "%s = %s" % (json.dumps(str(k)), _toml(x)) for k, x in sorted(v.items())
+        )
     # An escaped JSON string is a valid TOML basic string, as in hud-pack.toml.
     return json.dumps(str(v), ensure_ascii=True)
 
@@ -643,8 +651,7 @@ def notes_of(picked, ups):
     split = collections.Counter(
         t["upscaler"]
         for _, t in picked
-        if t["alpha"] == "native"
-        and ups[_kernel(t["upscaler"])].alpha != "rgba"
+        if t["alpha"] == "native" and ups[_kernel(t["upscaler"])].alpha != "rgba"
     )
     for name, n in sorted(split.items()):
         lines.append("%d textures: %s drops alpha, so split and not native" % (n, name))
@@ -755,7 +762,14 @@ def record_text(entries, ctx):
         del bc
     for name, up in sorted(ctx["upscalers"].items()):
         lines.append("[upscaler.%s]" % name)
-        lines += ["%s = %s" % (k, _toml(v)) for k, v in sorted(up.identity().items())]
+        ident = up.identity()
+        lines += ["%s = %s" % (k, _toml(v)) for k, v in sorted(ident.items())]
+        if up.kind == "command" and "model_sha256" not in ident:
+            # An ncnn tool reports nothing of its model: the files the build
+            # hashed for the pack's key say which bytes made it.
+            files = up.model_files()
+            if files:
+                lines.append("model_files = %s" % _toml(files))
         lines.append("")
     for e in sorted(entries, key=lambda x: x.hash):
         lines += [
