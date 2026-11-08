@@ -1169,6 +1169,7 @@ ENHANCE_STOCK = (
     ("present.pacing", ENHANCE_PACING_RE, "spin"),
     ("textures.pack", ENHANCE_PACK_RE, "none"),
     # On the pack's own line, so only a run with a pack shows them.
+    ("textures.art", game_key_re("textures.art"), "on"),
     ("textures.font", game_key_re("textures.font"), "on"),
     ("textures.text", game_key_re("textures.text"), "on"),
     ("textures.world", game_key_re("textures.world"), "on"),

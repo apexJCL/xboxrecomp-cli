@@ -610,6 +610,7 @@ TOOLKIT_ENHANCE_KEYS = (
     "display.overscan",
     "present.pacing",
     "textures.pack",
+    "textures.art",
     "textures.font",
     "textures.text",
     "textures.world",

@@ -81,7 +81,7 @@ toolkit pin has them:
 | **Scaling filter** | Render | How the picture is stretched to the window: nearest is crisp, linear smooth, integer whole multiples only. | nearest |
 | **HUD margin** | Render | Pulls the HUD in from the screen edges on a wide picture (0 to 64): only where a mod registers a HUD table. | 0 |
 | **Profile** | Shaders | A post-processing shader over the picture: a CRT look, or FSR upscaling. | Off |
-| **Texture pack** | Pack | Replacement art, font and text, for a game that has a pack. | on, once a pack is built |
+| **Texture pack** | Pack | Replacement art, font, text and world textures from your own pack: pick a `.pack` file from the `textures` folder beside your `config` folder, it loads at once, and each kind (Pack art, font, text, world) can be turned off. | on, once a pack is built |
 
 Plumbing options (fullscreen, frame pacing, the present surface, the
 overlay's size, movies) stay in `docs/playing.md`. The paragraph above the
