@@ -307,6 +307,13 @@ def seed_hdd(env, root, run_dir, game_files=None):
             raise RunError("golden run: copying the hdd seed %s failed" % src)
     else:
         shutil.copytree(src, dst, symlinks=True)
+    return use_hdd(env, dst)
+
+
+def use_hdd(env, dst):
+    """The run's own hdd tree dst made writable and named in env as both
+    RECOMP_HDD_DIR and RECOMP_SAVE_DIR (seed_hdd says why both); returns
+    dst. `report replay` boots on a report's saves this way too."""
     # A fixture is kept read-only (chmod -R a-w); the game writes its save
     # and partition images in the copy, and the copy is removed after.
     for d, _, files in os.walk(dst):

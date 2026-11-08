@@ -190,6 +190,7 @@ it to `xbr` with the game's root. `./mygame --help` lists them;
 | `mygame setup` | Fetches the pinned toolchain and toolkit |
 | `mygame doctor` | Says what this host has, what it can package, the memory, cores and disk a build gets, and what to do next |
 | `mygame saves <list\|import>` | Brings your own saves in from a folder or zip (another install, a console copy, Cxbx-Reloaded, the in-game menu's export), backing up the saves there first |
+| `mygame report <inspect\|replay>` | Reads a bug report zip from the in-game menu as the game would (manifest, recordings, saves, re-sign), then replays its recordings from boot on its saves in a run of their own, locally or on the bench's Windows host (`--bench`) |
 | `mygame fingerprint [PATH]` | Says whether a dump's XBE is known, differs only in its header, has modded data or code, or is another release (region or version) |
 | `mygame clean` | Frees space: lists the bundles and build trees it would delete, deletes with `--yes` |
 | `mygame all` | Runs analyze, recomp and build |

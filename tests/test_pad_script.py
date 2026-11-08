@@ -89,7 +89,7 @@ def test_from_record_cuts_and_shifts():
     assert P.to_script(cut) == "f5000:ldown:6,f5090:a+lup:40"
     with pytest.raises(P.PadScriptError, match="before flip 0"):
         P.from_record(RECORD, shift=-6000)
-    with pytest.raises(P.PadScriptError, match="timed in ms"):
+    with pytest.raises(P.PadScriptError, match="not timed in flips"):
         P.from_record("100:a")
     # What it prints parses back to the same steps.
     assert P.parse(P.to_script(steps)) == steps
@@ -295,3 +295,95 @@ def test_play_records_into_a_new_file(tmp_path, monkeypatch, capsys):
     assert "exists" in capsys.readouterr().err
     assert G.main(cfg + ["play", "attract"]) == 2
     assert G.main(cfg + ["play", "nope", "--record", str(tmp_path / "x"), "--exe", exe]) == 1
+
+
+HDR = (
+    "# xbr-export: pad 1\n"
+    '# xbr-pad: game = "blinx2"\n'
+    '# xbr-pad: title_id = "4d530065"\n'
+    '# xbr-pad: origin = "session"\n'
+)
+TID = 0x4D530065
+
+
+def test_poll_clock_end_and_actions():
+    s = P.parse("g0:!debug_menu.open,g45:a:4,g120:@end")
+    assert [st.by_flip for st in s] == [2, 2, 2]
+    assert s[0].action == "debug_menu.open" and s[2].end
+    assert P.to_script(s) == "g0:!debug_menu.open,g45:a:4,g120:@end"
+    with pytest.raises(P.PadScriptError):
+        P.parse("f1:a,g2:b")
+    with pytest.raises(P.PadScriptError):
+        P.parse("100:!x")
+    assert P.parse("f1:lt=200")[0].buttons == ("lt=200",)
+
+
+def test_read_mirrors_the_runtime():
+    r = P.read("g0:!debug_menu.open,g45:a:4,g9:@open:PRESS:start/30,g120:@end")
+    assert (r.steps, r.clock, r.anchors, r.actions) == (3, 2, 1, ["debug_menu.open"])
+    r = P.read("f1:a,g2:b,f3:bogus")
+    assert r.steps == 2 and any("poll" in w for w in r.warnings)
+    assert any("unknown button" in w for w in r.warnings)
+    r = P.read("f1:a,zz,f2:b")
+    assert r.steps == 1 and "without <ms>" in r.stopped
+    assert P.read("f1:a,f1:p2-@open:x").stopped.startswith("anchor with a pad")
+    assert P.read("f1:@open:x:lx=5/30").stopped.startswith("anchor retry button")
+
+
+def test_header_reads_and_refuses():
+    h = P.read_header(HDR + "# xbr-pad: requires = [\"mods.a.b\", 'mods.c']\nf1:a\n")
+    assert h.present and h.origin() == "session" and h.get("game") == "blinx2"
+    assert h.requires() == ["mods.a.b", "mods.c"]
+    assert P.read_header("f1:a").origin() == "boot"
+    for text, why in [
+        ("# xbr-export: pad 2\n", "newer build"),
+        ("# xbr-export: saves 1\n", "another export kind"),
+        ('# xbr-export: pad 1\n# xbr-pad: k = "x\n', "cannot be read"),
+        ("# xbr-export: pad 1\n# xbr-pad: k = " + "x" * 600 + "\n", "value is too long"),
+        ("# xbr-export: pad 1\n# xbr-pad: k = " + "x" * 1100 + "\n", "line is too long"),
+    ]:
+        with pytest.raises(P.PadFileError, match=why):
+            P.read_header(text)
+    many = "# xbr-export: pad 1\n" + "".join("# xbr-pad: k%d = 1\n" % i for i in range(65))
+    with pytest.raises(P.PadFileError, match="too many keys"):
+        P.read_header(many)
+    # A header ends at the first line that is not a comment.
+    assert P.read_header("f1:a\n# xbr-export: pad 9\n").present is False
+
+
+def test_file_check_title_and_steps():
+    assert P.file_check(HDR + "g1:a", TID, "BLiNX 2").steps == 1
+    other = HDR.replace("4d530065", "4d530004").replace("blinx2", "blinx1")
+    with pytest.raises(P.PadFileError, match="a recording of blinx1 .*not of BLiNX 2"):
+        P.file_check(other + "g1:a", TID, "BLiNX 2")
+    with pytest.raises(P.PadFileError, match="no steps"):
+        P.file_check(HDR, TID)
+    with pytest.raises(P.PadFileError, match="not a text file"):
+        P.file_check(b"f1:a\0")
+
+
+def test_chain_caps_steps_over_the_whole_chain():
+    half = HDR + ",".join("g%d:a" % i for i in range(P.PAD_STEPS_MAX // 2)) + "\n"
+    segs = P.chain_check([("a.pad", half), ("b.pad", half)], TID)
+    assert sum(s.script.steps for s in segs) == P.PAD_STEPS_MAX
+    with pytest.raises(P.PadFileError, match="the chain is over 131072 steps"):
+        P.chain_check([("a.pad", half), ("b.pad", half), ("c.pad", HDR + "g1:a")], TID)
+    with pytest.raises(P.PadFileError, match="a chain of 9 files"):
+        P.chain_check([("a.pad", HDR + "g1:a")] * 9, TID)
+
+
+def test_chain_boot_origin_and_requires():
+    boot = "# xbr-export: pad 1\nf1:a\n"
+    sess = HDR + "g1:a\n"
+    assert len(P.chain_check([("boot.pad", boot), ("s.pad", sess)], TID)) == 2
+    with pytest.raises(P.PadFileError, match="only first in a chain"):
+        P.chain_check([("s.pad", sess), ("boot.pad", boot)], TID)
+    req = HDR + '# xbr-pad: requires = ["mods.debug_menu.enable"]\ng0:!debug_menu.open\n'
+    seg = P.chain_check([("r.pad", req)], TID)[0]
+    assert seg.requires == ["mods.debug_menu.enable"]
+    assert seg.actions == ["debug_menu.open"]
+    with pytest.raises(P.PadFileError, match="r.pad needs mods.debug_menu.enable on"):
+        P.chain_check([("r.pad", req)], TID, req_on=lambda k: False)
+    bad = HDR + '# xbr-pad: requires = "mods.x"\ng1:a\n'
+    with pytest.raises(P.PadFileError, match="requires \\(not a list of keys\\)"):
+        P.chain_check([("b.pad", bad)], TID)

@@ -651,6 +651,12 @@ def register():
         _cfg_saves,
     )(cmd_saves)
     command(
+        "report",
+        "a bug report from the in-game menu (report inspect, report replay): what it "
+        "holds, then its recordings played from boot on its saves",
+        _cfg_report,
+    )(cmd_report)
+    command(
         "fingerprint",
         "the XBE's verdict against game.toml: known, header, modded data or modded code",
         _cfg_fingerprint,
@@ -699,6 +705,18 @@ def cmd_saves(a):
     from .saves import cli
 
     return cli.run(a)
+
+
+def _cfg_report(p):
+    from . import report
+
+    report.configure(p)
+
+
+def cmd_report(a):
+    from . import report
+
+    return report.run(a)
 
 
 def _cfg_hudmap(p):
