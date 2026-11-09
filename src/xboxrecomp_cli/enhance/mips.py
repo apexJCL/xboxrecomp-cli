@@ -51,10 +51,11 @@ def down2(w, h, rgba, straight=False):
     return nw, nh, bytes(out)
 
 
-def chain(w, h, rgba, mips, source_levels=1, straight=False):
+def chain(w, h, rgba, mips, source_levels=1, straight=False, scale=1):
     """[(w, h, rgba)] level 0 first: `full` to 1x1, `keep` the source's level
-    count, `none` the base alone; `straight` as down2's."""
-    n = classes.chain_levels(w, h, mips, source_levels)
+    count, `guest` down to the guest's size (`scale` the base's over it),
+    `none` the base alone; `straight` as down2's."""
+    n = classes.chain_levels(w, h, mips, source_levels, scale)
     out = [(w, h, rgba)]
     for _ in range(n - 1):
         w, h, rgba = down2(w, h, rgba, straight)

@@ -396,6 +396,18 @@ def test_on_screen_picks_the_level_and_caps_the_size():
     assert same == rgba
 
 
+def test_on_screen_guest_chain_takes_the_chain_scale_not_the_screen_fit():
+    # A 4x guest-class entry drawn at half a texel per pixel: the chain runs
+    # to the guest's size, so the preview shows level 1, not level 0 point.
+    w = h = 64
+    rgba = noise(w, h, opaque=True)
+    half = preview.on_screen(w, h, rgba, 0.5, "guest", 1, "", "", scale=4)
+    assert (half["w"], half["level"]) == (32, 1)
+    # The same entry at 1x has no chain below its base.
+    one = preview.on_screen(w, h, rgba, 0.5, "guest", 1, "", "", scale=1)
+    assert one["level"] == 0
+
+
 def test_coverage_bars_exclusions_and_trace(served):
     _, srv, _ = served
     _, _, out = call(srv, "POST", "/api/coverage", {"config": {"tracked": {}, "local": {}}})

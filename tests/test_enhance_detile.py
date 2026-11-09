@@ -187,3 +187,42 @@ def test_read_index_refuses_the_mark_on_v3_and_on_art(tmp_path):
 def test_manifest_names_the_mark():
     text = pack.manifest_text([_world(1, True), _world(2)], 2, "k", "t", "0" * 64)
     assert text.count('detile = "hex"') == 1
+
+
+def test_pack_v6_blend_mark_round_trip_and_refusals(tmp_path):
+    path = str(tmp_path / "t.pack")
+    font = pack.PackEntry(1, 4, 4, bytes(64), name="f", kind=pack.KIND_FONT, blend=True)
+    pack.write(path, [font, _world(2)], 2, version=pack.VERSION_BLEND)
+    version, _, _, _, rows = pack.read_index(path)
+    assert version == 6
+    assert [r[4] for r in rows] == [pack.KIND_FONT | pack.FLAG_MIP_BLEND, pack.KIND_WORLD]
+    assert "mip_blend = true" in pack.manifest_text([font], 2, "k", "t", "0" * 64)
+    with pytest.raises(ValueError, match="version 6"):
+        pack.write(path, [font], 2, version=pack.VERSION_RECOLOUR)
+    # The mark in a v5 file is a flag that version does not know.
+    pack.write(path, [_world(1)], 2, version=pack.VERSION_RECOLOUR)
+    raw = bytearray(open(path, "rb").read())
+    raw[pack.HEADER.size + 21] |= pack.FLAG_MIP_BLEND >> 8
+    open(path, "wb").write(raw)
+    with pytest.raises(ValueError, match="flags"):
+        pack.read_index(path)
+
+
+def test_guest_mips_bytes_and_row_key():
+    e = {"width": 8, "height": 8, "levels": 1}
+    assert classes.pack_bytes(e, 4, "raw", "guest") == (32 * 32 + 16 * 16 + 8 * 8) * 4
+    assert classes.pack_bytes(e, 2, "raw", "guest") == (16 * 16 + 8 * 8) * 4
+    textures_cfg._check_row("class", {"mips": "guest"})
+    with pytest.raises(textures_cfg.ConfigError):
+        textures_cfg._check_row("class", {"mips": "half"})
+
+
+def test_guest_chain_follows_the_runtime_scale():
+    # An exact multiple up to 15 is the runtime's scale; past it, or off a
+    # multiple, the runtime samples at scale 1, so no chain is built or sized.
+    assert classes.pack_scale(32, 8) == 4
+    assert classes.pack_scale(30, 8) == 1
+    assert classes.pack_scale(16 * 8, 8) == 1
+    assert classes.pack_scale(32, 0) == 1
+    e = {"width": 8, "height": 8, "levels": 1}
+    assert classes.pack_bytes(e, 16, "raw", "guest") == 128 * 128 * 4

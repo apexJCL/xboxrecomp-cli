@@ -53,7 +53,7 @@ ROW_KEYS = {
     "alpha": "|".join(alpha.MODES),
     "edges": "|".join(("auto",) + edges.MODES),
     "cell": "[width, height]",
-    "mips": "none|keep|full",
+    "mips": "none|keep|full|guest",
     "encode": "raw|bc1|bc3|auto",
     "max_texels": "0 (no cap) or more",
     "max_side": "0 (no cap) or more",
@@ -125,7 +125,7 @@ def _check_row(where, row):
             (k == "scale" and (type(v) is not int or v not in (2, 3, 4)))
             or (k == "alpha" and v not in alpha.MODES)
             or (k == "edges" and v not in ("auto",) + edges.MODES)
-            or (k == "mips" and v not in ("none", "keep", "full"))
+            or (k == "mips" and v not in ("none", "keep", "full", "guest"))
             or (k == "encode" and v not in ("raw", "bc1", "bc3", "auto"))
             or (k in ("max_texels", "max_side") and (type(v) is not int or v < 0))
             or (k in ("skip", "dering") and not isinstance(v, bool))

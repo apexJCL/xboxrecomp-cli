@@ -176,18 +176,19 @@ def sample(w, h, rgba, nw, nh, linear):
     return bytes(out)
 
 
-def on_screen(w, h, rgba, per_texel, levels_mode, source_levels, mag_filter, min_filter):
+def on_screen(w, h, rgba, per_texel, levels_mode, source_levels, mag_filter, min_filter, scale=1):
     """The image as drawn at `per_texel` screen pixels per texel (D15): the
     chain's level the LOD picks for that footprint, through the filter the
-    guest set. {w, h, rgba, level, filter}."""
+    guest set; `scale` the image's over the guest's, for a `guest` chain.
+    {w, h, rgba, level, filter}."""
     nw = max(1, round(w * per_texel))
     nh = max(1, round(h * per_texel))
-    scale = min(1.0, MAX_SCREEN / max(nw, nh))
-    nw, nh = max(1, int(nw * scale)), max(1, int(nh * scale))
+    fit = min(1.0, MAX_SCREEN / max(nw, nh))
+    nw, nh = max(1, int(nw * fit)), max(1, int(nh * fit))
     if per_texel >= 1:
         lw, lh, img, level, filt = w, h, rgba, 0, mag_filter
     else:
-        chain = mips.chain(w, h, rgba, levels_mode, source_levels)
+        chain = mips.chain(w, h, rgba, levels_mode, source_levels, scale=scale)
         # The nearest level: what a point-mip sampler takes, and close to the
         # mix of two a linear-mip one blends.
         level = min(len(chain) - 1, int(math.log2(1 / per_texel) + 0.5))
@@ -862,7 +863,7 @@ class App:
         )
         uw, uh, out = result
         s = t["scale"]
-        up = on_screen(uw, uh, out, f / s, t["mips"], e.get("levels", 1), mf, nf)
+        up = on_screen(uw, uh, out, f / s, t["mips"], e.get("levels", 1), mf, nf, s)
         return {
             "mag": mag,
             "from_trace": from_trace,

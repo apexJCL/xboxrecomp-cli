@@ -73,7 +73,9 @@ def row(e, render_scale, untraced="class", config=None):
         note = "untraced"
     else:
         scale = propose(mag, render_scale)
-        chain = classes.chain_levels(e["width"] * 3, e["height"] * 3, t["mips"], e.get("levels", 1))
+        chain = classes.chain_levels(
+            e["width"] * 3, e["height"] * 3, t["mips"], e.get("levels", 1), 3
+        )
         if scale == 3 and chain > 1:
             # Toolkit task 1.2: the sampler's fractional shift for a 3x chain,
             # which a one-level guest with a pack chain needs as well.

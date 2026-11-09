@@ -767,9 +767,12 @@ def run_build(a):
             scale,
             text_scale,
             spill=spill.path,
-            # v4 only with a detile mark, v5 with a recolour entry: a pack
-            # without either keeps its v3 bytes, which an older runtime reads.
-            version=pack.VERSION_RECOLOUR
+            # v4 only with a detile mark, v5 with a recolour entry, v6 with a
+            # mip blend mark: a pack without any keeps its v3 bytes, which an
+            # older runtime reads.
+            version=pack.VERSION_BLEND
+            if any(e.blend for e in made.entries)
+            else pack.VERSION_RECOLOUR
             if any(e.recolour for e in made.entries)
             else pack.VERSION_DETILE
             if any(e.detile for e in made.entries)

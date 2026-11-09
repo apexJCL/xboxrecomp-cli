@@ -69,6 +69,20 @@ A game's `[enhance.textures] presets` adds its own.
 | `ui` | your `render_scale`, 2 to 4 | `xbr` | split | clamp | none | raw |
 | `world` | 2; a CNN model's up to 3, by `render_scale` | `lanczos` | split | auto | full | auto |
 
+`mips` is `none` (the base alone), `keep` (as many levels as the guest),
+`full` (down to 1x1) or `guest`: down to the guest's size and then the guest's
+own levels, so 3 levels at 4x and 3x and 2 at 2x for a guest of one. `guest`
+is for text, the font and HUD art the game draws minified (a 4x font at about
+0.8, HUD art at 0.5): each level is the entry at half the scale of the one
+above, so a 4x font's texel edges stay on the guest's, and the build marks the
+entry mip blend (pack version 6), which the runtime samples blended between
+levels, half a level sharp, rather than at the nearest one. A pack without
+such an entry keeps its older version. The runtime takes an entry's scale only
+when it is an exact multiple of the guest, up to 15; any other entry (a
+`max_side` cap off a whole scale, say) gets one level and no mark. `enhance
+hud --import` and `--from-dumps` take their own `--mips auto|full|none` and
+never build a `guest` chain.
+
 `encode = "auto"` looks at the texels, not at the format: BC1 when every one is
 opaque, BC3 otherwise. A texture whose sides are not whole blocks stays raw, and
 the build says so.

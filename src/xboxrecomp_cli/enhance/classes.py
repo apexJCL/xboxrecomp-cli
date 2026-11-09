@@ -397,12 +397,33 @@ def encode_of(e, encode):
     return encode
 
 
-def chain_levels(w, h, mips, source_levels):
-    """Levels of an upscaled chain (D4): `full` to 1x1, `keep` the source's."""
+# nv2a_stage_pack_scale's cap: a larger multiple samples as scale 1.
+LOD_SCALE_MAX = 15
+
+
+def pack_scale(w, guest_w):
+    """The runtime's scale of an entry `w` wide over a `guest_w` guest
+    (toolkit nv2a_stage_pack_scale): the exact multiple, up to LOD_SCALE_MAX,
+    else 1. At 1 the runtime forces no chain, so a `guest` chain stops there."""
+    if guest_w and w % guest_w == 0 and 1 <= w // guest_w <= LOD_SCALE_MAX:
+        return w // guest_w
+    return 1
+
+
+def chain_levels(w, h, mips, source_levels, scale=1):
+    """Levels of an upscaled chain (D4): `full` to 1x1, `keep` the source's,
+    `guest` down to the guest's size (`scale` the chain's over the guest's,
+    a 3x chain ending under it) and then the guest's own levels below it."""
+    full = 1 + int(math.floor(math.log2(max(w, h))))
     if mips == "full":
-        return 1 + int(math.floor(math.log2(max(w, h))))
+        return full
     if mips == "keep":
         return max(1, source_levels)
+    if mips == "guest":
+        # Each level is the entry at 1/2^k of its scale, so a 4x chain's
+        # texel edges keep falling on the guest's (the font gap guard).
+        down = int(math.ceil(math.log2(scale))) if scale > 1 else 0
+        return min(full, 1 + down + max(1, source_levels) - 1)
     return 1
 
 
@@ -411,7 +432,8 @@ def pack_bytes(e, scale, encode, mips):
     w, h = e["width"] * scale, e["height"] * scale
     enc = encode_of(e, encode)
     n = 0
-    for _ in range(chain_levels(w, h, mips, e.get("levels", 1))):
+    levels = chain_levels(w, h, mips, e.get("levels", 1), pack_scale(w, e["width"]))
+    for _ in range(levels):
         n += _level_bytes(w, h, enc)
         w, h = max(1, w // 2), max(1, h // 2)
     return n

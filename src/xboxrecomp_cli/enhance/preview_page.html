@@ -406,7 +406,7 @@ const ROW_FIELDS = ["scale", "upscaler", "alpha", "edges", "mips", "encode", "ma
 function fieldInput(path, key, value, placeholder) {
   const set = (v) => setKey(T(), path, key, v);
   const opts = {
-    scale: ["2", "3", "4"], alpha: S.alpha_modes, edges: S.edge_modes, mips: ["none", "keep", "full"],
+    scale: ["2", "3", "4"], alpha: S.alpha_modes, edges: S.edge_modes, mips: ["none", "keep", "full", "guest"],
     encode: ["raw", "bc1", "bc3", "auto"], skip: ["true", "false"],
     upscaler: usable().map((u) => u.name).concat(["atlas"]),
   }[key];

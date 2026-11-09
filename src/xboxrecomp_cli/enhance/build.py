@@ -280,7 +280,9 @@ def encode_chain(uw, uh, rgba, e, t, seconds, keep_colour=False):
         notes.append("%dx%d is not whole blocks, kept raw" % (uw, uh))
         enc = "raw"
     tt = TIMED()
-    levels = mips.chain(uw, uh, rgba, t["mips"], e.get("levels", 1), keep_colour)
+    levels = mips.chain(
+        uw, uh, rgba, t["mips"], e.get("levels", 1), keep_colour, classes.pack_scale(uw, e.get("width", 0))
+    )
     seconds["mip chain"] = seconds.get("mip chain", 0.0) + TIMED() - tt
     tt = TIMED()
     if enc == "bc3":
@@ -347,8 +349,9 @@ class RecolourJob:
         """(levels, payload, bc3, bc1, notes), as encode_chain's."""
         tt = TIMED()
         n = e.get("levels", 1)
-        files = mips.chain(uw, uh, probes[0], t["mips"], n, True)
-        greys = mips.chain(uw, uh, probes[1], t["mips"], n, True)
+        s = classes.pack_scale(uw, self.w)
+        files = mips.chain(uw, uh, probes[0], t["mips"], n, True, s)
+        greys = mips.chain(uw, uh, probes[1], t["mips"], n, True, s)
         self.seconds["mip chain"] += TIMED() - tt
         payload = recolour.chain_payload(
             self.w,
@@ -918,6 +921,8 @@ def record_text(entries, ctx):
             lines.append('detile = "hex"')
         if e.recolour:
             lines.append("recolour = true")
+        if e.blend:
+            lines.append("mip_blend = true")
         lines += [
             'texels_sha256 = "%s"' % e.texels_sha256,
         ]
@@ -1206,6 +1211,11 @@ class Build:
             bc1=is_bc1,
             detile=mark,
             recolour=bool(e.get("recolour")),
+            # A guest-sized chain is for 2D drawn minified: the runtime
+            # blends its levels rather than snapping to the nearest. Only
+            # where it takes the entry's scale (an exact multiple), else the
+            # mark would ask for a chain the runtime never forces.
+            blend=t["mips"] == "guest" and levels > 1 and classes.pack_scale(uw, w) > 1,
         )
         self.spill.add(entry, payload)
         self.entries.append(entry)

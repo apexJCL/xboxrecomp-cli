@@ -170,6 +170,18 @@ def test_mips_full_keep_none_and_weights():
     ]
     assert [lv[:2] for lv in mips.chain(w, h, rgba, "keep", 2)] == [(16, 8), (8, 4)]
     assert [lv[:2] for lv in mips.chain(w, h, rgba, "none")] == [(16, 8)]
+    # Down to the guest's size: 4x and 3x end at or under it, 2x at it.
+    assert [lv[:2] for lv in mips.chain(w, h, rgba, "guest", scale=4)] == [
+        (16, 8),
+        (8, 4),
+        (4, 2),
+    ]
+    assert len(mips.chain(w, h, rgba, "guest", scale=3)) == 3
+    assert len(mips.chain(w, h, rgba, "guest", scale=2)) == 2
+    assert len(mips.chain(w, h, rgba, "guest")) == 1
+    # Then the guest's own levels, never past 1x1.
+    assert len(mips.chain(w, h, rgba, "guest", 2, scale=2)) == 3
+    assert len(mips.chain(w, h, rgba, "guest", 9, scale=4)) == 5
     # Colour under a transparent texel counts for nothing: red stays red.
     tex = bytes((255, 0, 0, 255)) + bytes((0, 255, 0, 0)) * 3
     _, _, out = mips.down2(2, 2, tex)
@@ -563,6 +575,33 @@ def test_world_at_4x_is_bc1_with_a_chain_to_1x1(d, capsys):
         two = os.path.join(d, "two")
         assert textures.run(build_args(preset="all", config=cfgp, out=two, jobs=2)) == 0
         assert open(os.path.join(two, "textures.pack"), "rb").read() == open(path, "rb").read()
+
+
+def test_guest_mips_chain_ui_to_the_guest_size_and_mark_it_blend(d, capsys):
+    with fake_tree(d):
+        G = world_game(d)
+        assert textures.run(inv_args()) == 0
+        cfgp = world_config(d, '[class.ui]\nscale = 4\nmips = "guest"\n')
+        assert textures.run(build_args(preset="all", config=cfgp)) == 0
+        out_dir = os.path.join(G.dist, "enhance", "textures")
+        path = os.path.join(out_dir, "textures.pack")
+        version, _, _, _, rows = pack.read_index(path)
+        assert version == pack.VERSION_BLEND
+        ui = next(r for r in rows if r[4] & pack.KIND_MASK == pack.KIND_ART)
+        world = next(r for r in rows if r[4] & pack.KIND_MASK == pack.KIND_WORLD)
+        # 4x of a 16x16 guest: 64, 32, then the guest's 16.
+        assert ui[1:4] == (64, 64, 3) and ui[4] & pack.FLAG_MIP_BLEND
+        assert not world[4] & pack.FLAG_MIP_BLEND
+        man = open(os.path.join(out_dir, "textures-pack.toml"), encoding="utf-8").read()
+        assert man.count("mip_blend = true") == 1
+        capsys.readouterr()
+        # Without the key, no mark and the older version.
+        cfgp = world_config(d, "[class.ui]\nscale = 4\n")
+        assert textures.run(build_args(preset="all", config=cfgp)) == 0
+        version, _, _, _, rows = pack.read_index(path)
+        assert version == pack.VERSION_CHAINS
+        assert not any(r[4] & pack.FLAG_MIP_BLEND for r in rows)
+        capsys.readouterr()
 
 
 def test_list_shows_class_rule_and_reason(d, capsys):

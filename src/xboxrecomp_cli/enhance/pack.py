@@ -28,6 +28,11 @@ Version 5 adds FLAG_RECOLOUR: the entry is a P8 index plane's (recolour.py),
 keyed by the plane hash, its payload (i0, i1, w, 0) bytes per texel that the
 runtime turns into colours with the palette bound at the upload. Never with
 a block flag. The build writes version 5 only when it holds such an entry.
+
+Version 6 adds FLAG_MIP_BLEND: under a guest texture of one level the
+runtime blends the entry's chain between levels, half a level sharp, instead
+of taking the nearest. The build marks the chains of `mips = "guest"` and
+writes version 6 only when an entry is marked.
 """
 
 import hashlib
@@ -40,7 +45,8 @@ VERSION = 2
 VERSION_CHAINS = 3
 VERSION_DETILE = 4
 VERSION_RECOLOUR = 5
-VERSIONS = (1, 2, 3, 4, 5)
+VERSION_BLEND = 6
+VERSIONS = (1, 2, 3, 4, 5, 6)
 HEADER = struct.Struct("<4sIIIQQ")
 ENTRY = struct.Struct("<QIIIIQ")
 
@@ -52,6 +58,7 @@ FLAG_BC3 = 0x10
 FLAG_BC1 = 0x20
 FLAG_DETILE_HEX = 0x40
 FLAG_RECOLOUR = 0x80
+FLAG_MIP_BLEND = 0x100
 MAX_SIDE = 16384
 MAX_COUNT = 1 << 20
 
@@ -62,7 +69,8 @@ class PackEntry:
     for the manifest only. An entry Spill.add wrote has texels None and
     its payload's place in the spill file instead. `detile`: the entry
     carries FLAG_DETILE_HEX (a world entry of version 4); `recolour`
-    FLAG_RECOLOUR (version 5), its texels index pairs."""
+    FLAG_RECOLOUR (version 5), its texels index pairs; `blend`
+    FLAG_MIP_BLEND (version 6)."""
 
     __slots__ = (
         "hash",
@@ -78,6 +86,7 @@ class PackEntry:
         "bc1",
         "detile",
         "recolour",
+        "blend",
         "spilled",
     )
 
@@ -96,6 +105,7 @@ class PackEntry:
         bc1=False,
         detile=False,
         recolour=False,
+        blend=False,
     ):
         self.hash = hash_
         self.width = width
@@ -110,6 +120,7 @@ class PackEntry:
         self.bc1 = bc1
         self.detile = detile
         self.recolour = recolour
+        self.blend = blend
         self.spilled = None  # (offset, length, sha256) in the spill file
 
     @property
@@ -120,6 +131,7 @@ class PackEntry:
             | (FLAG_BC1 if self.bc1 else 0)
             | (FLAG_DETILE_HEX if self.detile else 0)
             | (FLAG_RECOLOUR if self.recolour else 0)
+            | (FLAG_MIP_BLEND if self.blend else 0)
         )
 
     @property
@@ -199,6 +211,10 @@ def _check_entry(e, version):
         raise ValueError(
             "entry %s needs texture pack version %d (recolour)" % (e.name, VERSION_RECOLOUR)
         )
+    if e.blend and version < VERSION_BLEND:
+        raise ValueError(
+            "entry %s needs texture pack version %d (mip blend)" % (e.name, VERSION_BLEND)
+        )
 
 
 def write(path, entries, scale, text_scale=0, spill=None, version=VERSION):
@@ -209,7 +225,8 @@ def write(path, entries, scale, text_scale=0, spill=None, version=VERSION):
     entries' payloads are in (each entry's `spilled`), copied in hash
     order in COPY_CHUNK pieces, then removed; the bytes are the same as
     from texels held in memory. version: 2, or 3 for what `build` makes (4
-    when an entry is marked detile, 5 when one is a recolour entry)."""
+    when an entry is marked detile, 5 when one is a recolour entry, 6 when
+    one is marked mip blend)."""
     entries = sorted(entries, key=lambda e: e.hash)
     for a, b in zip(entries, entries[1:]):
         if a.hash == b.hash:
@@ -294,7 +311,7 @@ def read_header(path):
     if magic != MAGIC:
         raise ValueError("not a texture pack (bad magic)")
     if version not in VERSIONS:
-        raise ValueError("texture pack version %d, this CLI reads 1 to 5" % version)
+        raise ValueError("texture pack version %d, this CLI reads 1 to 6" % version)
     return count, scale
 
 
@@ -346,6 +363,7 @@ def read_index(path):
         | (FLAG_BC1 if version >= VERSION_CHAINS else 0)
         | (FLAG_DETILE_HEX if version >= VERSION_DETILE else 0)
         | (FLAG_RECOLOUR if version >= VERSION_RECOLOUR else 0)
+        | (FLAG_MIP_BLEND if version >= VERSION_BLEND else 0)
     )
     for i in range(count):
         h, w, ht, levels, flags, off = ENTRY.unpack_from(raw, i * ENTRY.size)
@@ -447,6 +465,8 @@ def manifest_text(
             lines.append('detile = "hex"')
         if e.recolour:
             lines.append("recolour = true")
+        if e.blend:
+            lines.append("mip_blend = true")
         lines.append('texels_sha256 = "%s"' % e.texels_sha256)
         lines.append("")
     return "\n".join(lines)
