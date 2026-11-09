@@ -18,7 +18,8 @@ function Test-StaleLock([string]$text) {
 }
 $held = $false
 $t0 = Get-Date
-$said = $false
+$said = ''
+$denied = 0
 New-Item -ItemType Directory -Force -Path (Split-Path $Lock) | Out-Null
 while (-not $held) {
     try {
@@ -32,7 +33,14 @@ while (-not $held) {
         # A lock being deleted (delete pending) refuses CreateNew with
         # UnauthorizedAccess, not IOException: wait as for a live holder.
         # The read below may then be empty, which skips the takeover.
+        $e = $_.Exception
+        if ($e.InnerException) { $e = $e.InnerException }
         $text = "$(Get-Content -Raw -LiteralPath $Lock -ErrorAction SilentlyContinue)".Trim()
+        # A delete pending lasts only while its last handle is open; a
+        # minute of UnauthorizedAccess with no lock text to read is no
+        # access to D:\xbr (an ACL, another user), not a holder.
+        if ($e -is [System.UnauthorizedAccessException] -and -not $text) { $denied++ } else { $denied = 0 }
+        if ($denied -ge 12) { [Console]::Error.WriteLine("benchdb: clean FAIL cannot create ${Lock}: access denied ($($e.Message))"); exit 77 }
         if ($text -and (Test-StaleLock $text)) {
             try {
                 $s = [IO.File]::Open($Lock, [IO.FileMode]::Open, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
@@ -50,8 +58,19 @@ while (-not $held) {
             }
             if ($held) { [Console]::Error.WriteLine("benchdb: took over ${Lock}: its holder is gone ($text)"); break }
         }
-        if (-not $said) { [Console]::Error.WriteLine("benchdb: clean waiting for $Lock, held by: $text"); $said = $true }
-        if (((Get-Date) - $t0).TotalSeconds -ge 3600) { exit 75 }
+        # Said once, and once more when a lock seen being released (or
+        # empty) turns out to have a next holder. Only access denied is a
+        # delete pending; an empty read otherwise is a lock made empty by
+        # hand, a holder that died before writing, or one this cannot read.
+        $who = if ($text) { $text } elseif ($e -is [System.UnauthorizedAccessException]) { '(being released)' } else { '(an empty or unreadable lock file)' }
+        if (-not $said -or ($text -and $said -like '(*)')) {
+            [Console]::Error.WriteLine("benchdb: clean waiting for $Lock, held by: $who")
+            $said = $who
+        }
+        if (((Get-Date) - $t0).TotalSeconds -ge 3600) {
+            [Console]::Error.WriteLine("benchdb: clean FAIL $Lock was held for an hour by: $who")
+            exit 75
+        }
         Start-Sleep -Seconds 5
     }
 }

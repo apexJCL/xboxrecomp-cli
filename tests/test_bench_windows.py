@@ -324,6 +324,7 @@ def test_run_sends_env_and_pulls_logs(win, monkeypatch, capsys):
     [
         (75, "D:/xbr/.bench-lock was held for an hour; nothing ran"),
         (76, "is no longer the one this command shipped"),
+        (77, "D:/xbr/.bench-lock cannot be created on the host (access denied)"),
         (2, "the host did not start the game (exit 2"),
     ],
 )
@@ -492,3 +493,16 @@ def test_lock_wait_treats_a_lock_being_deleted_as_held(script):
     read = body[: body.index("Test-StaleLock")]
     assert "Get-Content -Raw" in read and read.rstrip().endswith("-and (")
     assert "Start-Sleep -Seconds 5" in body
+    # The wider catch keeps its bounds: an hour for a held lock, and about a
+    # minute (12 tries 5 s apart) of access denied with no lock text to read,
+    # which is no write access rather than a delete pending.
+    loop = body[: body.index("Start-Sleep -Seconds 5")]
+    assert "TotalSeconds -ge 3600" in loop and "exit 75" in loop
+    assert "[System.UnauthorizedAccessException] -and -not $" in loop
+    assert "$denied -ge 12" in loop and "access denied" in loop and "exit 77" in loop
+    # An empty read (the lock being released) never prints an empty holder.
+    assert "'(being released)'" in loop and "held by: $who" in loop
+    # Only access denied is a delete pending; any other empty read is not.
+    assert "elseif ($e -is [System.UnauthorizedAccessException]) { '(being released)' }" in loop
+    assert "'(an empty or unreadable lock file)'" in loop
+    assert "held by: $held" not in loop and "held by: $text" not in loop

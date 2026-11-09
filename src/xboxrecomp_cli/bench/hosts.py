@@ -22,6 +22,7 @@ import tempfile
 import time
 
 from . import ship as ship_mod
+from .config import LOCK_DENIED_RC
 from .remote import KEEPALIVE, BenchError, ssh_bin
 
 WIN_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "host", "windows")
@@ -341,6 +342,11 @@ class WindowsHost:
             )
         if rc == 75:
             raise BenchError("run: %s was held for an hour; nothing ran" % c["BENCH_LOCK"])
+        if rc == LOCK_DENIED_RC:
+            raise BenchError(
+                "run: %s cannot be created on the host (access denied); nothing ran"
+                % c["BENCH_LOCK"]
+            )
         if rc:
             raise BenchError("run: the host did not start the game (exit %d, see above)" % rc)
 

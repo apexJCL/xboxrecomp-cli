@@ -979,6 +979,11 @@ class Bench:
                     raise BenchError(
                         "buildhost: %s was held for an hour; nothing ran" % c["BENCH_BUILD_LOCK"]
                     )
+                if status == "lock-denied":
+                    raise BenchError(
+                        "buildhost: %s cannot be created on %s (access denied); nothing ran"
+                        % (c["BENCH_BUILD_LOCK"], h.target)
+                    )
                 if status == "gen-moved":
                     raise BenchError("buildhost: gen/ on %s kept changing; nothing ran" % h.target)
                 if ship_mod.gen_of(c) != gen_before:

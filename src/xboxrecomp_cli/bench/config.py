@@ -111,6 +111,10 @@ WINDOWS_PATHS = ("BENCH_DIR", "BENCH_GAME_FILES", "BENCH_LOCK")
 # so its runs stopped queueing with the others and two goldens ran at once.
 # BENCH_LOCK and BENCH_BUILD_LOCK move it, explicitly.
 PC_LOCK = "D:/xbr/.bench-lock"
+# run_game.ps1's and benchdb's clean_apply.ps1's exit (build.ps1 says
+# `@xbr-status lock-denied`): PC_LOCK cannot be created at all, as opposed
+# to 75, held by another run for an hour.
+LOCK_DENIED_RC = 77
 
 
 def drive_root(k, v, env):

@@ -37,7 +37,7 @@ import subprocess
 import time
 import unicodedata
 
-from ..bench.config import PC_LOCK
+from ..bench.config import LOCK_DENIED_RC, PC_LOCK
 from . import config, ingest, pending, retain, store
 from . import refs as refs_mod
 from .store import DbError, flock, now_iso
@@ -2494,6 +2494,8 @@ def apply_remote(cfg, hk, items, pid, now):
         return [(it, "failed:host %s: %s" % (hk, e)) for it in items]
     if rc == 75:
         return [(it, "failed:the run lock was held for an hour") for it in items]
+    if rc == LOCK_DENIED_RC:
+        return [(it, "failed:the run lock cannot be created (access denied)") for it in items]
     got = {}
     for res, path, why in parse_apply(text):
         got[path] = (res, why)

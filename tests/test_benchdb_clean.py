@@ -1032,6 +1032,28 @@ def test_host_refusals_and_patterns(ws, monkeypatch):
     assert w(plan, "/srv/u/xbr-bench/demo/runs/../etc") == "a .. in the path"
 
 
+@pytest.mark.parametrize(
+    "rc,why",
+    [
+        (75, "failed:the run lock was held for an hour"),
+        (clean.LOCK_DENIED_RC, "failed:the run lock cannot be created (access denied)"),
+    ],
+)
+def test_windows_apply_names_the_lock_failures(ws, monkeypatch, rc, why):
+    """clean_apply.ps1 exits 75 (the lock held for an hour) or 77 (no
+    access to create it) before it deletes anything: each item fails with
+    that cause, not as a missing line."""
+    lines = ("T\t0\tD:\\xbr\t1000000\t500000", entry("D:\\xbr\\x-bench"))
+    fake = FakeHost(listing(*lines), apply=lambda s: "", apply_rc=rc)
+    monkeypatch.setattr(clean, "run_host", fake)
+    pid, plan = ws.saved("pc")
+    assert ws.planned(plan, "hostB") == ["D:\\xbr\\x-bench"]
+    out, _ = ws.clean(pid)
+    assert out["deleted"] == 0
+    rows = ws.db.sql("SELECT relpath, result FROM deletions")
+    assert [(r["relpath"], r["result"]) for r in rows] == [("x-bench", why)]
+
+
 def test_windows_patterns_refuse_the_bench_tree_and_its_lock(ws, monkeypatch):
     lines = (
         "T\t0\tD:\\xbr\t1000000\t500000",

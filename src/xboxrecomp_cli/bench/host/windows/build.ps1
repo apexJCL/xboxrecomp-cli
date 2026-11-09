@@ -16,8 +16,9 @@
 # prints the CLI's output, then `@xbr-file <name> <sha256>` per runtime
 # file beside the exe (ship.runtime_files' set) and `@xbr-pulled <name>`
 # per pulled path, all copied into .out/<call> under the lock, and exits
-# with the CLI's code. `@xbr-status lock-timeout` (exit 75) and
-# `@xbr-status gen-moved` (exit 76: gen/ here is not the digest the
+# with the CLI's code. `@xbr-status lock-timeout` (exit 75),
+# `@xbr-status lock-denied` (exit 77: the lock cannot be created at all)
+# and `@xbr-status gen-moved` (exit 76: gen/ here is not the digest the
 # controller probed, and it sent none) are this script's own.
 param([Parameter(Mandatory)][string]$Params)
 $ErrorActionPreference = 'Stop'
@@ -80,7 +81,8 @@ if ($p.lock_held) {
 } else {
     New-Item -ItemType Directory -Force -Path (Split-Path $p.lock) | Out-Null
     $t0 = Get-Date
-    $said = $false
+    $said = ''
+    $denied = 0
     while ($true) {
         try {
             $lockStream = [IO.File]::Open($p.lock, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::Read)
@@ -92,7 +94,19 @@ if ($p.lock_held) {
             # A lock being deleted (delete pending) refuses CreateNew with
             # UnauthorizedAccess, not IOException: wait as for a live holder.
             # The read below may then be empty, which skips the takeover.
+            $e = $_.Exception
+            if ($e.InnerException) { $e = $e.InnerException }
             $held = "$(Get-Content -Raw -LiteralPath $p.lock -ErrorAction SilentlyContinue)".Trim()
+            # A delete pending lasts only while its last handle is open; a
+            # minute of UnauthorizedAccess with no lock text to read is no
+            # access to D:\xbr (an ACL, another user), not a holder.
+            if ($e -is [System.UnauthorizedAccessException] -and -not $held) { $denied++ } else { $denied = 0 }
+            if ($denied -ge 12) {
+                Write-Host "build: FAIL cannot create $($p.lock): access denied ($($e.Message))"
+                Write-Output '@xbr-status lock-denied'
+                if (Test-Path -LiteralPath $in) { Remove-Item -Recurse -Force -LiteralPath $in }
+                exit 77
+            }
             $took = $false
             if ($held -and (Test-StaleLock $held)) {
                 try {
@@ -115,12 +129,17 @@ if ($p.lock_held) {
                     break
                 }
             }
-            if (-not $said) {
-                Write-Host "build: waiting for $($p.lock), held by: $held"
-                $said = $true
+            # Said once, and once more when a lock seen being released (or
+            # empty) turns out to have a next holder. Only access denied is a
+            # delete pending; an empty read otherwise is a lock made empty by
+            # hand, a holder that died before writing, or one this cannot read.
+            $who = if ($held) { $held } elseif ($e -is [System.UnauthorizedAccessException]) { '(being released)' } else { '(an empty or unreadable lock file)' }
+            if (-not $said -or ($held -and $said -like '(*)')) {
+                Write-Host "build: waiting for $($p.lock), held by: $who"
+                $said = $who
             }
             if (((Get-Date) - $t0).TotalSeconds -ge 3600) {
-                Write-Host "build: FAIL $($p.lock) was held for an hour by: $held"
+                Write-Host "build: FAIL $($p.lock) was held for an hour by: $who"
                 Write-Output '@xbr-status lock-timeout'
                 # Before the try below: its finally never runs for this exit,
                 # and the uploads (a gen tarball can be large) would sit

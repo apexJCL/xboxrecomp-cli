@@ -918,7 +918,9 @@ environment). Quote a host path that starts with `~`.
 
 The run lock (`~/.recomp-run.lock` on the host) is taken by the host-side
 scripts themselves: shared for builds, exclusive for runs and tests, waiting
-up to an hour (exit 75). Never wrap `bench` in an outer `flock`. With
+up to an hour (exit 75). On a Windows host a lock file that cannot be
+created at all (access denied for a minute, no holder to read) fails at
+once instead (exit 77). Never wrap `bench` in an outer `flock`. With
 `BENCH_BUILD=local` the host keeps one base, shared by every tree:
 `$BENCH_DIR/prefix`, `llvm-mingw` (for symbolize), `xboxrecomp-cli` (only
 `running_game.py`) and `$BENCH_DIR/<game>/runs/`, where `<game>` is

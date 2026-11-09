@@ -322,6 +322,9 @@ def test_build_cli_override(bh, monkeypatch, tmp_path):
     "rc,out,msg",
     [
         (75, "@xbr-status lock-timeout\\n", "D:/xbr/.bench-lock was held for an hour"),
+        (77, "@xbr-status lock-denied\\n", "D:/xbr/.bench-lock cannot be created on pc"),
+        # Likewise the CLI's own 77.
+        (77, "", "build: failed on pc (exit 77)"),
         # The CLI's own 75 is a failed build, not the lock.
         (75, "", "build: failed on pc (exit 75)"),
         (1, "", "build: failed on pc (exit 1)"),
@@ -458,6 +461,21 @@ def test_gen_moved_on_the_host_sends_gen_again(bh, monkeypatch, capsys):
     builds = [e for k, _, e in calls(t) if k == "scp" and e and e["phase"] == "build"]
     assert [b["gen"]["tar"] for b in builds] == ["", "gen.tar.gz"]
     assert builds[0]["gen"]["digest"] == builds[1]["gen"]["digest"] == gen
+
+
+@pytest.mark.parametrize(
+    "rc,out,msg",
+    [
+        (75, "@xbr-status lock-timeout\\n", "buildhost: D:/xbr/.bench-lock was held for an hour"),
+        (77, "@xbr-status lock-denied\\n", "D:/xbr/.bench-lock cannot be created on pc"),
+    ],
+)
+def test_run_verb_names_the_lock_failures(bh, monkeypatch, capsys, rc, out, msg):
+    monkeypatch.setenv("FAKE_BUILD_RC", str(rc))
+    monkeypatch.setenv("FAKE_BUILD_OUT", out)
+    assert run(bh, "buildhost", "run", "x") == 1
+    err = capsys.readouterr().err
+    assert msg in err and "nothing ran" in err
 
 
 def test_gen_moved_twice_fails(bh, monkeypatch, capsys):

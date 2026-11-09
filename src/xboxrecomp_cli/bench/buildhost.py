@@ -468,6 +468,11 @@ class BuildHost:
                 raise BenchError(
                     "build: %s was held for an hour; nothing built" % self.c["BENCH_BUILD_LOCK"]
                 )
+            if status == "lock-denied":
+                raise BenchError(
+                    "build: %s cannot be created on %s (access denied); nothing built"
+                    % (self.c["BENCH_BUILD_LOCK"], self.target)
+                )
             if status == "gen-moved":
                 raise BenchError("build: gen/ on %s kept changing; nothing built" % self.target)
             if rc:

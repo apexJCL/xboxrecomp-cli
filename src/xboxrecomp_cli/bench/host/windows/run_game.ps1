@@ -8,7 +8,8 @@
 # launch (launch.ps1's path).
 # Exits 0 once the game ran (its own result is in exit-code), 75 when the
 # lock stayed held for an hour, 76 when the exe is not the shipped one,
-# anything else when nothing ran.
+# 77 when the lock cannot be created at all (access denied), anything
+# else when nothing ran.
 param([Parameter(Mandatory)][string]$Params)
 $ErrorActionPreference = 'Stop'
 $p = Get-Content -Raw -Encoding UTF8 -LiteralPath $Params | ConvertFrom-Json
@@ -52,7 +53,8 @@ if ($p.lock_held) {
 } else {
     New-Item -ItemType Directory -Force -Path (Split-Path $p.lock) | Out-Null
     $t0 = Get-Date
-    $said = $false
+    $said = ''
+    $denied = 0
     while ($true) {
         try {
             $lockStream = [IO.File]::Open($p.lock, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::Read)
@@ -64,7 +66,18 @@ if ($p.lock_held) {
             # A lock being deleted (delete pending) refuses CreateNew with
             # UnauthorizedAccess, not IOException: wait as for a live holder.
             # The read below may then be empty, which skips the takeover.
+            $e = $_.Exception
+            if ($e.InnerException) { $e = $e.InnerException }
             $held = "$(Get-Content -Raw -LiteralPath $p.lock -ErrorAction SilentlyContinue)".Trim()
+            # A delete pending lasts only while its last handle is open; a
+            # minute of UnauthorizedAccess with no lock text to read is no
+            # access to D:\xbr (an ACL, another user), not a holder.
+            if ($e -is [System.UnauthorizedAccessException] -and -not $held) { $denied++ } else { $denied = 0 }
+            if ($denied -ge 12) {
+                Write-Host "bench: FAIL cannot create $($p.lock): access denied ($($e.Message))"
+                Write-Host "bench: check that this ssh user can write to $(Split-Path $p.lock) (its ACL)"
+                exit 77
+            }
             if ($held -and (Test-StaleLock $held)) {
                 try {
                     $s = [IO.File]::Open($p.lock, [IO.FileMode]::Open, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
@@ -91,12 +104,17 @@ if ($p.lock_held) {
                     break
                 }
             }
-            if (-not $said) {
-                Write-Host "bench: waiting for $($p.lock), held by: $held"
-                $said = $true
+            # Said once, and once more when a lock seen being released (or
+            # empty) turns out to have a next holder. Only access denied is a
+            # delete pending; an empty read otherwise is a lock made empty by
+            # hand, a holder that died before writing, or one this cannot read.
+            $who = if ($held) { $held } elseif ($e -is [System.UnauthorizedAccessException]) { '(being released)' } else { '(an empty or unreadable lock file)' }
+            if (-not $said -or ($held -and $said -like '(*)')) {
+                Write-Host "bench: waiting for $($p.lock), held by: $who"
+                $said = $who
             }
             if (((Get-Date) - $t0).TotalSeconds -ge 3600) {
-                Write-Host "bench: FAIL $($p.lock) was held for an hour by: $held"
+                Write-Host "bench: FAIL $($p.lock) was held for an hour by: $who"
                 Write-Host "bench: if no run is going on, remove $($p.lock) on the host"
                 exit 75
             }
