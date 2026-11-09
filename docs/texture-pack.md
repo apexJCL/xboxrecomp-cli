@@ -156,6 +156,39 @@ notes, `--notes` names them, and the record keeps the count as
 texture, per axis the one that repeats wins: `wrap` over `mirror` over the
 clamps, whatever the order of the dumps.
 
+A picture too big for one texture is cut into tiles the game draws edge to
+edge: a loading screen of 128x128 tiles, say. Each tile is upscaled alone, so
+its pad is all the upscaler knows of the picture past an edge. A wrap pad there
+puts the tile's far edge beside the joint, and the upscale bakes a line into the
+texels that the sampler cannot hide. So the build pads such an edge with the
+first texels of the tile drawn against it (an apron), and the joint upscales
+as the whole picture would. The tiles are found from the texels and the names
+alone: the textures whose names differ only in the last part (`pic_y01`,
+`pic_y03`) are a family, and an edge pairs with the family member whose facing
+edge continues it far better than any other does, including the tile's own far
+edge (a texture that repeats), unless that member's edge picks another or is
+plain (laid over, not beside: a highlight on a frame). A plain
+or transparent edge pairs with nothing and keeps its pad (the colour under clear
+texels does not count), and so does an edge two others both pick (the frames of
+an animation share a border, and none is drawn beside another). An apron runs
+on into the pad's corners as the tile's own edge does there, and the corner
+between two aprons takes the tile across both joints, so no stub of the old
+line is left at a joint's ends. A texture with an apron keeps the game's own
+mip levels (`mips = "full"` acts as `"keep"`): the game samples every level
+with its wrap, and a level below the top would blend its own far edge in at
+the joint. Only an entry padded as `auto` or `clamp`, whole (not `cells`),
+without a guest-sized chain (`mips = "guest"`, text), and drawn 2D in every
+scene a dump saw it in takes an apron: a world texture's sibling can continue
+its edge by chance, and a texture that repeats would lose its wrap there.
+`seams = true` in a rule takes the entries no dump saw too (a build without
+dumps); `seams = false` turns it off. The build says how many edges took one
+and how many chains it kept at the game's levels, and names a family of more
+than 48 textures, which gets none (a directory, not a picture). `--list` marks
+the entries that may take one `seams?`: the texels decide at build time, and
+the estimate counts their whole chain. An apron is read from the neighbour's
+texels in the same build, so `--only` that leaves a tile's neighbours out
+builds the tile with its plain pad.
+
 `dering = true` in a class or a rule clamps each upscaled pixel, per channel, to
 the lowest and highest value of the 3x3 texels around its source texel, after
 the upscaler and after the shrink to the class's scale. A model sharpens and a

@@ -59,6 +59,7 @@ ROW_KEYS = {
     "max_side": "0 (no cap) or more",
     "skip": "true or false",
     "dering": "true or false",
+    "seams": "true or false",
     "tone": "|".join(tone.MODES),
     "tone_strength": "a number over 0, at most 1",
     "detile": "|".join(detile.MODES),
@@ -128,7 +129,7 @@ def _check_row(where, row):
             or (k == "mips" and v not in ("none", "keep", "full", "guest"))
             or (k == "encode" and v not in ("raw", "bc1", "bc3", "auto"))
             or (k in ("max_texels", "max_side") and (type(v) is not int or v < 0))
-            or (k in ("skip", "dering") and not isinstance(v, bool))
+            or (k in ("skip", "dering", "seams") and not isinstance(v, bool))
             or (k == "tone" and v not in tone.MODES)
             or (k == "tone_strength" and not tone.strength_ok(v))
             or (k == "detile" and v not in detile.MODES)

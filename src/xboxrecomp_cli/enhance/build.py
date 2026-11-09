@@ -15,6 +15,7 @@ import fnmatch
 import functools
 import hashlib
 import json
+import math
 import struct
 import threading
 import time
@@ -36,6 +37,7 @@ from . import (
     paired,
     raw,
     recolour,
+    seams,
     tga,
     detile,
     tone,
@@ -82,6 +84,7 @@ class Job:
         cell=None,
         pad=None,
         dering=False,
+        aprons=None,
     ):
         self.w, self.h, self.rgba = w, h, rgba
         self.scale, self.native = scale, native
@@ -100,6 +103,9 @@ class Job:
         self.cover = alpha.coverage(rgba) if self.alpha_mode == "binary" else None
         self.pad = edges.PAD if pad is None else pad
         self.dering = dering
+        # By side, the texels of the texture drawn against it (seams.py); a
+        # whole image's only, a cell's neighbour is its own sheet's.
+        self.aprons = aprons if mode_u != "cells" else None
         self.sent = []
         self.seconds = dict.fromkeys(STEPS, 0.0)
         # make_job's: the entry carries the detile mark (detile.decide), and
@@ -122,14 +128,16 @@ class Job:
         for x, y, w, h in self._tiles():
             t = TIMED()
             tile = edges.crop(self.w, self.h, self.rgba, x, y, w, h)
+            aprons = self.aprons
             if self.alpha_mode != "native" and not self.keep_colour:
                 # By the cell: the colour under a clear texel comes from its own
                 # cell, or a kernel carries the neighbour's across the border.
                 tile = alpha.extend_colour(w, h, tile)
+                aprons = aprons and {k: _extended(k, w, h, a) for k, a in aprons.items()}
             mode_u = "clamp" if self.mode_u == "cells" else self.mode_u
             mode_v = "clamp" if self.mode_v == "cells" else self.mode_v
             if self.pad:
-                pw, ph, padded = edges.pad(w, h, tile, mode_u, mode_v, self.pad)
+                pw, ph, padded = edges.pad(w, h, tile, mode_u, mode_v, self.pad, aprons)
             else:
                 pw, ph, padded = w, h, tile
             self.seconds["pad"] += TIMED() - t
@@ -201,11 +209,23 @@ class Job:
         return uw, uh, rgba
 
 
-def needs_pad(up, mode_u, mode_v, native, scale):
+def _extended(side, w, h, strip):
+    """An apron with the colour under its clear texels put back, as its tile's."""
+    if "-" in side:
+        # A corner's: square.
+        sw = sh = math.isqrt(len(strip) // 4)
+        return alpha.extend_colour(sw, sh, strip)
+    n = len(strip) // 4 // (h if side in ("left", "right") else w)
+    sw, sh = (n, h) if side in ("left", "right") else (w, n)
+    return alpha.extend_colour(sw, sh, strip)
+
+
+def needs_pad(up, mode_u, mode_v, native, scale, aprons=None):
     """No pad where the kernel's own edge is the pad's: each built-in repeats the
     edge texel past the image, within 8 texels of its reach, so a clamp pad costs
-    56% more texels on a 64x64 for the same result."""
-    if up.kind == "builtin" and native == scale and mode_u == mode_v == "clamp":
+    56% more texels on a 64x64 for the same result. A neighbour's apron is
+    not the edge texel, so it is padded."""
+    if up.kind == "builtin" and native == scale and mode_u == mode_v == "clamp" and not aprons:
         return 0
     return edges.PAD
 
@@ -246,8 +266,9 @@ def make_job(up, w, h, rgba, t, entry):
         mode_u,
         mode_v,
         t.get("cell"),
-        needs_pad(up, mode_u, mode_v, native, t["scale"]),
+        needs_pad(up, mode_u, mode_v, native, t["scale"], t.get("aprons")),
         t.get("dering", False),
+        t.get("aprons"),
     )
     job.detile, job.detile_note = mark, why
     return job
@@ -672,6 +693,10 @@ def listing(entries, preset, config, cfg):
             if t.get("detile", "none") != "none":
                 # Asked for: the build's guard on the texels has the last word.
                 what += " detile=%s?" % t["detile"]
+            if seams.candidate(e, t):
+                # May take an apron, read from the texels at build time, and
+                # then the guest's levels (seams.mips).
+                what += " seams?"
         else:
             what = "skipped: %s" % classes.why(t["skip"] or classes.TRACE_SKIP)
         rows.append("%s %-5s rule=%s %s %s" % (e["hash"], e["class"], rules, what, name))
@@ -1173,6 +1198,9 @@ class Build:
         self.font_info = None
         self.peaks = []
         self.by_hash = {e["hash"]: (e, t) for e, t in picked}
+        # Treatments _sources changed for the build (an apron and its chain):
+        # the batch path finishes from the hash, so it reads them here.
+        self.treats = {}
 
     def _up(self, name):
         u = self.upscalers.get(name)
@@ -1190,6 +1218,7 @@ class Build:
         if why:
             notes = list(notes) + [why]
         e, t = self.by_hash[h]
+        t = self.treats.get(h, t)
         label = e["origins"][0]["name"] if e.get("origins") else h
         for n in notes:
             # One count per kind of note: a game has dozens of each, and the
@@ -1252,14 +1281,48 @@ class Build:
             "font (%d glyphs)" % n,
         )
 
+    def _aprons(self):
+        """{hash: {side: rgba}} of the edges another entry is drawn against
+        (seams.py), read from the texels of the entries that share a picture's
+        name: a pass of their own, since an apron is the neighbour's."""
+        for name, n in seams.crowded(self.by_hash).items():
+            host.say(
+                "%s: %d textures share the name, past %d: no aprons"
+                % (name, n, seams.FAMILY_MAX)
+            )
+        fams = seams.families(self.by_hash)
+        subset = {h: self.by_hash[h] for hs in fams.values() for h in hs}
+        if not subset:
+            return {}
+        tiles = {}
+        for e, _t, src in sources_of(subset, self.feeders, self.dumps):
+            if src is not None and src[0] != "plane":
+                tiles[e["hash"]] = decode_source(src)
+        out = {}
+        for hs in fams.values():
+            out.update(seams.aprons({h: tiles[h] for h in hs if h in tiles}))
+        n = sum(1 for v in out.values() for k in v if "-" not in k)
+        if n:
+            capped = sum(1 for h in out if self.by_hash[h][1]["mips"] == "full")
+            host.say(
+                "%d edges of %d textures padded with their neighbour's texels"
+                "%s" % (n, len(out), ", %d chains kept at the guest's levels" % capped if capped else "")
+            )
+        return out
+
     def _sources(self):
         """(kind, upscaler, task) per entry, in the sources' order: `work` a
         built-in's whole entry, `prep` a batch backend's up to its images. A
         font fit is done here, in the parent."""
+        aprons = self._aprons()
         for e, t, src in sources_of(self.by_hash, self.feeders, self.dumps):
             if src is None:
                 self.left_out.append(e)
                 continue
+            if e["hash"] in aprons:
+                # A copy: the picked treatment is the input key's, and holds no texels.
+                t = dict(t, aprons=aprons[e["hash"]], mips=seams.mips(t["mips"]))
+                self.treats[e["hash"]] = t
             name = t["upscaler"]
             if name == "atlas":
                 if self.font:
@@ -1329,7 +1392,7 @@ class Build:
                     h, job, imgs, peak = q.popleft().result()
                     self.peaks.append(peak)
                     e, t = self.by_hash[h]
-                    queues[name].append((job, e, t, imgs))
+                    queues[name].append((job, e, self.treats.get(h, t), imgs))
                 if full(name) and len(batches) < BACKLOG:
                     flush(name)
             if not more and not any(preps.values()):

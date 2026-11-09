@@ -8,6 +8,12 @@ a release by its tag in `game.toml`'s `[cli]` table.
 ## [Unreleased]
 
 ### Added
+- Neighbour aprons in `enhance textures build`: a picture cut into tiles the
+  game draws edge to edge (a loading screen) is padded at each joint with the
+  next tile's texels, corners too, so no line is baked in at the joints. The
+  pairs are read from the names and texels. On by default for packs built
+  with dumps, for entries drawn 2D (`seams = true` takes entries no dump saw,
+  `seams = false` turns it off); such a tile keeps the game's mip levels.
 - `tone = "flatten"` and `tone_strength` on a texture class or rule: the
   build divides a tiling texture's low-frequency tone out before its upscale,
   so the blotches that show its repeat flatten while the texels keep their

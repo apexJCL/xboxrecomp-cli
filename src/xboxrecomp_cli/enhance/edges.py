@@ -77,8 +77,14 @@ def _index(i, n, mode):
     return 0 if i < 0 else n - 1
 
 
-def pad(w, h, rgba, mode_u, mode_v, n=PAD):
-    """(w + 2n, h + 2n, rgba) with n texels of edge on every side."""
+def pad(w, h, rgba, mode_u, mode_v, n=PAD, aprons=None):
+    """(w + 2n, h + 2n, rgba) with n texels of edge on every side. `aprons`:
+    {side: rgba} of the sides another texture is drawn against (seams.py),
+    put in place of the mode's texels there. A side's apron runs on into the
+    corners as the tile's own edge does there (the mode along it), so no
+    corner keeps the mode's texels beside a joint: a wrap corner is the
+    tile's far corner, the line the apron took away. A corner between two
+    aprons ("left-top", ...) is the tile across both, when known."""
     xs = [_index(x, w, mode_u) for x in range(-n, w + n)]
     ow = w + 2 * n
     rows = {}
@@ -92,6 +98,33 @@ def pad(w, h, rgba, mode_u, mode_v, n=PAD):
             row = b"".join(src[x * 4 : x * 4 + 4] for x in xs)
             rows[sy] = row
         out += row
+    aprons = aprons or {}
+    for side in ("left", "right", "top", "bottom"):
+        strip = aprons.get(side)
+        if strip is None:
+            continue
+        if side in ("left", "right"):
+            # n wide, h high: its rows run on down by mode_v.
+            ys = [_index(y, h, mode_v) for y in range(-n, h + n)]
+            col = b"".join(strip[y * n * 4 : (y + 1) * n * 4] for y in ys)
+            blit(ow, out, 0 if side == "left" else w + n, 0, n, h + 2 * n, col)
+        else:
+            row = [strip[y * w * 4 : (y + 1) * w * 4] for y in range(n)]
+            wide = b"".join(b"".join(r[x * 4 : x * 4 + 4] for x in xs) for r in row)
+            blit(ow, out, 0, 0 if side == "top" else h + n, ow, n, wide)
+    for across in ("left", "right"):
+        for down in ("top", "bottom"):
+            cell = aprons.get(across + "-" + down)
+            if cell is not None:
+                blit(
+                    ow,
+                    out,
+                    0 if across == "left" else w + n,
+                    0 if down == "top" else h + n,
+                    n,
+                    n,
+                    cell,
+                )
     return ow, h + 2 * n, bytes(out)
 
 
