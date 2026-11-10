@@ -16,17 +16,18 @@ from test_bench_ship import run, tree  # noqa: F401 (the fixture)
 
 from xboxrecomp_cli import bench as bench_pkg
 from xboxrecomp_cli.bench.config import Config, ConfigError
-from xboxrecomp_cli.bench.hosts import REFUSED, game_env, script_digest, sftp_batch
+from xboxrecomp_cli.bench.hosts import REFUSED, game_env, script_digest, seed_files, sftp_batch
 
 BENCH_PKG = pathlib.Path(bench_pkg.__file__).parent
 
 # ssh: the script check answers FAKE_SCRIPTS_RC (3: not there yet), ship.ps1
 # lists FAKE_NEED, Get-FileHash answers FAKE_EXE_SHA, run_game.ps1 exits
-# FAKE_RUN_RC.
+# FAKE_RUN_RC, a seed's placing step (Move-Item) exits FAKE_SEED_PLACE_RC.
 FAKE_SSH = r"""#!/bin/bash
 n=$(cat "$FAKE_REC/n" 2>/dev/null || echo 0); echo $((n + 1)) > "$FAKE_REC/n"
 printf '%s\0' "$@" > "$FAKE_REC/$(printf %04d "$n")-ssh.argv"
 case "$*" in
+    *Move-Item*) exit "${FAKE_SEED_PLACE_RC:-0}" ;;
     *Test-Path*) exit "${FAKE_SCRIPTS_RC:-3}" ;;
     *ship.ps1*) printf '%b' "${FAKE_NEED:-}" ;;
     *Get-FileHash*) echo "${FAKE_EXE_SHA:-none}" ;;
@@ -34,13 +35,13 @@ case "$*" in
 esac
 exit 0
 """
-# scp: a params file is kept beside its argv.
+# scp: a params file is kept beside its argv; exits FAKE_SCP_RC.
 FAKE_SCP = r"""#!/bin/bash
 n=$(cat "$FAKE_REC/n" 2>/dev/null || echo 0); echo $((n + 1)) > "$FAKE_REC/n"
 f="$FAKE_REC/$(printf %04d "$n")-scp"
 printf '%s\0' "$@" > "$f.argv"
 for a in "$@"; do case "$a" in *.json) cp "$a" "$f.json";; esac; done
-exit 0
+exit "${FAKE_SCP_RC:-0}"
 """
 # sftp: the batch is kept; each get of a name writes the file, unless the
 # name matches FAKE_SFTP_MISS; a get of a log dir (*) writes a clean exit.
@@ -506,3 +507,169 @@ def test_lock_wait_treats_a_lock_being_deleted_as_held(script):
     assert "elseif ($e -is [System.UnauthorizedAccessException]) { '(being released)' }" in loop
     assert "'(an empty or unreadable lock file)'" in loop
     assert "held by: $held" not in loop and "held by: $text" not in loop
+
+
+def test_game_env_resolves_seeds():
+    # bench golden's @seed: paths: the hdd seed becomes the run's hdd\ copy
+    # (disk and save dir, over @run), a pad script the @file the game opens.
+    log = "D:/b/g/bench-logs/s"
+    text = (
+        "RECOMP_SAVE_DIR=@run RECOMP_HDD_DIR=@seed:D:/b/g/golden-seeds/fx/hdd "
+        "RECOMP_PAD_SCRIPT=@seed:D:/b/g/golden-seeds/fx/a.pad "
+        "RECOMP_DEBUG=fb_dump_at=60,pad_script=@seed:D:/b/g/golden-seeds/fx/b.pad,pad_record=r.pad"
+    )
+    env = dict(game_env(text, log, "D:/gf", "0", ""))
+    w = "D:\\b\\g\\bench-logs\\s"
+    assert env["RECOMP_HDD_DIR"] == env["RECOMP_SAVE_DIR"] == w + "\\hdd"
+    assert env["RECOMP_PAD_SCRIPT"] == "@D:\\b\\g\\golden-seeds\\fx\\a.pad"
+    assert env["RECOMP_DEBUG"] == (
+        "fb_dump_at=60,pad_script=@D:\\b\\g\\golden-seeds\\fx\\b.pad,pad_record=r.pad"
+    )
+    assert seed_files(text) == (
+        "D:/b/g/golden-seeds/fx/hdd",
+        ["D:/b/g/golden-seeds/fx/a.pad", "D:/b/g/golden-seeds/fx/b.pad"],
+    )
+    # No seed: the run's own fresh hdd, nothing to copy.
+    assert seed_files("RECOMP_HDD_DIR=D:/x RECOMP_PAD_SCRIPT=@D:/p") == ("", [])
+    assert dict(game_env("", log, "D:/gf", "0", ""))["RECOMP_HDD_DIR"] == w + "\\hdd"
+
+
+def test_run_sends_the_seeds_to_run_game(win, monkeypatch):
+    t = win
+    monkeypatch.setenv(
+        "BENCH_ENV",
+        "RECOMP_HDD_DIR=@seed:D:/bench/bench/blinx2/golden-seeds/fx/hdd "
+        "RECOMP_PAD_SCRIPT=@seed:D:/bench/bench/blinx2/golden-seeds/fx/a.pad",
+    )
+    assert run(t, "build") == 0
+    calls(t)
+    monkeypatch.setenv("FAKE_SCRIPTS_RC", "0")
+    assert run(t, "run") == 0
+    p = params(calls(t), "run_game.ps1")
+    assert p["hdd_seed"] == "D:/bench/bench/blinx2/golden-seeds/fx/hdd"
+    assert p["pad_files"] == ["D:/bench/bench/blinx2/golden-seeds/fx/a.pad"]
+    env = dict(p["env"])
+    assert env["RECOMP_HDD_DIR"].endswith("\\bench-logs\\%s\\hdd" % p["stamp"])
+    assert env["RECOMP_SAVE_DIR"] == env["RECOMP_HDD_DIR"]
+
+
+def test_send_seed_by_scp(win, tmp_path, monkeypatch):
+    # A seed tree goes by scp -r, entry by entry, into dst.part, which
+    # replaces dst once whole; its sha256 is written beside it last. A
+    # current one is not sent again; a pad file goes to dst.part too.
+    from types import SimpleNamespace
+
+    from xboxrecomp_cli.bench.hosts import WindowsHost, tree_digest
+
+    seed = tmp_path / "hdd"
+    (seed / "UDATA" / "5345000a").mkdir(parents=True)
+    (seed / "UDATA" / "5345000a" / "save").write_bytes(b"s")
+    (seed / "SOURCE.txt").write_text("x")
+    pad = tmp_path / "a.pad"
+    pad.write_text("f10:a\n")
+    said = []
+    b = SimpleNamespace(cfg=SimpleNamespace(), say=said.append)
+    h = WindowsHost(b, target="pc", base="D:/b")
+    dst = "D:/b/g/golden-seeds/fx/hdd"
+    assert h.send_seed(str(seed), dst) == 0
+    cs = calls(win)
+    assert [c[0] for c in cs] == ["ssh", "scp", "ssh"]
+    check, scp, mark = (c[1] for c in cs)
+    assert check[-1].startswith(
+        "powershell -NoProfile -NonInteractive -Command \"$ErrorActionPreference = 'Stop'; "
+    )
+    assert "Test-Path -LiteralPath $m" in check[-1] and "'%s.sha256'" % dst in check[-1]
+    # A stale part is cleared, and one that will not go stops the send.
+    assert "$t = '%s.part'" % dst in check[-1]
+    assert "Remove-Item -Recurse -Force -LiteralPath $t }; " in check[-1]
+    assert "if (Test-Path -LiteralPath $t) { exit 4 }" in check[-1]
+    assert "New-Item -ItemType Directory -Force -Path '%s.part'" % dst in check[-1]
+    assert "-r" in scp and scp[-1] == "pc:%s.part/" % dst
+    assert scp[-3:-1] == [str(seed / "SOURCE.txt"), str(seed / "UDATA")]
+    assert mark[-1].startswith(
+        "powershell -NoProfile -NonInteractive -Command \"$ErrorActionPreference = 'Stop'; "
+    )
+    assert "IsReadOnly = $false" in mark[-1]
+    # The old copy goes first and must be gone; the part takes its place;
+    # the marker comes last.
+    place = mark[-1]
+    assert (
+        place.index("Remove-Item -Recurse -Force -LiteralPath $d")
+        < place.index("if (Test-Path -LiteralPath $d) { exit 4 }")
+        < place.index("Move-Item -LiteralPath $t -Destination $d")
+        < place.index("Set-Content")
+    )
+    assert place.endswith("-LiteralPath $m '%s'\"" % tree_digest(str(seed)))
+    # The host answers 0: its copy is current, nothing goes.
+    monkeypatch.setenv("FAKE_SCRIPTS_RC", "0")
+    assert h.send_seed(str(seed), dst) == 0
+    assert [c[0] for c in calls(win)] == ["ssh"] and "is current" in said[-1]
+    monkeypatch.setenv("FAKE_SCRIPTS_RC", "3")
+    assert h.send_seed(str(pad), "D:/b/g/golden-seeds/fx/a.pad") == 0
+    check, scp, _ = (c[1] for c in calls(win))
+    assert "New-Item -ItemType Directory -Force -Path 'D:/b/g/golden-seeds/fx'" in check[-1]
+    assert "-r" not in scp and scp[-2:] == [str(pad), "pc:D:/b/g/golden-seeds/fx/a.pad.part"]
+    # A changed seed has another digest.
+    (seed / "SOURCE.txt").write_text("y")
+    assert tree_digest(str(seed)) != mark[-1].rsplit("'", 2)[1] != ""
+
+
+def test_send_seed_failures(win, tmp_path, monkeypatch):
+    # Each failing step fails the send with its code, and no later step
+    # runs: the marker is written only once the new copy is in place.
+    from types import SimpleNamespace
+
+    from xboxrecomp_cli.bench.hosts import WindowsHost
+
+    seed = tmp_path / "hdd"
+    (seed / "UDATA").mkdir(parents=True)
+    (seed / "UDATA" / "save").write_bytes(b"s")
+    h = WindowsHost(
+        SimpleNamespace(cfg=SimpleNamespace(), say=lambda m: None), target="pc", base="D:/b"
+    )
+    dst = "D:/b/g/golden-seeds/fx/hdd"
+
+    def steps():
+        return [c[0] for c in calls(win)]
+
+    # The check: a stale dst.part that will not go (4), or a delete that
+    # throws under Stop (1).
+    for rc in (4, 1):
+        monkeypatch.setenv("FAKE_SCRIPTS_RC", str(rc))
+        assert h.send_seed(str(seed), dst) == rc
+        assert steps() == ["ssh"]
+    monkeypatch.setenv("FAKE_SCRIPTS_RC", "3")
+    # scp.
+    monkeypatch.setenv("FAKE_SCP_RC", "1")
+    assert h.send_seed(str(seed), dst) == 1
+    assert steps() == ["ssh", "scp"]
+    pad = tmp_path / "a.pad"
+    pad.write_text("f10:a\n")
+    assert h.send_seed(str(pad), dst + ".pad") == 1
+    assert steps() == ["ssh", "scp"]
+    monkeypatch.delenv("FAKE_SCP_RC")
+    # Placing: the old dst will not go (4), or the move or the marker
+    # write throws (1).
+    for rc in (4, 1):
+        monkeypatch.setenv("FAKE_SEED_PLACE_RC", str(rc))
+        assert h.send_seed(str(seed), dst) == rc
+        assert steps() == ["ssh", "scp", "ssh"]
+
+
+def test_run_game_ps1_copies_the_hdd_seed():
+    ps = (BENCH_PKG / "host" / "windows" / "run_game.ps1").read_text(encoding="utf-8")
+    block = ps[ps.index("if ($p.hdd_seed) {") :]
+    block = block[: block.index("$envLine =")]
+    # Checked like run_game.sh's: a directory with a UDATA\.
+    assert "-PathType Container" in block and "'UDATA'" in block
+    assert "Copy-Item -Recurse -Force -Destination $seeded" in block
+    assert "$_.IsReadOnly = $false" in block
+    assert "foreach ($f in @($p.pad_files" in block and "-PathType Leaf" in block
+    # Under the lock, after the run's log dir exists; gone however it ends.
+    assert ps.index('"$log\\frames"') < ps.index("if ($p.hdd_seed) {")
+    fin = ps[ps.rindex("} finally {") :]
+    assert "Remove-Item -Recurse -Force -LiteralPath $seeded" in fin
+    # A copy the cleanup could not remove is reported, not dropped.
+    left = fin[fin.index("Remove-Item -Recurse -Force -LiteralPath $seeded") :]
+    assert left.index("if (Test-Path -LiteralPath $seeded) {") < left.index('"$log\\warnings.txt"')
+    assert ps.index("$seeded = $null") < ps.index("try {\n    # The exe this command shipped")

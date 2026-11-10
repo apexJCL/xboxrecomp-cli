@@ -78,13 +78,9 @@ def script_digest():
     return h.hexdigest()[:16]
 
 
-def game_env(env_text, log_dir, game_files, frames, timeout, cache_dir=None):
-    """[(key, value)] the game starts with: the raw GAME_ENV text split as
-    run_game.sh's bash splits it, the list keys joined, @run resolved to
-    this run's log dir and the bench's own keys added, every path in the
-    game's spelling. RECOMP_WINDOW_QUIT_AFTER makes the game end itself at
-    the limit (no SIGINT on Windows); the controller's kill is only the
-    backstop. cache_dir: the base's shader cache (RECOMP_DXBC_CACHE)."""
+def env_words(env_text):
+    """({key: value}, {list key: [values]}) of the raw GAME_ENV text, split
+    as run_game.sh's bash splits it; a later key wins, a list key adds."""
     try:
         words = shlex.split(env_text)
     except ValueError:
@@ -98,9 +94,59 @@ def game_env(env_text, log_dir, game_files, frames, timeout, cache_dir=None):
             lists[k].append(v)
         else:
             out[k] = v
+    return out, lists
+
+
+# bench golden's host paths (golden.ship_seeds): RECOMP_HDD_DIR=@seed:DIR,
+# an hdd tree run_game.ps1 copies into the run, and a pad script file,
+# RECOMP_PAD_SCRIPT=@seed:FILE or RECOMP_DEBUG's pad_script=@seed:FILE,
+# which the game reads where it is.
+SEED = "@seed:"
+PAD_KEY = "pad_script=" + SEED
+
+
+def seed_files(env_text):
+    """(hdd seed dir or "", [pad script files]) the env names by @seed:,
+    for run_game.ps1 to copy and check."""
+    out, lists = env_words(env_text)
+    hdd = out.get("RECOMP_HDD_DIR", "")
+    pads = []
+    if out.get("RECOMP_PAD_SCRIPT", "").startswith(SEED):
+        pads.append(out["RECOMP_PAD_SCRIPT"][len(SEED) :])
+    for v in lists["RECOMP_DEBUG"]:
+        pads += [x[len(PAD_KEY) :] for x in v.split(",") if x.startswith(PAD_KEY)]
+    return (hdd[len(SEED) :] if hdd.startswith(SEED) else ""), pads
+
+
+def seed_pad(item):
+    """One RECOMP_DEBUG list item with pad_script=@seed:FILE as the @file
+    the runtime opens (a drive path; run_game.sh's is Wine's Z:)."""
+    return ",".join(
+        "pad_script=@" + win_path(x[len(PAD_KEY) :]) if x.startswith(PAD_KEY) else x
+        for x in item.split(",")
+    )
+
+
+def game_env(env_text, log_dir, game_files, frames, timeout, cache_dir=None):
+    """[(key, value)] the game starts with: the raw GAME_ENV text split as
+    run_game.sh's bash splits it, the list keys joined, @run and @seed:
+    resolved to this run's log dir and the shipped seeds and the bench's
+    own keys added, every path in the game's spelling.
+    RECOMP_WINDOW_QUIT_AFTER makes the game end itself at the limit (no
+    SIGINT on Windows); the controller's kill is only the backstop.
+    cache_dir: the base's shader cache (RECOMP_DXBC_CACHE)."""
+    out, lists = env_words(env_text)
     log = win_path(log_dir)
     if out.get("RECOMP_SAVE_DIR") == "@run":
         out["RECOMP_SAVE_DIR"] = log + "\\save"
+    # An hdd seed: run_game.ps1 copies it to the run's hdd\, the disk and
+    # the save dir both, over any save dir set (as run_game.sh does): a
+    # save dir of the run's own would boot on an empty save.
+    if out.get("RECOMP_HDD_DIR", "").startswith(SEED):
+        out["RECOMP_HDD_DIR"] = out["RECOMP_SAVE_DIR"] = log + "\\hdd"
+    if out.get("RECOMP_PAD_SCRIPT", "").startswith(SEED):
+        out["RECOMP_PAD_SCRIPT"] = "@" + win_path(out["RECOMP_PAD_SCRIPT"][len(SEED) :])
+    lists["RECOMP_DEBUG"] = [seed_pad(v) for v in lists["RECOMP_DEBUG"]]
     if out.get("RECOMP_FB_DUMP") == "@run":
         del out["RECOMP_FB_DUMP"]
         lists["RECOMP_DEBUG"].append("fb_dump=%s\\frames\\f" % log)
@@ -124,6 +170,27 @@ def game_env(env_text, log_dir, game_files, frames, timeout, cache_dir=None):
     if timeout:
         out["RECOMP_WINDOW_QUIT_AFTER"] = str(timeout)
     return sorted(out.items())
+
+
+def tree_digest(path):
+    """sha256 over a file's bytes, or a directory's relative names and
+    file bytes in walk order (sorted): what send_seed compares."""
+    h = hashlib.sha256()
+    if os.path.isfile(path):
+        with open(path, "rb") as f:
+            for chunk in iter(lambda: f.read(1 << 20), b""):
+                h.update(chunk)
+        return h.hexdigest()
+    for d, dirs, files in os.walk(path):
+        dirs.sort()
+        rel = os.path.relpath(d, path).replace(os.sep, "/")
+        h.update(b"d\0" + rel.encode() + b"\0")
+        for n in sorted(files):
+            h.update(b"f\0" + n.encode() + b"\0")
+            with open(os.path.join(d, n), "rb") as f:
+                for chunk in iter(lambda f=f: f.read(1 << 20), b""):
+                    h.update(chunk)
+    return h.hexdigest()
 
 
 def sftp_batch(pairs):
@@ -172,17 +239,15 @@ class WindowsHost:
             'powershell -NoProfile -NonInteractive -Command "%s"' % command, capture=capture
         )
 
-    def scp(self, files, dest_dir):
+    def scp(self, files, dest_dir, recursive=False):
+        return self._run(self._scp_argv(files, "%s:%s/" % (self.target, dest_dir), recursive))[0]
+
+    def _scp_argv(self, files, target, recursive=False):
         s = shutil.which("scp")
         if not s:
             raise BenchError("no scp on PATH; install the OpenSSH client")
-        argv = (
-            [s, "-q", "-o", "BatchMode=yes"]
-            + KEEPALIVE
-            + list(files)
-            + ["%s:%s/" % (self.target, dest_dir)]
-        )
-        return self._run(argv)[0]
+        r = ["-r"] if recursive else []
+        return [s, "-q"] + r + ["-o", "BatchMode=yes"] + KEEPALIVE + list(files) + [target]
 
     def sftp(self, batch):
         s = shutil.which("sftp")
@@ -196,6 +261,63 @@ class WindowsHost:
         finally:
             os.remove(f.name)
         return r.returncode, r.stderr.decode(errors="replace")
+
+    def send_seed(self, src, dst):
+        """bench golden's hdd seed (a directory) or pad script (a file) at
+        src made dst on the host, by scp: rsync's role on a POSIX host.
+        dst's sha256 (tree_digest) sits beside it in dst.sha256, written
+        last, so an unchanged seed is not sent again and a half-sent one
+        is sent whole. The seed goes to dst.part first and replaces dst
+        only once it is whole: a delete that fails (a handle held by
+        Defender, the indexer or a game) stops the send, never leaving
+        old files under a new marker. ReadOnly is cleared on what arrived:
+        the fixture is kept read-only here, and the next replace or
+        cleanup would fail on it. Returns 0, or the first failing step's
+        exit code (4: an old copy could not be removed)."""
+        digest = tree_digest(src)
+        marker = dst + ".sha256"
+        part = dst + ".part"
+        is_dir = os.path.isdir(src)
+        rc, _ = self.powershell(
+            "$ErrorActionPreference = 'Stop'; $m = %s; $d = %s; $t = %s; "
+            "if ((Test-Path -LiteralPath $d) -and (Test-Path -LiteralPath $m) -and "
+            "(Get-Content -Raw -LiteralPath $m).Trim() -eq %s) { exit 0 }; "
+            "if (Test-Path -LiteralPath $m) { Remove-Item -Force -LiteralPath $m }; "
+            "if (Test-Path -LiteralPath $t) { Remove-Item -Recurse -Force -LiteralPath $t }; "
+            "if (Test-Path -LiteralPath $t) { exit 4 }; "
+            "New-Item -ItemType Directory -Force -Path %s | Out-Null; exit 3"
+            % (
+                ps_quote(marker),
+                ps_quote(dst),
+                ps_quote(part),
+                ps_quote(digest),
+                ps_quote(part if is_dir else posixpath.dirname(dst)),
+            )
+        )
+        if rc == 0:
+            self.b.say("golden: %s:%s is current" % (self.target, dst))
+            return 0
+        if rc != 3:
+            return rc or 1
+        if is_dir:
+            # Each entry, not src itself: scp -r of a directory into an
+            # existing one nests it.
+            names = sorted(os.listdir(src))
+            if names and self.scp([os.path.join(src, n) for n in names], part, recursive=True):
+                return 1
+        elif self._run(self._scp_argv([src], "%s:%s" % (self.target, part)))[0]:
+            return 1
+        rc, _ = self.powershell(
+            "$ErrorActionPreference = 'Stop'; $m = %s; $d = %s; $t = %s; "
+            "Get-ChildItem -Recurse -Force -File -LiteralPath $t | "
+            "Where-Object { $_.IsReadOnly } | ForEach-Object { $_.IsReadOnly = $false }; "
+            "if (Test-Path -LiteralPath $d) { Remove-Item -Recurse -Force -LiteralPath $d }; "
+            "if (Test-Path -LiteralPath $d) { exit 4 }; "
+            "Move-Item -LiteralPath $t -Destination $d; "
+            "Set-Content -Encoding ASCII -LiteralPath $m %s"
+            % (ps_quote(marker), ps_quote(dst), ps_quote(part), ps_quote(digest))
+        )
+        return rc
 
     # host scripts
     def scripts(self):
@@ -307,6 +429,7 @@ class WindowsHost:
         c = self.c
         log = "%s/bench-logs/%s" % (c.remote_game, stamp)
         exe = c.game.m["build"]["exe"] + ".exe"
+        hdd, pads = seed_files(env_text)
         params = {
             "stamp": stamp,
             "run_dir": c.remote_game,
@@ -325,6 +448,8 @@ class WindowsHost:
                     cache_dir=c.base + "/shader-cache",
                 )
             ],
+            "hdd_seed": hdd,
+            "pad_files": pads,
             "args": list(game_args),
             "timeout": int(timeout) if timeout else 0,
             "lock": c["BENCH_LOCK"],

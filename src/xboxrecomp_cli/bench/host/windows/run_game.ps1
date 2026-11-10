@@ -3,9 +3,10 @@
 # run's log dir what check_run_end reads: run-info.txt (limit:, flips:,
 # busy:), exit-code (124 once the run reached its limit) and survived.
 # Params (JSON): stamp, run_dir, log, exe_rel, provenance, game_files,
-# env ([key, value], resolved by the controller), args, timeout (s, 0 =
-# none), lock, lock_held, kill_game, expect_sha, owner (the lock's text),
-# launch (launch.ps1's path).
+# env ([key, value], resolved by the controller), hdd_seed (bench golden's
+# shipped hdd tree, or empty), pad_files (its shipped pad scripts), args,
+# timeout (s, 0 = none), lock, lock_held, kill_game, expect_sha, owner (the
+# lock's text), launch (launch.ps1's path).
 # Exits 0 once the game ran (its own result is in exit-code), 75 when the
 # lock stayed held for an hour, 76 when the exe is not the shipped one,
 # 77 when the lock cannot be created at all (access denied), anything
@@ -126,6 +127,7 @@ if ($p.lock_held) {
 }
 
 $task = "xbr-bench-$($p.stamp)"
+$seeded = $null
 # Another xbr-bench task was left by a run killed before its finally, or
 # belongs to a live run holding another lock (an explicit BENCH_LOCK, or
 # a CLI from before the shared default, where this cleanup once ended
@@ -186,6 +188,25 @@ try {
         $games | Stop-Process -Force
         "bench: ended a game outside the bench: $name pid $($games.Id -join ', ')" | Tee-Object -Append -FilePath "$log\warnings.txt" | Write-Host
         Start-Sleep -Seconds 2
+    }
+    # RECOMP_HDD_DIR=@seed:DIR (bench golden ships DIR, a game's hdd tree
+    # with its save, under the base's golden-seeds/): a copy in this run's
+    # hdd\ is its disk and save dir (env already names it), so every run
+    # boots on the same save and nothing writes to the seed. The copy goes
+    # when this script ends, however it ends, as run_game.sh's does.
+    if ($p.hdd_seed) {
+        if (-not (Test-Path -LiteralPath $p.hdd_seed -PathType Container)) { Write-Host "bench: no hdd seed $($p.hdd_seed) -- bench golden ships it"; exit 1 }
+        if (-not (Test-Path -LiteralPath (Join-Path $p.hdd_seed 'UDATA') -PathType Container)) { Write-Host "bench: hdd seed $($p.hdd_seed) has no UDATA\"; exit 1 }
+        $seeded = "$log\hdd"
+        New-Item -ItemType Directory -Force -Path $seeded | Out-Null
+        Get-ChildItem -Force -LiteralPath $p.hdd_seed | Copy-Item -Recurse -Force -Destination $seeded
+        # The game writes its save here.
+        Get-ChildItem -Recurse -Force -File -LiteralPath $seeded | Where-Object { $_.IsReadOnly } | ForEach-Object { $_.IsReadOnly = $false }
+    }
+    # RECOMP_PAD_SCRIPT=@seed:FILE and pad_script=@seed:FILE: the game reads
+    # the shipped file where it is (env names it as @FILE); only checked.
+    foreach ($f in @($p.pad_files | Where-Object { $_ })) {
+        if (-not (Test-Path -LiteralPath $f -PathType Leaf)) { Write-Host "bench: no pad script $f -- bench golden ships it"; exit 1 }
     }
     $envLine = ($p.env | ForEach-Object { "$($_[0])=$($_[1])" }) -join ' '
     $limit = if ($p.timeout) { "$($p.timeout) s (the game quits itself; kill at +30 s)" } else { 'none' }
@@ -287,6 +308,13 @@ try {
     # A run that failed to start leaves no task behind to start it late.
     Stop-ScheduledTask -TaskName $task -ErrorAction SilentlyContinue
     Unregister-ScheduledTask -TaskName $task -Confirm:$false -ErrorAction SilentlyContinue
+    if ($seeded -and (Test-Path -LiteralPath $seeded)) {
+        Remove-Item -Recurse -Force -LiteralPath $seeded -ErrorAction SilentlyContinue
+        # A game that outlived the kill still holds it; only this run's copy.
+        if (Test-Path -LiteralPath $seeded) {
+            "bench: could not remove the run's hdd seed copy $seeded" | Tee-Object -Append -FilePath "$log\warnings.txt" | Write-Host
+        }
+    }
     if ($lockStream -and "$(Get-Content -Raw -LiteralPath $p.lock -ErrorAction SilentlyContinue)".Trim() -eq $mine) {
         Remove-Item -LiteralPath $p.lock
     }

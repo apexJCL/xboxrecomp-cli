@@ -53,7 +53,9 @@ def ship_seeds(b, rows):
     saves. A pad script file (RECOMP_DEBUG's pad_script=@PATH or
     RECOMP_PAD_SCRIPT=@PATH, PATH under the game root) goes the same way, to
     golden-seeds/PATH, and the row names it @seed:<host path>, which
-    run_game.sh hands Wine as a Z: path. Returns the rows."""
+    run_game.sh hands Wine as a Z: path. A Windows host (cmd.exe, no rsync
+    or bash) gets both by scp instead (WindowsHost.send_seed), and its
+    run_game.ps1 makes the run's copy. Returns the rows."""
     from ..golden import HDD_SEED, SeedError, pad_file, pad_seed, seed_dir
 
     c = b.cfg
@@ -75,7 +77,10 @@ def ship_seeds(b, rows):
                 if dst not in sent:
                     b.step("golden: pad script %s -> %s:%s" % (pad, c.host, dst))
                     parent = host_path(dst.rsplit("/", 1)[0])
-                    if (
+                    if c.windows:
+                        if b.host.send_seed(src, dst) != 0:
+                            raise BenchError("golden: shipping the pad script %s failed" % pad)
+                    elif (
                         rsync(
                             "-a",
                             "--chmod=Fu+w",
@@ -110,7 +115,10 @@ def ship_seeds(b, rows):
                 # the host, where the next --delete of a changed seed, or a
                 # cleanup, then fails on its read-only directories.
                 parent = host_path(dst.rsplit("/", 1)[0])
-                if (
+                if c.windows:
+                    if b.host.send_seed(src, dst) != 0:
+                        raise BenchError("golden: shipping the hdd seed %s failed" % seed)
+                elif (
                     rsync(
                         "-aS",
                         "--delete",

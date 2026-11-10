@@ -100,6 +100,12 @@ a release by its tag in `game.toml`'s `[cli]` table.
   window ran without the clamp, and the cache could hand back the other
   render. The preview still pads without the `seams` aprons, so next to a
   seamed edge it can differ from the build.
+- `bench golden` on a native Windows host (`BENCH_HOST_OS=windows`): the
+  hdd seeds and pad script files now go by scp, sent again only when
+  their sha256 changes, and `run_game.ps1` boots each run on its own copy
+  of the seed and resolves `@seed:` pad scripts. Before, they went by
+  rsync with a POSIX shell command, which cmd.exe refused, so a golden
+  with a seed could not run there.
 
 ## [0.22.0] - 2026-11-07
 

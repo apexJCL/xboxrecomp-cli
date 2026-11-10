@@ -255,6 +255,7 @@ def test_golden_ship_seeds(tmp_path, monkeypatch):
         game=SimpleNamespace(root=str(tmp_path), game_files=str(tmp_path / "game_files")),
         base="~/g-bench/skates",
         host="deck",
+        windows=False,
     )
     b = SimpleNamespace(cfg=cfg, step=lambda m: None)
     rows = [
@@ -302,6 +303,7 @@ def test_golden_ship_pad_scripts(tmp_path, monkeypatch):
         game=SimpleNamespace(root=str(tmp_path), game_files=str(tmp_path / "game_files")),
         base="~/g-bench/skates",
         host="deck",
+        windows=False,
     )
     b = SimpleNamespace(cfg=cfg, step=lambda m: None)
     rows = [
@@ -328,6 +330,49 @@ def test_golden_ship_pad_scripts(tmp_path, monkeypatch):
         else:
             raise AssertionError("pad %r was not refused" % pad)
     assert len(calls) == 1
+
+
+def test_golden_ship_seeds_to_a_windows_host(tmp_path, monkeypatch):
+    # A Windows host (cmd.exe: no rsync, no bash) gets each seed and pad
+    # file once through its scp sender, never rsync; the rows name them
+    # under its drive-path base, which run_game.ps1 resolves.
+    from types import SimpleNamespace
+
+    (tmp_path / "fx" / "hdd" / "UDATA").mkdir(parents=True)
+    (tmp_path / "fx" / "route.pad").write_text("f10:a\n")
+    monkeypatch.setattr(bg, "rsync", lambda *a: 1 / 0)
+    sent = []
+    rc = [0]
+    host = SimpleNamespace(send_seed=lambda src, dst: sent.append((src, dst)) or rc[0])
+    cfg = SimpleNamespace(
+        game=SimpleNamespace(root=str(tmp_path), game_files=str(tmp_path / "game_files")),
+        base="D:/xbr/g/skates",
+        host="pc",
+        windows=True,
+    )
+    b = SimpleNamespace(cfg=cfg, step=lambda m: None, host=host)
+    rows = [
+        "a\t60\t0\tRECOMP_HDD_DIR=@seed:fx/hdd RECOMP_PAD_SCRIPT=@fx/route.pad",
+        "b\t60\t0\tRECOMP_HDD_DIR=@seed:fx/hdd/ RECOMP_DEBUG=pad_script=@fx/route.pad",
+    ]
+    out = bg.ship_seeds(b, rows)
+    d = "D:/xbr/g/skates/golden-seeds/fx/"
+    assert out == [
+        "a\t60\t0\tRECOMP_HDD_DIR=@seed:%shdd RECOMP_PAD_SCRIPT=@seed:%sroute.pad" % (d, d),
+        "b\t60\t0\tRECOMP_HDD_DIR=@seed:%shdd RECOMP_DEBUG=pad_script=@seed:%sroute.pad" % (d, d),
+    ]
+    assert sent == [
+        (str(tmp_path / "fx" / "hdd"), d + "hdd"),
+        (str(tmp_path / "fx" / "route.pad"), d + "route.pad"),
+    ]
+    rc[0] = 1
+    for row in ("c\t1\t0\tRECOMP_HDD_DIR=@seed:fx/hdd", "c\t1\t0\tRECOMP_PAD_SCRIPT=@fx/route.pad"):
+        try:
+            bg.ship_seeds(b, [row])
+        except bg.BenchError as e:
+            assert "shipping the" in str(e)
+        else:
+            raise AssertionError("a failed send was not refused: %r" % row)
 
 
 def pad_block():
