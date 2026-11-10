@@ -35,6 +35,7 @@ from xboxrecomp_cli import (
     xbe,
 )
 from xboxrecomp_cli.host import CliError
+from xboxrecomp_cli.package import plib
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 CLI = "1" * 40
@@ -98,10 +99,13 @@ def tk(d, monkeypatch):
 @pytest.fixture
 def game(monkeypatch):
     """The current game is restored after each test (new makes the
-    scaffold current)."""
+    scaffold current), and package/lib's values with it: a command that
+    reaches plib() (an import records its key) configures lib from the
+    scaffold, and later tests would render its names."""
     saved = manifest.current()
     yield
     manifest.use(saved)
+    plib()
 
 
 def new(*args):
