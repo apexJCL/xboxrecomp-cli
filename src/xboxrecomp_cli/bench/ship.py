@@ -210,6 +210,11 @@ def build_local(b, cmake_args=(), stale_ok=False, command="bench build", lineage
     extra = ()
     with driving(c):
         try:
+            # Judged here for both legs: the build host builds the toolkit
+            # sent from here, and its own build has no game.toml pin mark.
+            from .. import toolkit
+
+            toolkit.require_pin()
             if c.build_host:
                 from . import buildhost
 

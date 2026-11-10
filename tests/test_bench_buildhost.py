@@ -689,3 +689,60 @@ def test_pull_carries_shaders_and_drops_stale_ones(bh, monkeypatch):
         f.write("old\n")
     assert run(t, "buildhost", "build") == 0
     assert ship_mod.tree_names(os.path.join(d, "shaders")) == ["crt.slangp", "crt/a.slang"]
+
+
+def _off_pin_clone(t, monkeypatch):
+    """The tree's toolkit as the game's own clone (external/xboxrecomp,
+    marked) at a commit that is not game.toml's pin; XBOXRECOMP_DIR names
+    it, as bench's own resolution does."""
+    ext = os.path.join(t["cat"], "external", "xboxrecomp")
+    os.makedirs(os.path.dirname(ext))
+    os.symlink(t["tk"], ext)
+    with open(os.path.join(t["tk"], ".xbr-pin"), "w", encoding="utf-8") as f:
+        f.write("0" * 40 + "\n")
+    monkeypatch.setenv("XBOXRECOMP_DIR", ext)
+    return ext
+
+
+@pytest.mark.parametrize("leg", ["build host", "local", "box"])
+def test_bench_build_refuses_a_toolkit_clone_off_its_pin(bh, monkeypatch, capsys, leg):
+    # SSX 3's post-merge integrate built a clone two releases behind its pin
+    # and the Deck golden failed as if the change under test had broken it.
+    # BENCH_BUILD=host (box) builds the synced toolkit with build.sh.
+    t = bh
+    if leg != "build host":
+        for k in HOST:
+            monkeypatch.delenv(k)
+    if leg == "box":
+        monkeypatch.setenv("BENCH_BUILD", "host")
+        assert not config(t, BENCH_BUILD="host").local_build
+    _off_pin_clone(t, monkeypatch)
+    assert run(t, "build") == 1
+    err = capsys.readouterr().err
+    assert "not game.toml's [toolkit] pin 6d51fa2d2b9e" in err and "setup" in err, err
+    assert t["builds"] == []
+    assert not [k for k, _, _ in calls(t) if k in ("scp", "rsync")]
+
+
+def test_buildhost_run_refuses_a_toolkit_clone_off_its_pin(bh, monkeypatch, capsys):
+    t = bh
+    _off_pin_clone(t, monkeypatch)
+    assert run(t, "buildhost", "run", "package", "windows") == 1
+    assert "buildhost: toolkit: " in capsys.readouterr().err
+    assert not [k for k, _, _ in calls(t) if k == "scp"]
+
+
+def test_integrate_refuses_a_toolkit_clone_off_its_pin_before_the_gen_check(
+    bh, monkeypatch, capsys
+):
+    # The clone off its pin also stales gen/: the pin is named first, so the
+    # fix is setup, not recomp.
+    t = bh
+    g = config(t, **HOST).game
+    with open(g.gen_key, "w", encoding="utf-8") as f:
+        f.write("not a key")
+    _off_pin_clone(t, monkeypatch)
+    assert run(t, "integrate", "--dirty") == 1
+    err = capsys.readouterr().err
+    assert "integrate: toolkit: " in err and "is stale" not in err, err
+    assert not [k for k, _, _ in calls(t) if k in ("scp", "rsync")]

@@ -455,6 +455,16 @@ class Bench:
             exe, sha, _ = ship_mod.build_local(self, args, stale_ok=stale_ok)
             ship_mod.ship(self, exe, sha)
             return 0
+        # The box builds the toolkit synced to it: a clone off its pin is
+        # refused here, before build.sh runs on it.
+        from .. import toolkit
+        from ..host import CliError
+
+        try:
+            with ship_mod.driving(self.cfg):
+                toolkit.require_pin()
+        except CliError as e:
+            raise BenchError("build: %s" % e) from None
         # The box builds the tree it holds and runs no gen/ staleness check,
         # so there is nothing for the flag to lift; it is accepted, not sent.
         self.step("build: %s/build-win" % self.cfg.remote_game)
@@ -804,6 +814,16 @@ class Bench:
                 "project is tested with)" % (c.toolkit, b, policy["toolkit_branch"]),
                 file=sys.stderr,
             )
+        # Before the dirty and gen/ checks: a clone off its pin also stales
+        # gen/, and that message would send the fix to recomp, not setup.
+        from .. import toolkit
+        from ..host import CliError
+
+        try:
+            with ship_mod.driving(c):
+                toolkit.require_pin()
+        except CliError as e:
+            raise BenchError("integrate: %s" % e) from None
         if not dirty:
             if git(c.game_dir, "status", "--porcelain"):
                 raise BenchError("integrate: %s is dirty (--dirty to sync anyway)" % c.game_dir)
@@ -959,9 +979,15 @@ class Bench:
             )
         gen_before = ship_mod.gen_of(c)
         with ship_mod.driving(c):
+            from .. import toolkit
+            from ..host import CliError
+
+            try:
+                toolkit.require_pin()
+            except CliError as e:
+                raise BenchError("buildhost: %s" % e) from None
             if package and not stale_ok:
                 from .. import pipeline
-                from ..host import CliError
 
                 try:
                     pipeline.refuse_stale_gen("--stale-gen-ok")

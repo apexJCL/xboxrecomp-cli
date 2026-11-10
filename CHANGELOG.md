@@ -8,6 +8,17 @@ a release by its tag in `game.toml`'s `[cli]` table.
 ## [Unreleased]
 
 ### Added
+- The toolkit pin check: `build`, every pipeline stage (`analyze`,
+  `recomp`, `all`), `bench build`, `bench integrate` and `bench buildhost`
+  refuse a toolkit clone whose HEAD is not `game.toml`'s `[toolkit]` pin.
+  The message names both commits and the fix (`<game> setup`). Before,
+  only `setup` and `package` moved such a clone, and a build after a game
+  update compiled the new code on the old toolkit with no warning. The
+  check judges only clones this CLI marked (`.xbr-pin`), the same rule as
+  `setup`. `XBOXRECOMP_DIR` naming another toolkit is an override and is
+  not checked; naming the game's own clone (as `bench` does) is checked.
+  A HEAD ahead of the pin is a mismatch. Files changed by hand at the pin
+  are not; `doctor` warns about them, and it names the override.
 - `xbr wt new NAME REPO...`: an agent's worktree set under the workspace's
   wt root, one worktree per repo on its own branch, made with absolute
   paths whatever the cwd. A game repo gets its `game_files`, `third_party`

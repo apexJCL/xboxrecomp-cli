@@ -712,3 +712,142 @@ def test_new_names_an_unreachable_remote_and_a_local_release(d, remote, monkeypa
     how = scaffold.resolve_cli_pin()[2]
     assert how.endswith("(local only: push the tag to %s before the game)" % remote.url), how
     assert scaffold.resolve_cli_pin(offline=True)[2].endswith("release v0.5.0")
+
+
+# ── the pin check before build, generation and bench ─────────────────────
+
+
+def test_require_pin_refuses_a_marked_clone_off_its_pin(d, remote, tag_game, monkeypatch):
+    # A game update moved [toolkit] while the clone stayed behind (SSX 3 built
+    # blinx2-v0.5.0 for a v0.7.0 pin), or someone checked out a commit that is
+    # not even a descendant of the pin (BLiNX 1): both built with no warning.
+    dest = toolkit.clone_toolkit()
+    pin = tag_game.m["toolkit"]
+    assert toolkit.pin_mismatch() == ""
+    toolkit.require_pin()
+    # Behind: the pin moved on.
+    pin.update(tag="", commit=remote.c[2])
+    msg = toolkit.pin_mismatch()
+    assert msg.startswith(
+        "toolkit: %s is at %s, not game.toml's [toolkit] pin %s: run 'some-game setup'"
+        % (dest, remote.c[1][:12], remote.c[2][:12])
+    ), msg
+    with pytest.raises(CliError, match="run 'some-game setup' to check out the pin"):
+        toolkit.require_pin()
+    # Ahead of the pin is a mismatch too: setup would move it back.
+    pin.update(commit=remote.c[0])
+    assert toolkit.pin_mismatch()
+    # A local commit off the pin's line.
+    pin.update(commit=remote.c[1])
+    git("-C", dest, "checkout", "-q", remote.c[0])
+    with open(os.path.join(dest, "tools", "y.py"), "w", encoding="utf-8") as f:
+        f.write("# mine\n")
+    git("-C", dest, "add", "-A")
+    git("-C", dest, "commit", "-q", "-m", "local")
+    assert "is at %s" % git("-C", dest, "rev-parse", "--short=12", "HEAD") in toolkit.pin_mismatch()
+    # At the pin with tracked files changed by hand: HEAD is what is judged,
+    # so no refusal; doctor warns.
+    git("-C", dest, "checkout", "-q", remote.c[1])
+    with open(os.path.join(dest, "tools", "x.py"), "a", encoding="utf-8") as f:
+        f.write("# edited\n")
+    assert toolkit.pin_mismatch() == ""
+    assert toolkit.dirty_warning(dest).startswith("toolkit clone has 1 file(s) changed by hand")
+    git("-C", dest, "checkout", "-q", "--", ".")
+    assert toolkit.dirty_warning(dest) == ""
+    # A clone the old CLI marked (.<slug>-pin only): the hint names that
+    # mark, the one there is to delete.
+    pin.update(tag="", commit=remote.c[2])
+    os.replace(os.path.join(dest, toolkit.PIN_MARK), os.path.join(dest, toolkit.legacy_pin_mark()))
+    msg = toolkit.pin_mismatch()
+    assert msg.endswith(
+        "delete %s to keep this clone as your own checkout)"
+        % os.path.join(dest, toolkit.legacy_pin_mark())
+    ), msg
+    os.replace(os.path.join(dest, toolkit.legacy_pin_mark()), os.path.join(dest, toolkit.PIN_MARK))
+    assert toolkit.pin_mismatch().endswith(
+        "delete %s to keep this clone as your own checkout)" % os.path.join(dest, toolkit.PIN_MARK)
+    )
+    pin.update(commit=remote.c[1])
+    # A tag pin that cannot be told offline (not in the clone's tags) passes.
+    pin.update(tag="blinx2-v9.0.0", commit="")
+    assert toolkit.pin_mismatch() == ""
+
+
+def test_require_pin_skips_overrides_and_own_checkouts(d, remote, tag_game, monkeypatch):
+    dest = toolkit.clone_toolkit()
+    pin = tag_game.m["toolkit"]
+    pin.update(tag="", commit=remote.c[2])
+    assert toolkit.pin_mismatch()
+    # XBOXRECOMP_DIR naming another toolkit (a toolkit worktree, build-all's
+    # TOOLKIT, its tk-<sha8> trees) is an override: never judged, even off
+    # the pin and marked.
+    other = clone(remote, os.path.join(d, "other"), remote.c[0])
+    with open(os.path.join(other, toolkit.PIN_MARK), "w", encoding="utf-8") as f:
+        f.write(remote.c[0] + "\n")
+    monkeypatch.setenv("XBOXRECOMP_DIR", other)
+    assert toolkit.overridden()
+    assert toolkit.pin_mismatch() == ""
+    toolkit.require_pin()
+    # XBOXRECOMP_DIR naming the game's own clone (bench sets it to the
+    # toolkit it resolved): still judged, through a symlink or a trailing /.
+    monkeypatch.setenv("XBOXRECOMP_DIR", dest + os.sep)
+    assert not toolkit.overridden()
+    assert toolkit.pin_mismatch()
+    link = os.path.join(d, "tk-link")
+    os.symlink(dest, link)
+    monkeypatch.setenv("XBOXRECOMP_DIR", link)
+    assert not toolkit.overridden()
+    assert toolkit.pin_mismatch()
+    monkeypatch.delenv("XBOXRECOMP_DIR")
+    # A developer's own checkout (no mark) is never refused.
+    os.remove(os.path.join(dest, toolkit.PIN_MARK))
+    assert toolkit.pin_mismatch() == ""
+
+
+def test_generation_and_build_refuse_before_touching_anything(d, remote, tag_game, monkeypatch):
+    from xboxrecomp_cli import build as build_mod
+    from xboxrecomp_cli import pipeline
+
+    toolkit.clone_toolkit()
+    tag_game.m["toolkit"].update(tag="", commit=remote.c[2])
+    g = tag_game
+    os.makedirs(os.path.dirname(g.gen_key), exist_ok=True)
+    with open(g.gen_key, "w", encoding="utf-8") as f:
+        f.write("{}\n")
+    # Every stage starts with begin_stage: the key and gen/ stay as they were.
+    with pytest.raises(CliError, match="not game.toml's \\[toolkit\\] pin"):
+        pipeline.stage_recomp()
+    assert os.path.isfile(g.gen_key)
+    assert not os.path.exists(g.regen_marker)
+    # build: before the gen/ check, whose "stale" would hide the cause.
+    os.makedirs(g.gen, exist_ok=True)
+    open(os.path.join(g.gen, "recomp_funcs.h"), "w", encoding="utf-8").close()
+
+    def no_gen_check(*a, **kw):
+        raise AssertionError("the gen/ check ran first")
+
+    monkeypatch.setattr(pipeline, "refuse_stale_gen", no_gen_check)
+    with pytest.raises(CliError, match="run 'some-game setup' to check out the pin"):
+        build_mod.build(build_mod.default_build_target())
+
+
+def test_doctor_names_the_mismatch_and_the_override(d, remote, tag_game, monkeypatch):
+    from xboxrecomp_cli import doctor
+
+    toolkit.clone_toolkit()
+    tag_game.m["toolkit"].update(tag="", commit=remote.c[2])
+    monkeypatch.setattr(cli_dir, "doctor_line", lambda: "cli:        test")
+    monkeypatch.setattr(cli_dir, "drift_warning", lambda: "")
+    doctor.doctor_report()
+    want = (
+        "toolkit not at the pin %s: HEAD is %s, so build, analyze, recomp and bench refuse it"
+        % (
+            remote.c[2][:12],
+            remote.c[1][:12],
+        )
+    )
+    assert any(p.startswith(want) for p in doctor.PROBLEMS), doctor.PROBLEMS
+    monkeypatch.setenv("XBOXRECOMP_DIR", clone(remote, os.path.join(d, "other")))
+    lines = doctor.doctor_report()[0]
+    assert "            XBOXRECOMP_DIR: not checked against the [toolkit] pin" in lines, lines
+    assert not any(p.startswith("toolkit not at the pin") for p in doctor.PROBLEMS)

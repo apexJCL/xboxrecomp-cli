@@ -302,6 +302,9 @@ def build(
     command and lineage go into its build-record.json (benchdb, D7)."""
     g = host.g()
     check_build_target(target)
+    # Before the gen/ checks: an old toolkit also stales gen/, and "gen/ is
+    # stale" (or missing) would hide the cause and its fix (setup, not recomp).
+    toolkit.require_pin()
     host.require(os.path.join(g.gen, "recomp_funcs.h"), "recomp")
     if not stale_ok:
         pipeline.refuse_stale_gen("--stale-gen-ok")

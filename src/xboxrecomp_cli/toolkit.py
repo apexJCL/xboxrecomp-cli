@@ -294,6 +294,84 @@ def off_pin(d, pin):
     return gitpin.describe(pin)
 
 
+def overridden(env=None):
+    """Whether XBOXRECOMP_DIR names a toolkit other than the game's own
+    (external/xboxrecomp, else ../xboxrecomp): a toolkit picked on purpose
+    (a toolkit worktree, build-all's TOOLKIT), which no pin check judges.
+    bench sets XBOXRECOMP_DIR to the toolkit it resolved, often the game's
+    own clone: that one is still checked."""
+    env = os.environ if env is None else env
+    d = env.get("XBOXRECOMP_DIR")
+    if not d:
+        return False
+
+    def norm(p):
+        return os.path.normcase(os.path.realpath(p))
+
+    return norm(d) != norm(toolkit_dir({}))
+
+
+def pin_mismatch(env=None):
+    """The refusal text when the toolkit a build, a generation or a bench
+    would use is a clone this CLI made (marked) whose HEAD is not
+    game.toml's [toolkit] pin, else ''. A pin moved by a game update leaves
+    the clone where setup put it, and the game's new code then builds on
+    the old toolkit with no warning. HEAD alone is judged: uncommitted
+    edits in the clone are not a mismatch (the generation key hashes the
+    ones gen/ depends on), and a HEAD ahead of the pin is one, as setup
+    would move it back. A developer's own checkout (no mark), a toolkit
+    named by XBOXRECOMP_DIR (overridden) and a tag pin that cannot be told
+    offline are never refused."""
+    if overridden(env):
+        return ""
+    tk = toolkit_dir(env)
+    pin = host.g().m["toolkit"]
+    if not off_pin(tk, pin):
+        return ""
+    head = host.git_head(tk) or "?"
+    want = gitpin.expected(tk, pin)
+    # A clone the old CLI made carries .<slug>-pin until setup renames it:
+    # name the mark that is there, or deleting it would keep the refusal.
+    mark = PIN_MARK
+    if not host.read_text(os.path.join(tk, PIN_MARK)):
+        mark = legacy_pin_mark()
+    return (
+        "toolkit: %s is at %s, not game.toml's [toolkit] pin %s: run '%s setup' to check out "
+        "the pin. To build on another toolkit on purpose, point XBOXRECOMP_DIR at it (or "
+        "delete %s to keep this clone as your own checkout)"
+        % (
+            tk,
+            head[:12],
+            gitpin.describe({"tag": pin.get("tag", ""), "commit": want}),
+            host.prog(),
+            os.path.join(tk, mark),
+        )
+    )
+
+
+def require_pin(env=None):
+    """build, analyze, recomp and bench refuse a clone off its pin."""
+    msg = pin_mismatch(env)
+    if msg:
+        raise CliError(msg)
+
+
+def dirty_warning(d):
+    """doctor's note when a marked clone has tracked files changed by hand
+    (not a mismatch: HEAD is what the pin check judges), else ''."""
+    if not any(host.read_text(os.path.join(d, m)) for m in (PIN_MARK, legacy_pin_mark())):
+        return ""
+    r = subprocess.run(
+        ["git", "-C", d, "status", "--porcelain", "--untracked-files=no"],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+    )
+    n = len(r.stdout.decode(errors="replace").splitlines()) if r.returncode == 0 else 0
+    if not n:
+        return ""
+    return "toolkit clone has %d file(s) changed by hand (builds use them as they are)" % n
+
+
 def drift_warning(what, d, pin):
     """doctor's warning when d's own copy of the pinned tag is not the
     lock (fetching refuses it on its own), else ''."""

@@ -642,7 +642,10 @@ def _write_json(path, obj):
 
 
 def begin_stage(name, extra=()):
-    """Invalidate the key and record this stage's extra arguments."""
+    """Invalidate the key and record this stage's extra arguments. A
+    toolkit clone off its pin is refused first, before the key or gen/ is
+    touched."""
+    toolkit.require_pin()
     G = g()
     if os.path.exists(G.gen_key):
         os.remove(G.gen_key)

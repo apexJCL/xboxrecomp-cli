@@ -297,9 +297,19 @@ def doctor_report():
         w = toolkit.drift_warning("toolkit", tk, g.m["toolkit"])
         if w:
             lines.append("warning:    " + w)
+        w = toolkit.dirty_warning(tk)
+        if w:
+            lines.append("warning:    " + w)
         off = toolkit.off_pin(tk, g.m["toolkit"])
-        if off:
-            problems.append("toolkit not at the pin %s (%s setup)" % (off, slug))
+        if toolkit.overridden():
+            # The builds' own rule (toolkit.pin_mismatch): a toolkit named
+            # on purpose is not judged against the pin.
+            lines.append("            XBOXRECOMP_DIR: not checked against the [toolkit] pin")
+        elif off:
+            problems.append(
+                "toolkit not at the pin %s: HEAD is %s, so build, analyze, recomp and bench "
+                "refuse it (%s setup)" % (off, head[:12], slug)
+            )
         FEATURES[0] = toolkit.features(tk)
         lines.append("features:   " + features_line(FEATURES[0]))
     else:

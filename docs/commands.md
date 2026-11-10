@@ -211,7 +211,11 @@ workspace config (a player's machine) there is no floor.
 
 What this host has (uv, the venv, llvm-mingw, makensis, the toolkit and CLI
 pins, the dump, `gen/`), which targets it can package, and `next:` the first
-thing to do. `memory:`, `cores:`, `disk:` and `build jobs:` say what a
+thing to do. A toolkit clone off its pin is a problem that names the
+clone's HEAD and the pin (see [the toolkit pin
+check](#the-toolkit-pin-check)), and a clone with files changed by hand
+gets a warning. With `XBOXRECOMP_DIR` naming another toolkit, a line says
+that the pin is not checked. `memory:`, `cores:`, `disk:` and `build jobs:` say what a
 package on this host would run with (Build jobs above), with a warning
 when memory or disk is low (never a problem: doctor builds nothing).
 `features:` names what the toolkit checkout has of the fork's
@@ -648,7 +652,9 @@ that links elsewhere, for example).
 Fetch the pinned toolchain into the game's tree: `.venv/` from `uv.lock`
 (CMake, Ninja, the toolkit's Python packages), llvm-mingw (and NSIS on
 Windows) checked against `config/setup-pins.json`, and the toolkit at its
-pin. Ends with `doctor`.
+pin. A clone it made earlier (marked `.xbr-pin`) that is off the pin is
+checked out at the pin. This is the fix that `build`, the pipeline and
+`bench` name when they refuse one. Ends with `doctor`.
 
 | Option | Effect |
 |---|---|
@@ -673,6 +679,35 @@ the toolkit's tools, the seed files, the stage commands). `build` refuses a
 stale `gen/` and `package` regenerates it. Never edit `gen/` by hand: a
 function the disassembler missed goes in a seed file (`pipeline.seeds`),
 then `analyze` and `recomp` again (`recomp` alone misses new seeds).
+
+#### The toolkit pin check
+
+`build`, every pipeline stage (so `analyze`, `recomp` and `all`), `bench
+build`, `bench integrate` and `bench buildhost` refuse a toolkit clone
+whose HEAD is not `game.toml`'s `[toolkit]` pin, before they touch
+`gen/`, its key or the build tree. The message names the clone's HEAD,
+the pin and the fix, `mygame setup`, which checks the pin out. A game
+update moves the pin but not the clone, so without the check the game's
+new code built on the old toolkit with no warning.
+
+- Only a clone this CLI made is judged: one with a `.xbr-pin` mark
+  (`setup` writes it, or the old CLI's `.<slug>-pin`). This is the same
+  rule `setup` uses to decide what it may move. A checkout of your own
+  (no mark, such as a `../xboxrecomp` beside the game) is never refused.
+- `XBOXRECOMP_DIR` naming another toolkit is an override, and nothing
+  checks it: a toolkit worktree, or build-all's `TOOLKIT` and its
+  `tk-<sha8>` trees. `XBOXRECOMP_DIR` naming the game's own clone, as
+  `bench` sets it, is still checked.
+- HEAD alone is judged. A HEAD behind, ahead of or off the pin's line is
+  a mismatch, because `setup` would move it back. Tracked files changed
+  by hand at the pin are not a mismatch: the build uses them as they
+  are, and the generation key covers the ones `gen/` depends on.
+  `doctor` warns about them.
+- A tag-only pin whose tag is not in the clone's tags cannot be checked
+  offline, so it passes.
+- To build on a clone off its pin on purpose, point `XBOXRECOMP_DIR` at
+  another toolkit checkout. You can also delete the clone's `.xbr-pin`
+  to keep it as your own checkout.
 
 ### `mygame build [windows|macos]`
 
