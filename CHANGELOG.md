@@ -8,6 +8,28 @@ a release by its tag in `game.toml`'s `[cli]` table.
 ## [Unreleased]
 
 ### Added
+- `benchdb plan --slim`: only the bulk of the runs topics (`[clean.slim]`
+  suffixes, default `.bmp .img .f32 .bgra .rec`, and `dump-*` dirs; at
+  least 1 MiB, 7 days old). The topic's write-ups and small evidence stay;
+  each row names the topic pin it overrides. Golden references (also
+  spelled from the topic down), live citations of a path below the topic
+  (a `dump-*` dir with one inside stays whole), pins from started work,
+  live topics, open files, never paths and runs being written still keep.
+  For the `[clean] orchestrator` only, with the tracker read; `clean` of
+  the plan runs as that agent too.
+- `benchdb plan --pressure`: plans again with 1-day ages and says per row
+  what the normal plan refused; it takes those rows only in a local root
+  with a budget, oldest first until the root is under it, and refuses them
+  elsewhere. The task lists' Backlog pins and the fail-safe pins go only
+  for the names given to `--release-failsafe`. Golden references, open
+  work, unknown items, live topics and a failing run's day of evidence
+  still hold. Orchestrator only, `clean` included.
+- Root budgets: `budget_gb` and `budget_exclude` in `[roots.<name>]`. A
+  budget bounds `--pressure` and shows in plans' `BUDGET:` lines; alone
+  it changes nothing a plan selects.
+- `benchdb status [--json]`: each deletable root's use against its budget,
+  the disk's free space against the `[disk]` floor, the largest entries and
+  the next steps for a root over budget.
 - A free-space floor for developer machines: `[disk] min_free_gb` (default
   20 GB) and `light_min_free_gb` (2 GB) in the workspace's `benchdb.toml`.
   `build`, `all`, `package`, `extract`, `golden run` and `play`, and the

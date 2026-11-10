@@ -55,6 +55,8 @@ BACKLOG_STATES = ("Backlog",)
 # list and the resume notes name the runs kept on purpose for later.
 BACKLOG_KEEPERS = re.compile(r"TASKS\.md|RESUME[^/]*\.md")
 STARTED_STATES = ("Ready", "In Progress", "Blocked", "In Review")
+# The mark of a task list's Backlog citation plan --pressure let go.
+PRESSED = " (released by --pressure)"
 # A states doc older than this is refused: an item reopened since would
 # lose its runs.
 STATES_MAX_AGE = 3600
@@ -264,6 +266,8 @@ class Pending:
         self._texts = {}
         self._specs = {}
         self._judged = {}
+        # plan --pressure: a task list's Backlog citation weighs as closed.
+        self.pressure = False
 
     # ---- the work refs' states ---------------------------------------------
 
@@ -280,6 +284,19 @@ class Pending:
         if it["group"] in BACKLOG_GROUPS or it["state"] in BACKLOG_STATES:
             return "backlog", why
         return "open", why
+
+    def started(self, why):
+        """Whether why names started work: an item the tracker has in Ready,
+        In Progress, Blocked or In Review. Read from the states, not the
+        why's wording, so a suffix such as (anywhere in the file) or an
+        agent's note after the state still counts."""
+        if self.items is None or why.startswith(("closed: ", "golden")):
+            return False
+        for m in self.ref_re.finditer(why):
+            it = self.items.get("%s-%s" % (m.group(1).upper(), m.group(2)))
+            if it is not None and it["state"] in STARTED_STATES:
+                return True
+        return False
 
     def spec(self, name):
         """A change's state over every game's main checkout: open when one
@@ -315,18 +332,31 @@ class Pending:
     def weigh(self, refs, backlog_pins=False):
         """(live, failsafe, why) over a non-empty set of work refs. A
         Backlog item is open when backlog_pins (a keeper file), else
-        closed."""
+        closed; under pressure a keeper's Backlog item is closed too, and
+        says so."""
         states = [self.item(k) if t == "item" else self.spec(k) for t, k in refs]
+        pressed = backlog_pins and self.pressure
         states = [
-            (("open" if backlog_pins else "closed") if s == "backlog" else s, d) for s, d in states
+            (
+                (("closed", d + PRESSED) if pressed else ("open", d))
+                if s == "backlog" and backlog_pins
+                else ("closed" if s == "backlog" else s, d)
+            )
+            for s, d in states
         ]
         opened = [d for s, d in states if s == "open"]
         if opened:
+            # Started items first: the why lists three, and Pins.started
+            # reads them from it, so three Todo items cannot hide one.
+            opened.sort(key=lambda d: not self.started(d))
             return True, False, "pending: " + ", ".join(opened[:3])
         unknown = [d for s, d in states if s == "unknown"]
         if unknown:
             return True, True, "fail-safe: " + ", ".join(unknown[:3])
-        return False, False, "closed: " + ", ".join(d for _s, d in states[:4])
+        # The released Backlog items first: the why lists four, and the
+        # mark is how --pressure's caller tells a release from a closure.
+        ds = sorted((d for _s, d in states), key=lambda d: PRESSED not in d)
+        return False, False, "closed: " + ", ".join(ds[:4])
 
     # ---- the judge -----------------------------------------------------------
 

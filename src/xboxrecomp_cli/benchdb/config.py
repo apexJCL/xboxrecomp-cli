@@ -15,6 +15,9 @@ finds .git.
                                         # else the games' longest [bench.gc] days)
   own = false                           # the leaf must be the user's
   lock = "flock"                        # host roots: flock | bench-lock
+  budget_gb = 40                        # local roots: the use status and
+                                        # plan --pressure aim under (GB)
+  budget_exclude = ["build-matrix"]     # top-level names it leaves out
 
   [never]
   local = ["game_files"]                # per host: paths no rule deletes
@@ -42,7 +45,14 @@ finds .git.
 
   [clean]
   orchestrator = "lead"                 # the BENCHDB_AGENT that may pass
-                                        # plan --release-failsafe
+                                        # plan --release-failsafe, --slim
+                                        # and --pressure
+
+  [clean.slim]                          # plan --slim's bulk (the defaults)
+  suffixes = [".bmp", ".img", ".f32", ".bgra", ".rec"]
+  dirs = ["dump-*"]                     # globs of dirs taken whole
+  days = 7                              # its age (at least 1)
+  min_mb = 1                            # smaller ones stay (MiB allocated)
 
   [clean.integration]                   # a repo's integration branch, by its
   xboxrecomp = "posix-host/portability" # main checkout (default: the game's
@@ -71,20 +81,74 @@ KINDS = DELETABLE + ("inbox", "checkout", "notes")
 OSES = ("macos", "windows", "linux-proton", "linux-native")
 LOCKS = ("", "flock", "bench-lock")
 TABLE_KEYS = {
-    "roots": {"path", "host", "kind", "deletable", "pattern", "days", "own", "lock", "df"},
+    "roots": {
+        "path",
+        "host",
+        "kind",
+        "deletable",
+        "pattern",
+        "days",
+        "own",
+        "lock",
+        "df",
+        "budget_gb",
+        "budget_exclude",
+    },
     "hosts": {"os", "ssh", "markers", "names", "inbox", "label"},
 }
 REFS_KEYS = {"paths", "exclude"}
 PENDING_KEYS = {"states", "states_file", "prefixes", "cache_minutes"}
 # [pending] prefixes when the table names none: the tracker project ids.
 DEFAULT_PREFIXES = ("BLX",)
-CLEAN_KEYS = {"guard_hours", "integration", "orchestrator"}
+CLEAN_KEYS = {"guard_hours", "integration", "orchestrator", "slim"}
+SLIM_KEYS = {"suffixes", "dirs", "days", "min_mb"}
+# plan --slim's bulk (design D1 of benchdb-slim): raw frame and audio
+# dumps and disk images; logs, json, png and the verdict files stay.
+SLIM_DEFAULTS = dict(
+    suffixes=[".bmp", ".img", ".f32", ".bgra", ".rec"], dirs=["dump-*"], days=7.0, min_mb=1.0
+)
 BRANCH_RE = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_./-]*")
 RELEASE_KEYS = {"export_maps", "toolkit_map", "toolkit", "cli"}
 
 
+GB = 1000**3  # decimal, as [disk] counts
+
+
 class ConfigError(Exception):
     pass
+
+
+def parse_slim(t):
+    """([clean.slim] over SLIM_DEFAULTS, errors)."""
+    out = dict(SLIM_DEFAULTS)
+    out["suffixes"], out["dirs"] = list(out["suffixes"]), list(out["dirs"])
+    if not isinstance(t, dict):
+        return out, ["clean.slim: not a table"]
+    errors = ["clean.slim.%s: unknown key" % k for k in sorted(set(t) - SLIM_KEYS)]
+    suf = t.get("suffixes", out["suffixes"])
+    if (
+        not isinstance(suf, list)
+        or not suf
+        or not all(isinstance(x, str) and re.fullmatch(r"\.[A-Za-z0-9_]+", x) for x in suf)
+    ):
+        errors.append("clean.slim.suffixes: not a list of suffixes such as .bmp")
+    else:
+        out["suffixes"] = sorted({x.lower() for x in suf})
+    dirs = t.get("dirs", out["dirs"])
+    if not isinstance(dirs, list) or not all(
+        isinstance(x, str) and x.strip("*?") and "/" not in x and "\\" not in x for x in dirs
+    ):
+        # A bare * would take every dir of a topic.
+        errors.append("clean.slim.dirs: not a list of dir name globs such as dump-*")
+    else:
+        out["dirs"] = list(dirs)
+    for k, least in (("days", 1), ("min_mb", 0)):
+        v = t.get(k, out[k])
+        if isinstance(v, bool) or not isinstance(v, (int, float)) or not v >= least:
+            errors.append("clean.slim.%s: %r is not a number of %g or more" % (k, v, least))
+        else:
+            out[k] = float(v)
+    return out, errors
 
 
 def find(cwd=None):
@@ -113,6 +177,9 @@ class Root:
         self.name, self.path, self.host, self.kind = name, path, host, kind
         self.deletable, self.patterns, self.days = deletable, patterns, days
         self.own, self.lock, self.df = own, lock, df
+        # The use status and plan --pressure aim under (bytes), and the
+        # top-level names left out of the count.
+        self.budget, self.budget_exclude = None, ()
 
     @property
     def local(self):
@@ -240,6 +307,23 @@ class Config:
                     # shipped would go (only plan --force-young goes lower).
                     errors.append("roots.%s.days: %r is not a number of 1 or more" % (name, days))
                     days = None
+            budget = r.get("budget_gb")
+            if budget is not None:
+                ok = isinstance(budget, (int, float)) and not isinstance(budget, bool)
+                if not ok or not budget > 0:
+                    errors.append("roots.%s.budget_gb: %r is not a number above 0" % (name, budget))
+                    budget = None
+                elif host != "local":
+                    # status and the pressure plan size a root on this disk.
+                    errors.append("roots.%s.budget_gb: a local root only" % name)
+                    budget = None
+            excl = r.get("budget_exclude", [])
+            if not isinstance(excl, list) or not all(
+                isinstance(x, str) and x and "/" not in x and "\\" not in x and x not in (".", "..")
+                for x in excl
+            ):
+                errors.append("roots.%s.budget_exclude: not a list of top-level names" % name)
+                excl = []
             path = self.local_path(r["path"]) if host == "local" else r["path"]
             self.roots[name] = Root(
                 name,
@@ -253,6 +337,9 @@ class Config:
                 lock,
                 r.get("df", ""),
             )
+            if budget is not None:
+                self.roots[name].budget = int(float(budget) * GB)
+            self.roots[name].budget_exclude = tuple(excl)
         self.never = {}
         for host, paths in doc.get("never", {}).items():
             if host != "local" and host not in self.hosts:
@@ -329,6 +416,8 @@ class Config:
                     errors.append("clean.integration.%s: %r is not a branch name" % (k, v))
                     continue
                 self.integration[self.local_path(k)] = v
+        self.slim, slim_errors = parse_slim(doc.get("clean", {}).get("slim", {}))
+        errors += slim_errors
         if errors:
             raise ConfigError("%s: %s" % (path or NAME, "; ".join(errors)))
 

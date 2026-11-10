@@ -26,9 +26,14 @@ Build outputs (Planner.output_of: a CMake tree, a package stage) are
 regenerable: they skip guards 3 and 4 and the merge check, but keep
 guards 1, 2 and 5 (at OUTPUT_DAYS), hold no tracked file and have no
 file open in any process.
+plan --slim takes only the bulk files of runs topics (Planner.slim), and
+plan --pressure plans again with 1-day ages and fewer pins, up to each
+root's budget (make_plan); both are the orchestrator's, and each row
+names the pin or rule it overrides.
 A refusal names the rule. Nothing is renamed, moved or relinked to get
 past one."""
 
+import fnmatch
 import json
 import math
 import os
@@ -68,6 +73,9 @@ REUSED_BUILDS = ("build-matrix",)
 # guard_hours' floor for a runs topic (from review): a topic is named
 # by hand, so its live work is told only loosely.
 RUNS_GUARD_HOURS = 24.0
+# plan --pressure's age for every root (benchdb-slim D2): the floor
+# --older-than keeps without --force-young.
+PRESSURE_DAYS = 1.0
 LARGE_BYTES = 100 * 10**9
 LARGE_SHARE = 0.20
 PLAN_ID_RE = re.compile(r"^[0-9]{14}-[a-z]{6}$")
@@ -181,6 +189,7 @@ class Pins:
         self.release_failsafe = frozenset()
         self.freed_asked = set()
         self._cache = {}
+        self._gold = None
 
     def where(self, path):
         if self.base and path.startswith(self.base.rstrip(os.sep) + os.sep):
@@ -196,7 +205,18 @@ class Pins:
             self._cache[key] = self._source(names)
         return self._cache[key]
 
-    def _source(self, names):
+    def started(self, names):
+        """The first live citation of names by started work (Pending.started),
+        or None: plan --slim keeps a candidate such work pins, since that
+        work may still read the bulk."""
+        key = ("started",) + tuple(names)
+        if key not in self._cache:
+            self._cache[key] = self._source(names, want=self.pending and self.pending.started)
+        return self._cache[key]
+
+    def _source(self, names, want=None):
+        """want: a test on a live citation's why; only one it accepts is
+        answered, and nothing is logged as released."""
         closed, seen = [], set()
         asked = [n for n in names if n and n in self.release_failsafe]
         free = bool(asked)
@@ -212,12 +232,12 @@ class Pins:
                 seen.add(st)
                 pat = re.compile(r"(?<!\d)" + st + r"(?!\d)")
                 for path in self.stamp.get(st, ()):
-                    got = self.cite(path, pat, "%s cites %s", st, closed, free)
+                    got = self.cite(path, pat, "%s cites %s", st, closed, free, want)
                     if got:
                         return got
                 pat = re.compile(r"(?<!\d)" + st[9:] + r"(?!\d)")
                 for path in self.six.get(st[9:], ()):
-                    got = self.cite(path, pat, "%s cites %s (HHMMSS)", st[9:], closed, free)
+                    got = self.cite(path, pat, "%s cites %s (HHMMSS)", st[9:], closed, free, want)
                     if got:
                         return got
                 continue
@@ -233,20 +253,21 @@ class Pins:
                 continue
             for path, text in self.refs.files.items():
                 if pat.search(text):
-                    got = self.cite(path, pat, "%s names %s", n, closed, free)
+                    got = self.cite(path, pat, "%s names %s", n, closed, free, want)
                     if got:
                         return got
-        if closed:
+        if closed and want is None:
             first = next((n for n in names if n), "")
             self.released[first] = list(dict.fromkeys(closed))
-            if any(FREED in x for x in closed):
+            if any(FREED in x or pending.PRESSED in x for x in closed):
                 self.freed_asked.update(asked)
         return None
 
-    def cite(self, path, pat, fmt, what, closed, free=False):
+    def cite(self, path, pat, fmt, what, closed, free=False, want=None):
         """The answer for path's citations of pat, or None when the judge
         finds every one of them closed (each added to closed). free: the
-        name was given to --release-failsafe."""
+        name was given to --release-failsafe. want: answer only a live
+        citation whose why it accepts (Pins.started)."""
         if self.pending is None:
             return fmt % (self.where(path), what)
         for m in pat.finditer(self.refs.files[path]):
@@ -255,10 +276,70 @@ class Pins:
             if live and failsafe and free and self.pending.releasable(why):
                 closed.append("%s (%s%s)" % (where, FREED, why))
                 continue
+            if not live and pending.PRESSED in why and not free:
+                # plan --pressure lets a task list's Backlog pin go only for
+                # the names given to --release-failsafe: the task list keeps
+                # it for work the tracker has not started yet.
+                live = True
+                why = "pending: %s; --pressure releases it only by name" % (
+                    why[len("closed: ") :].replace(pending.PRESSED, "")
+                )
             if live:
+                if want is not None and not want(why):
+                    continue
                 return (fmt % (where, what)) + " (%s)" % why
             closed.append("%s (%s)" % (where, why))
         return None
+
+    def golden(self, names):
+        """The golden file that cites one of names (a stamp in it, its
+        HHMMSS, or a path), or None. Every golden citation pins, so this
+        needs no judge: plan --slim asks it before it overrides a pin."""
+        if self._gold is None:
+            self._gold = [p for p in self.refs.files if self.is_golden(p)]
+            self._gold_text = "\n".join(self.refs.files[p] for p in self._gold)
+        gold = self._gold
+        if not gold:
+            return None
+        # plan --slim asks this for every dir and candidate of a topic: a
+        # substring test on the joined texts spares the regex for names no
+        # golden file holds, which is nearly all of them.
+        text = self._gold_text
+        for n in names:
+            if not n:
+                continue
+            for st in refs_mod.STAMP_RE.findall(n):
+                for tok in (st, st[9:]):
+                    if tok not in text:
+                        continue
+                    pat = re.compile(r"(?<!\d)" + tok + r"(?!\d)")
+                    for p in gold:
+                        if pat.search(self.refs.files[p]):
+                            return "%s cites %s (golden reference)" % (self.where(p), tok)
+            if ("/" in n or "\\" in n) and n in text:
+                pat = re.compile(r"(?<![\w.-])" + re.escape(n) + r"(?![\w-])")
+                for p in gold:
+                    if pat.search(self.refs.files[p]):
+                        return "%s names %s (golden reference)" % (self.where(p), n)
+        return None
+
+    def golden_below(self, rel):
+        """The golden file that names a path below rel (a topic, as cited
+        from its runs root or the workspace: game-reset/frames/f1.bmp),
+        or None."""
+        self.golden(())
+        text = self._gold_text
+        if not self._gold or (rel + "/") not in text:
+            return None
+        # A bare game-reset/ names the topic too.
+        pat = re.compile(r"(?<![\w.-])" + re.escape(rel) + r"/")
+        for p in self._gold:
+            if pat.search(self.refs.files[p]):
+                return "%s names a path in %s (golden reference)" % (self.where(p), rel)
+        return None
+
+    def is_golden(self, path):
+        return any(under(path, g) for g in getattr(self.refs, "golden", ()))
 
 
 # The mark of a citation --release-failsafe let go, in Pins.released.
@@ -870,8 +951,12 @@ class Planner:
         refs=None,
         judge=None,
         guard_hours=None,
+        pressure=False,
     ):
         self.cfg, self.db = cfg, db
+        # plan --pressure: every age capped at PRESSURE_DAYS (D2 of
+        # benchdb-slim). Its pins go only by name (Pins.cite).
+        self.pressure = pressure
         self.older_than = older_than
         self.force_dirty = force_dirty
         self.now = now if now is not None else time.time()
@@ -896,6 +981,7 @@ class Planner:
         self._bench_floor = None
         self._history = {}
         self._procs = False
+        self.slim_stats = dict(topics=0, candidates=0, small=0)
 
     # ---- results -----------------------------------------------------------
 
@@ -933,6 +1019,11 @@ class Planner:
         its name rarely matches the worktree or item that writes it."""
         if self.older_than is not None:
             return float(self.older_than)
+        if self.pressure:
+            return min(self._days(root), PRESSURE_DAYS)
+        return self._days(root)
+
+    def _days(self, root):
         if root.days is not None:
             return root.days
         if self.guard_hours is not None and root.local and root.kind == "store":
@@ -969,14 +1060,19 @@ class Planner:
         d = self.days(root)
         if (
             rel is not None
-            and self.guard_hours is not None
+            and (self.guard_hours is not None or self.pressure)
             and self.older_than is None
             and root.days is None
             and root.local
             and root.kind == "store"
             and self.failing(rel)
         ):
-            d = max(d, self.gc_days())
+            # A failure's evidence keeps the [bench.gc] days; under
+            # --pressure at least its 1 day, not guard_hours' few hours.
+            floor = self.gc_days()
+            if self.pressure:
+                floor = min(floor, PRESSURE_DAYS)
+            d = max(d, floor)
         return mtime > self.now - d * 86400, d
 
     # ---- local roots --------------------------------------------------------
@@ -1320,6 +1416,8 @@ class Planner:
             d = r.days
         else:
             d = OUTPUT_DAYS
+        if self.older_than is None and self.pressure:
+            d = min(d, PRESSURE_DAYS)
         mt = refs_mod.newest_mtime(res)
         if mt > self.now - d * 86400:
             self.refuse(res, "written within %s" % span(d), r)
@@ -1337,8 +1435,11 @@ class Planner:
 
     def live(self, r, rel):
         """Why a runs-root entry is being written now, or None. Only with
-        guard_hours: the roots' days keep a live topic anyway."""
-        if self.guard_hours is None or self.judge is None or r.kind != "runs":
+        guard_hours or --pressure: otherwise the roots' days keep a live
+        topic anyway, and pressure's 1 day may not."""
+        if self.judge is None or r.kind != "runs":
+            return None
+        if self.guard_hours is None and not self.pressure:
             return None
         return self.judge.live_topic(rel.split("/")[0], self.wt_roots)
 
@@ -1961,6 +2062,201 @@ class Planner:
                 "frames of a passing run",
             )
 
+    # ---- plan --slim (benchdb-slim D1) -----------------------------------------
+
+    def slim(self, r, within=()):
+        """plan --slim: the bulk of each topic in runs root r (within:
+        realpaths that bound it). A file with a [clean.slim] suffix or a
+        dir matching its dirs, of min_mb or more, older than its days. The
+        topic's own pin and its runs' stamp pins are overridden, and each
+        row names them; a golden reference, a live citation of a path below
+        the topic, a live topic and a never path still keep."""
+        base = os.path.realpath(r.path)
+        if not os.path.isdir(base):
+            self.refuse(base, "the root %s does not exist" % r.name, r)
+            return
+        conf = self.cfg.slim
+        if self.older_than is not None:
+            days = float(self.older_than)
+        elif self.pressure:
+            days = min(conf["days"], PRESSURE_DAYS)
+        else:
+            days = conf["days"]
+        bulk = dict(
+            days=days,
+            least=int(conf["min_mb"] * 1024 * 1024),
+            suffixes=tuple(conf["suffixes"]),
+            dirs=[re.compile(fnmatch.translate(g)) for g in conf["dirs"]],
+        )
+        for t in sorted(os.listdir(base)):
+            tp = os.path.join(base, t)
+            if within and not any(under(tp, w) or under(w, tp) for w in within):
+                continue
+            if os.path.islink(tp) or not os.path.isdir(tp) or not r.matches(t):
+                continue
+            self.slim_topic(r, base, t, tp, within, bulk)
+
+    def slim_topic(self, r, base, t, tp, within, bulk):
+        hit = self.never_hit("local", tp)
+        if hit:
+            # A never path in a topic leaves the whole topic alone.
+            self.refuse(tp, "slim: under or over the never-path %s" % hit, r)
+            return
+        names = self.local_names(r, tp, t)
+        for why in (
+            self.judge.live_topic(t, self.wt_roots),
+            self.open_in(tp, strict=True),
+            self.slim_held(base, tp, ()),
+            self.slim_topic_pin(t, names),
+        ):
+            if why:
+                self.refuse(tp, "slim: %s" % why, r)
+                return
+        self.slim_stats["topics"] += 1
+        topic = os.path.relpath(tp, self.cfg.dir)
+        src = self.pins.source(names)
+        # The paths below the topic the refs cite, and the files citing
+        # each: read once per topic, not once per dir.
+        texts = {}
+        sub = re.compile(r"(?<![\w.-])" + re.escape(t) + r"/[\w./-]+")
+        for f, x in self.refs.files.items():
+            if (t + "/") not in x:
+                continue
+            for m in sub.finditer(x):
+                texts.setdefault(m.group(0).rstrip("./"), set()).add(f)
+        for dp, ds, fs in os.walk(tp, followlinks=False):
+            keep = []
+            for n in sorted(ds):
+                d = os.path.join(dp, n)
+                if os.path.islink(d):
+                    continue
+                if within and not any(under(d, w) or under(w, d) for w in within):
+                    continue
+                why = self.slim_held(base, d, texts)
+                if why:
+                    if self.has_bulk(d, bulk):
+                        self.refuse(d, "slim: %s" % why, r)
+                    continue
+                if any(g.fullmatch(n) for g in bulk["dirs"]):
+                    # Taken whole: a live citation of a file in it keeps it.
+                    why = self.slim_held(base, d, texts, inside=True)
+                    if why:
+                        self.refuse(d, "slim: %s" % why, r)
+                        continue
+                    self.slim_item(r, base, topic, src, d, "dir", bulk, texts)
+                    continue
+                keep.append(n)
+            ds[:] = keep
+            for n in sorted(fs):
+                p = os.path.join(dp, n)
+                if os.path.splitext(n)[1].lower() not in bulk["suffixes"] or os.path.islink(p):
+                    continue
+                if within and not any(under(p, w) for w in within):
+                    continue
+                self.slim_item(r, base, topic, src, p, "file", bulk, texts)
+
+    def slim_topic_pin(self, t, names):
+        """Why plan --slim keeps a whole topic despite overriding its pin,
+        or None: a golden file names a path in it (spelled from the runs
+        root too), or started work cites it and may still read its bulk."""
+        g = self.pins.golden_below(t)
+        if g:
+            return "pinned: " + g
+        hot = self.pins.started(names)
+        if hot:
+            return "pinned by started work: " + hot
+        return None
+
+    def slim_held(self, base, p, texts, inside=False):
+        """Why plan --slim keeps p and all under it, or None: a run being
+        written, a golden citation of it (by stamp or path), or a live
+        citation of its own path below the topic (texts: {cited path below
+        the topic: the files citing it}); inside (a dir slim takes whole):
+        or of any path in it."""
+        if os.path.isfile(os.path.join(p, "run-info.txt")) and not os.path.isfile(
+            os.path.join(p, "exit-code")
+        ):
+            return "a run with no exit-code (being written)"
+        rel = os.path.relpath(p, base).replace(os.sep, "/")
+        names = [rel, os.path.relpath(p, self.cfg.dir), p]
+        g = self.pins.golden(names + [os.path.basename(p)])
+        if g:
+            return "pinned: %s" % g
+        # The path itself, not a path inside it: a note citing one frame
+        # of a dir keeps that frame, not the dir's dumps beside it.
+        if not texts:
+            return None
+        cited = [rel] if rel in texts else []
+        if inside:
+            cited += sorted(k for k in texts if k.startswith(rel + "/"))
+        for c in cited:
+            pat = re.compile(r"(?<![\w.-])" + re.escape(c) + r"(?![\w-]|/[\w.-])")
+            for f in sorted(texts[c]):
+                got = self.pins.cite(f, pat, "%s names %s", c, [])
+                if got:
+                    return "pinned: %s (a path below the topic)" % got
+        return None
+
+    def has_bulk(self, d, bulk):
+        """Whether d holds a slim candidate: a held dir with none in it is
+        no refusal worth a row."""
+        for _dp, ds, fs in os.walk(d, followlinks=False):
+            if any(g.fullmatch(n) for g in bulk["dirs"] for n in ds):
+                return True
+            if any(os.path.splitext(n)[1].lower() in bulk["suffixes"] for n in fs):
+                return True
+        return False
+
+    def slim_item(self, r, base, topic, src, p, what, bulk, texts):
+        got, why = self.resolve(p)
+        if got is None:
+            self.refuse(p, why, r)
+            return
+        rr, res, rel, st = got
+        if rr.name != r.name or stat.S_ISLNK(st.st_mode):
+            self.refuse(res, "slim: not a file or dir of the %s root" % r.name, r)
+            return
+        hit = self.never_hit("local", res)
+        if hit:
+            self.refuse(res, "slim: under or over the never-path %s" % hit, r)
+            return
+        if what == "file":
+            why = self.slim_held(base, res, texts)
+            if why:
+                self.refuse(res, "slim: %s" % why, r)
+                return
+        size = refs_mod.allocated(res)
+        if size < bulk["least"]:
+            # Small evidence costs nothing to keep (a sparse hdd image).
+            self.slim_stats["small"] += 1
+            return
+        self.slim_stats["candidates"] += 1
+        mt = refs_mod.newest_mtime(res)
+        if mt > self.now - bulk["days"] * 86400:
+            self.refuse(res, "slim: written within %s" % span(bulk["days"]), r)
+            return
+        kept = [src] if src else []
+        for stamp in dict.fromkeys(refs_mod.STAMP_RE.findall(rel)):
+            hot = self.pins.started([stamp])
+            if hot:
+                # Started work cites this run: it may still read the bulk.
+                self.refuse(res, "slim: pinned by started work: %s" % hot, r)
+                return
+            run = self.pins.source([stamp])
+            if run:
+                kept.append(run)
+        if what == "dir":
+            label = "a %s dir" % os.path.basename(res)
+        else:
+            label = "a %s file" % os.path.splitext(res)[1].lower()
+        rule = "slim: %s of %s, older than %s (%s)" % (
+            label,
+            topic,
+            span(bulk["days"]),
+            "pins kept for the rest: " + "; ".join(kept) if kept else "the topic is not pinned",
+        )
+        self.add(r, res, rel, "slim", size, mt, rule, age=bulk["days"])
+
     def pin_stats(self):
         """The judge's counts for the plan: citations by verdict and
         source file, the refusals the fail safe made, and the names no
@@ -2362,81 +2658,59 @@ def check_older_than(days, force_young):
     return days
 
 
+def check_orchestrator(cfg, judge, flag):
+    """The agent allowed to pass flag, or DbError: the [clean] orchestrator
+    (BENCHDB_AGENT, not $USER, which every agent shares), with the tracker
+    states read (without them every item is unknown)."""
+    who = os.environ.get("BENCHDB_AGENT", "").strip()
+    if not cfg.orchestrator:
+        raise DbError("%s needs [clean] orchestrator in benchdb.toml" % flag)
+    if not who:
+        raise DbError("%s needs BENCHDB_AGENT (the orchestrator's name)" % flag)
+    if who != cfg.orchestrator:
+        raise DbError(
+            "%s is for the orchestrator (%s) only, not %s (BENCHDB_AGENT)"
+            % (flag, cfg.orchestrator, who)
+        )
+    if judge is None or judge.items is None:
+        raise DbError("%s needs the tracker states ([pending] or --states)" % flag)
+    return who
+
+
 def check_release_failsafe(cfg, judge, names):
     """The agent allowed to let the fail safe go, or DbError. A fail-safe
     pin is a citation benchdb could not tie to any work: only the
     orchestrator, who knows what the workspace still needs, may release
     them, and only with the tracker read (without it every item is
     unknown, and every pin would go). It names what it lets go: a blanket
-    release would free runs a note keeps for work benchdb cannot see.
-    BENCHDB_AGENT is required (not $USER, which every agent shares)."""
-    who = os.environ.get("BENCHDB_AGENT", "").strip()
-    if not cfg.orchestrator:
-        raise DbError("--release-failsafe needs [clean] orchestrator in benchdb.toml")
-    if not who:
-        raise DbError("--release-failsafe needs BENCHDB_AGENT (the orchestrator's name)")
-    if who != cfg.orchestrator:
-        raise DbError(
-            "--release-failsafe is for the orchestrator (%s) only, not %s (BENCHDB_AGENT)"
-            % (cfg.orchestrator, who)
-        )
-    if judge is None or judge.items is None:
-        raise DbError("--release-failsafe needs the tracker states ([pending] or --states)")
+    release would free runs a note keeps for work benchdb cannot see."""
+    who = check_orchestrator(cfg, judge, "--release-failsafe")
     if not names:
         raise DbError("--release-failsafe needs the names to release")
     return who
 
 
-def make_plan(
-    cfg,
-    db,
-    targets=(),
-    older_than=None,
-    force_dirty=False,
-    now=None,
-    refs=None,
-    force_young=False,
-    states=None,
-    guard_hours=None,
-    frames=False,
-    release_failsafe=(),
-):
-    """The plan of targets (as split_targets reads them); with none, the
-    local store and runs roots. Raises DbError when the reference text
-    cannot be read whole. states (a tracker states file) and [pending]
-    turn the pending judge on, guard_hours (or [clean] guard_hours) the
-    short age, frames the --frames plan, release_failsafe lets the fail
-    safe's pins of those names go (check_release_failsafe)."""
-    cfg.require("plan")
-    older_than = check_older_than(older_than, force_young)
-    now = now if now is not None else time.time()
-    refs = refs if refs is not None else refs_mod.collect(cfg)
-    warnings = []
-    judge = None
-    if cfg.pending or states is not None:
-        items, _src, warn = pending.load_states(cfg, states, now)
-        warnings += pending.require_states(items, warn)
-        judge = pending.Pending(
-            cfg, refs, items, cfg.pending.get("prefixes", list(config.DEFAULT_PREFIXES))
-        )
-    guard = pending.check_guard(guard_hours if guard_hours is not None else cfg.guard_hours)
-    if guard is not None and (judge is None or judge.items is None):
-        # The short age leans on the tracker to tell a run being written.
-        warnings.append(
-            "guard_hours %g not used: no tracker states to tell live runs, the roots' "
-            "days apply" % guard
-        )
-        guard = None
-    if release_failsafe is True or release_failsafe is False:
-        # A plan saved before the flag took names: release nothing.
-        release_failsafe = ()
-    asked = sorted({n.strip().rstrip("/\\") for n in release_failsafe or () if n.strip()})
-    by = check_release_failsafe(cfg, judge, asked) if release_failsafe else None
-    pl = Planner(cfg, db, older_than, force_dirty, now, refs, judge, guard)
-    pl.pins.release_failsafe = frozenset(asked)
+def root_use(r):
+    """(allocated bytes, [(entry, bytes)] largest first) of a local root,
+    its budget_exclude names left out."""
+    base = os.path.realpath(r.path)
+    try:
+        names = sorted(os.listdir(base))
+    except OSError:
+        return 0, []
+    out = [
+        (n, refs_mod.allocated(os.path.join(base, n))) for n in names if n not in r.budget_exclude
+    ]
+    out.sort(key=lambda x: (-x[1], x[0]))
+    return sum(b for _n, b in out), out
+
+
+def fill(pl, cfg, targets, frames, slim):
+    """The planner's items and refusals for targets (split_targets)."""
     roots, local, remote = split_targets(cfg, targets)
     if not targets:
-        roots = [r.name for r in cfg.roots.values() if r.local and r.kind in ("store", "runs")]
+        kinds = ("runs",) if slim else ("store", "runs")
+        roots = [r.name for r in cfg.roots.values() if r.local and r.kind in kinds]
     if frames:
         # Only the frame dirs of the runs in the db: an explicit local path
         # bounds which runs, a root name picks the root.
@@ -2449,10 +2723,39 @@ def make_plan(
         for r in mine:
             if r.name in roots or within:
                 pl.frames(r, within)
-        for key, paths in remote.items():
+        for k, paths in remote.items():
             for x in paths:
-                pl.refuse(x, "--frames covers the store and runs roots only", host=key)
-        roots, local, remote = [], [], {}
+                pl.refuse(x, "--frames covers the store and runs roots only", host=k)
+        return
+    if slim:
+        # A runs root by name (every topic), or a local path in one, which
+        # bounds the candidates. Resolved, so no link or spelling carries
+        # the plan out of the runs roots.
+        only = "--slim covers runs roots only"
+        within = {}
+        for p in local:
+            got, why = pl.resolve(p)
+            if got is None:
+                pl.refuse(os.path.abspath(p), why)
+            elif got[0].kind != "runs":
+                pl.refuse(got[1], only, got[0])
+            else:
+                within.setdefault(got[0].name, []).append(got[1])
+        for name in roots:
+            r = cfg.roots[name]
+            if r.kind != "runs" or not r.local:
+                pl.refuse(r.path, only, r)
+        for r in cfg.roots.values():
+            if not (r.local and r.kind == "runs" and r.deletable):
+                continue
+            if r.name in roots:
+                pl.slim(r)
+            elif r.name in within:
+                pl.slim(r, within[r.name])
+        for k, paths in remote.items():
+            for x in paths:
+                pl.refuse(x, only, host=k)
+        return
     for p in local:
         pl.check_local(p)
     sweep_remote = {}
@@ -2471,6 +2774,187 @@ def make_plan(
             sweep_remote.setdefault(r.host, []).append(r)
     for key in sorted(set(remote) | set(sweep_remote)):
         pl.check_remote(key, remote.get(key, []), sweep_remote.get(key, []))
+
+
+def covered(it, inside):
+    """Whether item inside lies below item it, on one host."""
+    if it["host"] != inside["host"] or it["path"] == inside["path"]:
+        return False
+    sep = "/" if it["host"] == "local" else ("\\" if "\\" in it["path"] else "/")
+    return under_text(inside["path"], it["path"], sep)
+
+
+def merge_pressure(cfg, base, pres, use):
+    """(items, refused, extra, trimmed) of plan --pressure: the normal
+    plan's items and the pressure plan's extra ones, each saying why the
+    normal plan refused it. In a root with a budget the extra ones are
+    taken oldest first while the root, after the plan, is over it; the
+    rest are refused as not needed. A root with no budget, or on a host,
+    takes none: pressure frees space toward a target, and without one it
+    would take all it could. use(root) sizes a root once."""
+    have = {key(i): i for i in base.items}
+    why = {(r["host"], r["path"]): r["why"] for r in base.refused}
+    extra = []
+    for it in pres.items:
+        if key(it) in have:
+            continue
+        w = why.get(key(it))
+        if w is None:
+            # A topic the normal plan split is refused by its own path;
+            # a child of a refused dir by the nearest one above it.
+            w = next(
+                (
+                    r["why"]
+                    for r in base.refused
+                    if r["host"] == it["host"] and covered(dict(r), it)
+                ),
+                "not planned",
+            )
+        under_it = [k for k, b in have.items() if covered(it, b)]
+        extra.append((it, w, under_it))
+    chosen, trimmed = [], []
+    by_root = {}
+    for e in extra:
+        by_root.setdefault((e[0]["host"], e[0]["root"]), []).append(e)
+    for (host, name), group in sorted(by_root.items()):
+        r = cfg.roots.get(name)
+        if host != "local" or r is None or r.budget is None:
+            # The normal plan's refusal stands, and says why.
+            why = "pressure: no budget_gb on the %s root; normally refused: %s"
+            trimmed += [(e, why % (name, e[1])) for e in group]
+            continue
+        after = use(r) - sum(i["bytes"] for i in base.items if i["root"] == name)
+        for e in sorted(group, key=lambda x: (x[0]["mtime"], x[0]["path"])):
+            if after <= r.budget:
+                trimmed.append(
+                    (
+                        e,
+                        "pressure: not needed: %s would be at %s of its %s budget"
+                        % (r.name, gb(after), gb(r.budget)),
+                    )
+                )
+                continue
+            chosen.append(e)
+            after -= e[0]["bytes"] - sum(have[k]["bytes"] for k in e[2])
+    gone = {k for e in chosen for k in e[2]}
+    items = [i for i in base.items if key(i) not in gone]
+    for it, w, _u in chosen:
+        items.append(dict(it, rule="pressure (normally refused: %s); %s" % (w, it["rule"])))
+    # A pressure refusal of a path the normal plan deletes is no refusal.
+    kept = {key(i) for i in items}
+    refused = [r for r in pres.refused if (r["host"], r["path"]) not in kept]
+    seen = {(r["host"], r["path"]) for r in refused}
+    for (it, _w, _u), why in trimmed:
+        refused.append(dict(root=it["root"], host=it["host"], path=it["path"], why=why))
+        # What the normal plan refused inside it stays refused, as there.
+        for b in base.refused:
+            k = (b["host"], b["path"])
+            if k not in seen and covered(it, b):
+                refused.append(b)
+                seen.add(k)
+    return items, refused, [e[0] for e in chosen], [t[0][0] for t in trimmed]
+
+
+def budgets(cfg, plan, use):
+    """{root: {used, budget, planned, after}} of the budgeted local roots
+    the plan touches."""
+    out = {}
+    touched = {i["root"] for i in plan["items"] if i["host"] == "local"}
+    touched |= {r["root"] for r in plan["refused"] if r["host"] == "local" and r["root"]}
+    for name in sorted(touched):
+        r = cfg.roots.get(name)
+        if r is None or r.budget is None:
+            continue
+        used = use(r)
+        planned = sum(i["bytes"] for i in plan["items"] if i["root"] == name)
+        out[name] = dict(used=used, budget=r.budget, planned=planned, after=used - planned)
+    return out
+
+
+def make_plan(
+    cfg,
+    db,
+    targets=(),
+    older_than=None,
+    force_dirty=False,
+    now=None,
+    refs=None,
+    force_young=False,
+    states=None,
+    guard_hours=None,
+    frames=False,
+    release_failsafe=(),
+    slim=False,
+    pressure=False,
+):
+    """The plan of targets (as split_targets reads them); with none, the
+    local store and runs roots. Raises DbError when the reference text
+    cannot be read whole. states (a tracker states file) and [pending]
+    turn the pending judge on, guard_hours (or [clean] guard_hours) the
+    short age, frames the --frames plan, slim the --slim plan,
+    release_failsafe lets the fail safe's pins of those names go
+    (check_release_failsafe), and pressure plans again under pressure
+    (merge_pressure)."""
+    cfg.require("plan")
+    older_than = check_older_than(older_than, force_young)
+    if frames and slim:
+        raise DbError("--frames and --slim plan different files: one at a time")
+    now = now if now is not None else time.time()
+    refs = refs if refs is not None else refs_mod.collect(cfg)
+    warnings = []
+    judged = bool(cfg.pending) or states is not None
+    items = None
+    if judged:
+        items, _src, warn = pending.load_states(cfg, states, now)
+        warnings += pending.require_states(items, warn)
+    prefixes = cfg.pending.get("prefixes", list(config.DEFAULT_PREFIXES))
+
+    def new_judge():
+        return pending.Pending(cfg, refs, items, prefixes) if judged else None
+
+    judge = new_judge()
+    guard = pending.check_guard(guard_hours if guard_hours is not None else cfg.guard_hours)
+    if guard is not None and (judge is None or judge.items is None):
+        # The short age leans on the tracker to tell a run being written.
+        warnings.append(
+            "guard_hours %g not used: no tracker states to tell live runs, the roots' "
+            "days apply" % guard
+        )
+        guard = None
+    if release_failsafe is True or release_failsafe is False:
+        # A plan saved before the flag took names: release nothing.
+        release_failsafe = ()
+    asked = sorted({n.strip().rstrip("/\\") for n in release_failsafe or () if n.strip()})
+    by = check_release_failsafe(cfg, judge, asked) if release_failsafe else None
+    boss = None
+    for flag, on in (("--slim", slim), ("--pressure", pressure)):
+        if on:
+            boss = check_orchestrator(cfg, judge, flag)
+    sizes = {}
+
+    def use(r):
+        if r.name not in sizes:
+            sizes[r.name] = root_use(r)[0]
+        return sizes[r.name]
+
+    def planner(j, press):
+        p = Planner(cfg, db, older_than, force_dirty, now, refs, j, guard, pressure=press)
+        p.pins.release_failsafe = frozenset(asked)
+        fill(p, cfg, targets, frames, slim)
+        return p
+
+    pl = planner(judge, False)
+    extra = trimmed = None
+    if pressure:
+        pj = new_judge()
+        pj.pressure = True
+        pp = planner(pj, True)
+        merged_items, merged_refused, extra, trimmed = merge_pressure(cfg, pl, pp, use)
+        disks = dict(pl.disks)
+        disks.update(pp.disks)
+        base_pins = pl.pins
+        pl = pp
+        pl.items, pl.refused, pl.disks = merged_items, merged_refused, disks
     plan = pl.result(
         dict(
             targets=list(targets),
@@ -2481,6 +2965,8 @@ def make_plan(
             guard_hours=guard_hours,
             frames=bool(frames),
             release_failsafe=asked,
+            slim=bool(slim),
+            pressure=bool(pressure),
         )
     )
     stats = pl.pin_stats()
@@ -2502,6 +2988,42 @@ def make_plan(
                 "open work, an unknown item, a spec not on main, or no fail safe): %s"
                 % ", ".join(kept)
             )
+    if slim:
+        sb = sum(i["bytes"] for i in plan["items"] if i["kind"] == "slim")
+        plan["slim"] = dict(by=boss, bytes=sb, **pl.slim_stats)
+    if pressure:
+        released = sorted(
+            n
+            for n, v in pl.pins.released.items()
+            if any(FREED in x or pending.PRESSED in x for x in v) and n not in base_pins.released
+        )
+        plan["pressure"] = dict(
+            by=boss,
+            extra=len(extra),
+            extra_bytes=sum(i["bytes"] for i in extra),
+            trimmed=len(trimmed),
+            trimmed_bytes=sum(i["bytes"] for i in trimmed),
+            released=released,
+        )
+        warnings.append(
+            "--pressure by %s: %d item(s) the normal plan refused taken (%s), %d held back "
+            "(no budget_gb on the root, or the root under it)"
+            % (boss, len(extra), human(plan["pressure"]["extra_bytes"]), len(trimmed))
+        )
+        bare = sorted(
+            {
+                i["root"]
+                for i in trimmed
+                if i["host"] != "local" or getattr(cfg.roots.get(i["root"]), "budget", None) is None
+            }
+        )
+        if bare:
+            warnings.append(
+                "--pressure: no budget_gb on %s: the normal plan stands there" % ", ".join(bare)
+            )
+    bud = budgets(cfg, plan, use)
+    if bud:
+        plan["budgets"] = bud
     if guard is not None:
         plan["guard_hours"] = guard
     if older_than is not None and older_than < MIN_OLDER_THAN:
@@ -2615,6 +3137,96 @@ def human(n):
     return str(n)
 
 
+def gb(n):
+    """Decimal GB, as budget_gb and [disk] count."""
+    return "%.1f GB" % (n / config.GB)
+
+
+def status(cfg, top=5):
+    """benchdb status: each local deletable root's use (budget_exclude
+    left out) against its budget, its disk's free space against the
+    [disk] heavy floor, and its largest entries. A size report: it opens
+    no db, weighs no pins and writes nothing."""
+    from .. import disk as disk_mod
+    from .. import host
+
+    try:
+        floors = disk_mod.floors(cfg.path) if cfg.present else None
+    except host.CliError as e:  # a broken [disk] table is shown, not fatal here
+        floors, floor_err = None, str(e)
+    else:
+        floor_err = None
+    heavy = floors[disk_mod.HEAVY] if floors else None
+    rows = []
+    for r in cfg.roots.values():
+        if not (r.local and r.deletable):
+            continue
+        base = os.path.realpath(r.path)
+        if not os.path.isdir(base):
+            rows.append(dict(root=r.name, kind=r.kind, path=base, missing=True))
+            continue
+        used, entries = root_use(r)
+        total, free = disk(base)
+        row = dict(
+            root=r.name,
+            kind=r.kind,
+            path=base,
+            used=used,
+            budget=r.budget,
+            over=r.budget is not None and used > r.budget,
+            excluded=list(r.budget_exclude),
+            disk_total=total,
+            disk_free=free,
+            floor=heavy,
+            top=[dict(name=n, bytes=b) for n, b in entries[:top]],
+        )
+        if row["over"]:
+            nxt = []
+            if r.kind in ("store", "runs"):
+                nxt.append("benchdb plan %s" % r.name)
+            if r.kind == "runs":
+                nxt.append("benchdb plan --slim %s" % r.name)
+            nxt.append(
+                "benchdb plan --pressure %s" % r.name
+                if r.kind in ("store", "runs")
+                else "benchdb plan --pressure <path in %s>" % r.name
+            )
+            row["next"] = nxt
+        rows.append(row)
+    out = dict(roots=rows)
+    if floor_err:
+        out["floor_error"] = floor_err
+    return out
+
+
+def status_lines(st):
+    out = []
+    for row in st["roots"]:
+        if row.get("missing"):
+            out.append("%-8s %-9s missing: %s" % (row["root"], row["kind"], row["path"]))
+            continue
+        budget = (
+            "%s of %s budget (%s)"
+            % (gb(row["used"]), gb(row["budget"]), "OVER" if row["over"] else "under")
+            if row["budget"] is not None
+            else "%s, no budget" % gb(row["used"])
+        )
+        if row["excluded"]:
+            budget += ", %s left out" % ", ".join(row["excluded"])
+        floor = ", floor %s" % gb(row["floor"]) if row["floor"] is not None else ""
+        out.append(
+            "%-8s %-9s %s; disk %s free of %s%s"
+            % (row["root"], row["kind"], budget, gb(row["disk_free"]), gb(row["disk_total"]), floor)
+        )
+        for e in row["top"]:
+            out.append("    %10s  %s" % (gb(e["bytes"]), e["name"]))
+        for n in row.get("next", ()):
+            out.append("    next: %s" % n)
+    if st.get("floor_error"):
+        out.append("WARNING: [disk] not read: %s" % st["floor_error"])
+    return out
+
+
 def copy_keepers(cfg, top, copy):
     """Copies a merged dir's notes and scripts to notes/<name>/ before it
     goes; raises OSError, with nothing deleted, when one cannot be kept."""
@@ -2704,6 +3316,8 @@ def clean(cfg, db, pid, large=False, force_dirty=False, now=None, refs=None, say
             args.get("guard_hours"),
             bool(args.get("frames")),
             args.get("release_failsafe") or (),
+            bool(args.get("slim")),
+            bool(args.get("pressure")),
         )
         kept, skipped = intersect(old, fresh)
         why = over_cap(cfg, kept, fresh.get("disks", {}))
@@ -2918,6 +3532,38 @@ def table(plan, out_say=print):
         )
         if rf.get("kept"):
             out_say("KEPT despite --release-failsafe: %s" % ", ".join(rf["kept"]))
+    sl = plan.get("slim")
+    if sl:
+        out_say(
+            "SLIM: by %s, %d topics, %d candidates (%d small ones kept), %s planned"
+            % (sl["by"], sl["topics"], sl["candidates"], sl["small"], human(sl["bytes"]))
+        )
+    pr = plan.get("pressure")
+    if pr:
+        out_say(
+            "PRESSURE: by %s, %d items the normal plan refused taken (%s), %d held back "
+            "(%s); %d names released"
+            % (
+                pr["by"],
+                pr["extra"],
+                human(pr["extra_bytes"]),
+                pr["trimmed"],
+                human(pr["trimmed_bytes"]),
+                len(pr["released"]),
+            )
+        )
+    for name, b in sorted(plan.get("budgets", {}).items()):
+        out_say(
+            "BUDGET: %s uses %s of %s; %s planned, %s after (%s)"
+            % (
+                name,
+                gb(b["used"]),
+                gb(b["budget"]),
+                gb(b["planned"]),
+                gb(b["after"]),
+                "over" if b["after"] > b["budget"] else "under",
+            )
+        )
     out_say(
         "plan %s: %d to remove, %s; %d refused"
         % (plan.get("id"), len(plan["items"]), human(plan["bytes"]), len(plan["refused"]))

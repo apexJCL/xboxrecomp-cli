@@ -555,6 +555,19 @@ def _cfg_plan(p):
         "name), when they cite no work or only closed work; for the [clean] "
         "orchestrator only, logged in the plan; put the targets before it",
     )
+    p.add_argument(
+        "--slim",
+        action="store_true",
+        help="plan only the bulk of the runs topics ([clean.slim] suffixes and dirs), "
+        "pins of the topic overridden and named; for the [clean] orchestrator only",
+    )
+    p.add_argument(
+        "--pressure",
+        action="store_true",
+        help="plan again with 1-day ages, Backlog and releasable fail-safe pins let go, "
+        "taken until each budgeted root is under its budget_gb; for the [clean] "
+        "orchestrator only",
+    )
     p.add_argument("--json", action="store_true", help="the plan as JSON")
 
 
@@ -575,6 +588,8 @@ def cmd_plan(a, cfg):
         guard_hours=a.guard_hours,
         frames=a.frames,
         release_failsafe=a.release_failsafe,
+        slim=a.slim,
+        pressure=a.pressure,
     )
     pid, path = clean.save_plan(cfg, plan)
     if a.json:
@@ -582,7 +597,11 @@ def cmd_plan(a, cfg):
         sys.stdout.write("\n")
     else:
         clean.table(plan)
-        print("benchdb clean %s   # deletes it (within the hour)" % pid)
+        who = (plan.get("slim") or plan.get("pressure") or {}).get("by")
+        # clean re-plans with --slim or --pressure, which only the
+        # orchestrator may: a user's ! command must name them too.
+        lead = "BENCHDB_AGENT=%s " % who if who else ""
+        print("%sbenchdb clean %s   # deletes it (within the hour)" % (lead, pid))
     return 0
 
 
@@ -612,6 +631,28 @@ def cmd_clean(a, cfg):
             % (a.plan, out["deleted"], clean.human(out["bytes"]), out["skipped"], out["failed"])
         )
     return 1 if out["failed"] else 0
+
+
+def _cfg_status(p):
+    p.add_argument("--json", action="store_true", help="the report as JSON")
+
+
+@verb(
+    "status",
+    "each deletable root's size against its budget, and its disk's free space",
+    _cfg_status,
+)
+def cmd_status(a, cfg):
+    from . import clean
+
+    st = clean.status(cfg)
+    if a.json:
+        json.dump(st, sys.stdout, indent=1, sort_keys=True)
+        sys.stdout.write("\n")
+    else:
+        for line in clean.status_lines(st):
+            print(line)
+    return 0
 
 
 @verb("gc", "mark vanished artifacts missing, optimise, rotate backups, vacuum")

@@ -131,7 +131,9 @@ def worktrees(root):
 
 # benchdb plan's own table (clean.table), saved to a file: it names every
 # path it weighed, so read as a reference it would pin them all.
-LISTING_ROW = re.compile(r"^(remove|REFUSE) +\S* +\S|^WARNING: |^PINS: ")
+LISTING_ROW = re.compile(
+    r"^(remove|REFUSE) +\S* +\S|^WARNING: |^PINS: |^SLIM: |^PRESSURE: |^BUDGET: "
+)
 LISTING_END = re.compile(r"^plan \S+: \d+ to remove, .*; \d+ refused$")
 
 

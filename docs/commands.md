@@ -1010,8 +1010,9 @@ never changes a command's exit code.
 | `export` | the sessions as a TSV, or every table as JSONL |
 | `pull [--host KEY]` | import the records in the hosts' inboxes, then delete them there |
 | `pins [--refresh]` | the run stamps that `golden.json`, `TASKS.md`, `RESUME*.md`, `openspec/` and `[bench.gc] refs` cite in a main checkout, and that `golden.json`, `openspec/changes/`, the files a worktree changed or left untracked and its `../notes` cite in its other worktrees |
-| `plan [TARGET...] [--older-than DAYS] [--states FILE] [--guard-hours H] [--frames] [--release-failsafe NAME...] [--json]` | what may be deleted, why, and what is refused; it saves the plan and prints its id |
+| `plan [TARGET...] [--older-than DAYS] [--states FILE] [--guard-hours H] [--frames \| --slim] [--pressure] [--release-failsafe NAME...] [--json]` | what may be deleted, why, and what is refused; it saves the plan and prints its id |
 | `clean PLAN_ID [--large]` | delete what both the saved plan and a fresh plan hold, within the hour; `--large` allows over 100 GB or 20% of a disk |
+| `status [--json]` | each local deletable root's size against its `budget_gb`, its disk's free space against the `[disk]` floor, and its five largest entries; it opens no db and writes nothing |
 | `gc` | mark vanished artifacts missing, then optimise, rotate the backups and vacuum |
 | `regress [--build B] [--against A \| --release TAG] [--runs-only \| --builds-only] [--strict] [--json]` | a build's runs and build times against its baseline |
 
@@ -1060,7 +1061,7 @@ cache_minutes = 10   # the states are cached in <store>/tracker-states.json
 
 [clean]
 guard_hours = 6
-orchestrator = "lead"   # the one BENCHDB_AGENT that may pass --release-failsafe
+orchestrator = "lead"   # may pass --release-failsafe, --slim, --pressure
 ```
 
 The states command prints `{"items": {"BLX-n": {"state": "Done", "group":
@@ -1157,6 +1158,74 @@ while a process has a file in it.
 
 `plan --frames` plans only the `frames/` dirs of runs in
 the db whose verdicts are all `pass`, when nothing pins them.
+
+`plan --slim [TARGET...]` plans only the bulk of the runs roots' topics
+(a runs root by name, or a path in one, which bounds it; no target is
+every runs root): the files with a `[clean.slim] suffixes` suffix and
+the dirs matching its `dirs` globs, taken whole, each of at least
+`min_mb` MiB and not written for `days`. Everything else in the topic
+(logs, json, png, verdicts, any file type not listed) stays. Slim
+overrides the pin of the topic as a whole and the stamp pins of its
+runs, and each row names the pins it kept for the rest. A golden file
+that names the topic, or any path in it by its workspace path or from
+the topic down (`<topic>/...`), keeps the whole topic. A live citation
+of a path below the topic keeps that path and all under it (one frame
+cited keeps that frame, not the dumps beside it), and a `dump-*` dir
+with any cited path inside stays whole. A topic or stamp pinned by
+started work (Ready, In Progress, Blocked, In Review) is not slimmed. A
+live topic, a process with a file open in it (or no process list), a
+never path, and a run dir with `run-info.txt` but no `exit-code` keep
+the topic; a link is never a candidate. The plan's `slim` field and
+`SLIM:` line count the topics, candidates and the small ones skipped.
+
+```toml
+[clean.slim]            # the defaults
+suffixes = [".bmp", ".img", ".f32", ".bgra", ".rec"]
+dirs = ["dump-*"]
+days = 7                # at least 1
+min_mb = 1
+```
+
+`plan --pressure` plans as usual, then again with every age capped at 1
+day (`--older-than` still wins; a failing run's store evidence keeps its
+own retention up to that day, even under `--guard-hours`). Pins hold as
+in the normal plan: the Backlog pins of the main task lists and the
+fail-safe pins let go only for the names given to `--release-failsafe`
+(a Backlog one then shows `(released by --pressure)`; without the name
+it says `--pressure releases it only by name`). Golden files, open work,
+unknown items, specs not on main, live topics (asked of the tracker even
+without `--guard-hours`), uncommitted worktree work, never paths, the
+floor and the store's retention still hold. The plan is the normal
+plan's rows plus the pressure-only ones, whose rule starts `pressure
+(normally refused: <why>)` (one that covers normal rows replaces them).
+Pressure frees space toward a budget, so only a local root with
+`budget_gb` takes pressure-only rows: oldest first while the root, after
+the plan, is over its budget; the rest are refused as `pressure: not
+needed`. In a root with no budget, or on a remote host, the normal plan
+stands and each such row is refused as `pressure: no budget_gb on the
+<root> root; normally refused: <why>`. Worktree and scratch roots stay
+explicit-path only. The plan's `pressure` field and `PRESSURE:` line
+count them; `budgets` and a `BUDGET:` line per budgeted root show use,
+budget, planned bytes and use after.
+
+`--slim` and `--pressure` are for the `[clean] orchestrator` only, with
+the tracker states read. `clean` re-plans with them, so it too runs as
+`BENCHDB_AGENT=<orchestrator>` (the plan's hint line says so); under
+pressure the re-plan sizes the roots again and deletes only the rows both
+plans hold.
+
+A local deletable root may carry a budget (decimal GB) and leave entries
+out of its count. A budget alone changes nothing a plan selects: it bounds
+`--pressure` and shows in `status`.
+
+```toml
+[roots.wt]
+path = "wt"
+kind = "worktrees"
+pattern = ['[A-Za-z0-9_.-]+']
+budget_gb = 40
+budget_exclude = ["build-matrix"]   # top-level names
+```
 
 `regress` compares build B (by default the game's newest integration build)
 with a baseline:
