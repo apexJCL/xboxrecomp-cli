@@ -748,6 +748,11 @@ class App:
             # make_job flattens before the upscale: another tone is another render.
             t.get("tone"),
             t.get("tone_strength"),
+            # The clamp changes the pixels next to a hard edge.
+            t.get("dering", False),
+            # With edges = "cells", each cell is padded and upscaled alone; a
+            # draft's cell is a list, which a key cannot hold.
+            json.dumps(t.get("cell")),
         )
         hit = self.renders.get(key)
         if hit is None:
@@ -807,8 +812,20 @@ class App:
         pw, ph, padded = edges.pad(w, h, job.rgba, mode_u, mode_v, m)
         ww, wh = cw + 2 * m, ch + 2 * m
         window = edges.crop(pw, ph, padded, x, y, ww, wh)
+        # Clamped to the window it is sent, which holds the margin: the window
+        # of a texel inside the crop is the one the build's padded image has.
         sub = build.Job(
-            ww, wh, window, t["scale"], job.native, job.alpha_mode, "clamp", "clamp", None, 0
+            ww,
+            wh,
+            window,
+            t["scale"],
+            job.native,
+            job.alpha_mode,
+            "clamp",
+            "clamp",
+            None,
+            0,
+            dering=job.dering,
         )
         if job.cover is not None:
             # The threshold is the texture's, not the window's.

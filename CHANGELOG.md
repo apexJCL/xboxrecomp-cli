@@ -83,6 +83,14 @@ a release by its tag in `game.toml`'s `[cli]` table.
   of it is kept, and a note names the key when that shrinks glyphs more
   than 8%. With `font_margin` and no `font_gap` the fit is unchanged.
 
+### Fixed
+- `enhance preview`: a `dering` rule now clamps a crop smaller than the
+  texture, and a dering render and a plain one of the same crop are cached
+  apart, as are renders of two `cell` sizes. Before, the crop's padded
+  window ran without the clamp, and the cache could hand back the other
+  render. The preview still pads without the `seams` aprons, so next to a
+  seamed edge it can differ from the build.
+
 ## [0.22.0] - 2026-11-07
 
 ### Added

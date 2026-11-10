@@ -338,6 +338,52 @@ def test_a_crop_is_the_whole_render_cut(served, name):
     assert (sw, sh) == (16, 12)
 
 
+def test_a_dering_rule_clamps_a_crop_and_is_its_own_render(served):
+    """A crop smaller than the texture runs as a padded window of its own:
+    the clamp goes with it, it is the whole dering render cut, and the cache
+    keeps the rung and the clamped render apart."""
+    _, srv, app = served
+    body = {"hash": TEX, "upscalers": ["lanczos"], "scale": 2, "crop": [4, 6, 16, 12]}
+    _, _, plain = call(srv, "POST", "/api/render", body)
+    rule = {"rule": {"hash:" + TEX: {"dering": True}}}
+    deringed = dict(body, config={"tracked": rule, "local": {}})
+    status, _, clamped = call(srv, "POST", "/api/render", deringed)
+    assert status == 200, clamped
+    assert len(app.renders) == 2
+    p, c = plain["results"][0], clamped["results"][0]
+    assert "error" not in c and (c["w"], c["h"]) == (32, 24)
+    # Lanczos over noise overshoots; the clamp takes it.
+    assert image(p["image"]) != image(c["image"])
+    _, _, whole = call(srv, "POST", "/api/render", dict(deringed, crop=None))
+    ww, _, wrgba = image(whole["results"][0]["image"])
+    cw, ch, crgba = image(c["image"])
+    for y in range(ch):
+        row = wrgba[((12 + y) * ww + 8) * 4 : ((12 + y) * ww + 8 + cw) * 4]
+        assert crgba[y * cw * 4 : (y + 1) * cw * 4] == row, y
+    # Asked again, each comes from the cache as it was.
+    _, _, again = call(srv, "POST", "/api/render", body)
+    assert again["results"][0]["image"] == p["image"] and len(app.renders) == 3
+
+
+def test_two_cell_sizes_are_two_renders(served):
+    """With edges = "cells" each cell is padded alone: a draft that changes the
+    cell is another render, never the cached one."""
+    _, srv, app = served
+
+    def cells(side):
+        rule = {"rule": {"hash:" + TEX: {"edges": "cells", "cell": [side, side]}}}
+        body = {"hash": TEX, "upscalers": ["lanczos"], "scale": 2, "crop": [4, 6, 16, 12]}
+        status, _, out = call(
+            srv, "POST", "/api/render", dict(body, config={"tracked": rule, "local": {}})
+        )
+        assert status == 200, out
+        assert "error" not in out["results"][0], out
+        return out["results"][0]["image"]
+
+    big, small = cells(16), cells(8)
+    assert len(app.renders) == 2 and big != small
+
+
 def test_render_refusals_and_bc_views(served):
     _, srv, _ = served
     for bad in (
