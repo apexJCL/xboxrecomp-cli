@@ -55,6 +55,7 @@ def test_paths_relative_to_the_config(d):
         ('\n[roots.x]\nkind = "runs"\npattern = "a"\n', "required"),
         ('\n[hosts.b]\nos = "amiga"\n', "hosts.b.os"),
         ("\n[bogus]\n", "unknown key"),
+        ("\n[clean]\norchestrator = 3\n", "clean.orchestrator"),
     ],
 )
 def test_errors_name_the_key(d, extra, msg):

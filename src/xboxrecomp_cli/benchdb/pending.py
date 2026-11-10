@@ -16,7 +16,12 @@ judged by the work it belongs to:
      notes folder named as an agent:<name> label), all together: a
      closed item in a bullet does not hide the open one heading it;
   4. the citation pins when any ref is open (not Done or Cancelled, not
-     archived) or unknown, and stops pinning when all are closed;
+     archived) or unknown, and stops pinning when all are closed. A
+     Backlog item counts as closed, except in a game's main-checkout
+     TASKS.md or RESUME*.md: nobody works on a Backlog item, so a spec or
+     a note citing it is history, but the task list is where a run is kept
+     on purpose for later (a capture of the user's, a run that cannot be
+     made again);
   5. with no ref at all, the whole file's refs only say why it is kept:
      a guess from far away never releases a citation (fail safe).
 
@@ -40,8 +45,15 @@ CACHE = "tracker-states.json"
 FETCH_TIMEOUT = 300
 CLOSED_GROUPS = ("completed", "cancelled")
 CLOSED_STATES = ("Done", "Cancelled")
+# Not started and maybe never: a Backlog item's runs would wait months,
+# unless the main task list keeps them (BACKLOG_KEEPERS).
+BACKLOG_GROUPS = ("backlog",)
+BACKLOG_STATES = ("Backlog",)
 # The states an agent is (about to be) working in: its topic dir is being
 # written. Ready items are dispatched or about to be.
+# A game main checkout's files where a Backlog item still pins: the task
+# list and the resume notes name the runs kept on purpose for later.
+BACKLOG_KEEPERS = re.compile(r"TASKS\.md|RESUME[^/]*\.md")
 STARTED_STATES = ("Ready", "In Progress", "Blocked", "In Review")
 # A states doc older than this is refused: an item reopened since would
 # lose its runs.
@@ -256,14 +268,18 @@ class Pending:
     # ---- the work refs' states ---------------------------------------------
 
     def item(self, key):
-        """('open' | 'closed' | 'unknown', 'BLX-n State')."""
+        """('open' | 'closed' | 'backlog' | 'unknown', 'BLX-n State')."""
         if self.items is None:
             return "unknown", "%s (tracker not read)" % key
         it = self.items.get(key)
         if it is None:
             return "unknown", "%s (not in the tracker)" % key
-        closed = it["group"] in CLOSED_GROUPS or it["state"] in CLOSED_STATES
-        return ("closed" if closed else "open"), "%s %s" % (key, it["state"] or it["group"])
+        why = "%s %s" % (key, it["state"] or it["group"])
+        if it["group"] in CLOSED_GROUPS or it["state"] in CLOSED_STATES:
+            return "closed", why
+        if it["group"] in BACKLOG_GROUPS or it["state"] in BACKLOG_STATES:
+            return "backlog", why
+        return "open", why
 
     def spec(self, name):
         """A change's state over every game's main checkout: open when one
@@ -296,9 +312,14 @@ class Pending:
             out.append(("spec", m.group(1).rstrip(".")))
         return list(dict.fromkeys(out))
 
-    def weigh(self, refs):
-        """(live, failsafe, why) over a non-empty set of work refs."""
+    def weigh(self, refs, backlog_pins=False):
+        """(live, failsafe, why) over a non-empty set of work refs. A
+        Backlog item is open when backlog_pins (a keeper file), else
+        closed."""
         states = [self.item(k) if t == "item" else self.spec(k) for t, k in refs]
+        states = [
+            (("open" if backlog_pins else "closed") if s == "backlog" else s, d) for s, d in states
+        ]
         opened = [d for s, d in states if s == "open"]
         if opened:
             return True, False, "pending: " + ", ".join(opened[:3])
@@ -348,17 +369,41 @@ class Pending:
                 refs += self.refs_in(h)
         refs += self.path_refs(path)
         refs = list(dict.fromkeys(refs))
+        keeper = self.backlog_keeper(path)
         if refs:
-            return self.weigh(refs)
+            return self.weigh(refs, keeper)
         refs = self.refs_in(t.text)
         if refs:
             # The whole file says nothing about this citation's own work:
             # it is kept without knowing why, and never released on a guess.
-            _live, _fs, why = self.weigh(refs)
+            _live, _fs, why = self.weigh(refs, keeper)
             if why.startswith("closed: "):
                 why = "fail-safe: only " + why
             return True, True, why + " (anywhere in the file)"
         return True, True, "fail-safe: no item"
+
+    @staticmethod
+    def releasable(why):
+        """Whether plan --release-failsafe may let a fail-safe verdict go:
+        a citation with no work ref anywhere in its file, or one whose
+        file names only closed work. One naming open work (pending:), an
+        item the tracker does not hold, or a change not on main (a branch's
+        spec under way) is kept: it may be live work."""
+        if why == "fail-safe: no item":
+            return True
+        return why.startswith("fail-safe: only closed: ") and why.endswith(
+            " (anywhere in the file)"
+        )
+
+    def backlog_keeper(self, path):
+        """Whether a Backlog item cited in path still pins: path is a
+        game main checkout's TASKS.md or RESUME*.md (a worktree's copy is
+        not read, refs.read_refs)."""
+        d, name = os.path.split(path)
+        if not BACKLOG_KEEPERS.fullmatch(name):
+            return False
+        d = os.path.realpath(d)
+        return any(os.path.realpath(g) == d for g in self.cfg.games.values())
 
     def path_refs(self, path):
         """Work refs from a file's path: a blxNNN in it, or the notes
@@ -380,13 +425,23 @@ class Pending:
 
     # ---- live topics -----------------------------------------------------------
 
+    def notes_roots(self):
+        roots = getattr(self.cfg, "roots", None) or {}
+        return [r.path for r in roots.values() if r.local and r.kind == "notes"]
+
     def live_topic(self, topic, worktrees):
         """Why a runs-root topic is being written now, or None: an agent's
         worktree of the same name, or a started item that carries its name
         as agent:<topic> or whose number the topic holds."""
         for w in worktrees:
-            if os.path.isdir(os.path.join(w, topic)):
+            d = os.path.join(w, topic)
+            if worktree_dir(d):
                 return "live: wt/%s exists" % topic
+            lost = uncopied_notes(d, self.notes_roots())
+            if lost:
+                # Its notes are read as refs nowhere until they are copied
+                # to notes/<name>, so they may cite this topic for open work.
+                return "live: wt/%s holds notes not copied to notes/%s (%s)" % (topic, topic, lost)
         if self.items is None:
             return None
         for k in sorted(self.labels.get("agent:" + topic, [])):
@@ -399,6 +454,60 @@ class Pending:
             if it and it["state"] in STARTED_STATES:
                 return "live: %s %s" % (k, it["state"])
         return None
+
+
+def uncopied_notes(d, notes_roots):
+    """The first reference file (.md, .json, .txt) in a dir without a
+    checkout that no notes root holds a byte-equal copy of under
+    <notes>/<name>/, or None. A dir that cannot be read answers itself
+    (fail safe)."""
+    if not os.path.isdir(d) or os.path.islink(d):
+        return None
+    name = os.path.basename(os.path.normpath(d))
+    try:
+        for top, dirs, files in os.walk(d, onerror=_raise):
+            dirs.sort()
+            for f in sorted(files):
+                if not f.endswith((".md", ".json", ".txt")):
+                    continue
+                p = os.path.join(top, f)
+                if os.path.islink(p):
+                    continue
+                rel = os.path.relpath(p, d)
+                if not any(_same_file(p, os.path.join(n, name, rel)) for n in notes_roots):
+                    return rel.replace(os.sep, "/")
+    except OSError:
+        return "unreadable"
+    return None
+
+
+def _raise(e):
+    raise e
+
+
+def _same_file(a, b):
+    try:
+        if os.path.getsize(a) != os.path.getsize(b):
+            return False
+        with open(a, "rb") as x, open(b, "rb") as y:
+            return x.read() == y.read()
+    except OSError:
+        return False
+
+
+def worktree_dir(d):
+    """Whether d is an agent's worktree: it holds a checkout (a .git file
+    or dir) itself or one level down. A removed worktree often leaves its
+    empty wt/<name> behind, and that must not keep its runs."""
+    if not os.path.isdir(d):
+        return False
+    if os.path.lexists(os.path.join(d, ".git")):
+        return True
+    try:
+        subs = os.listdir(d)
+    except OSError:
+        return True
+    return any(os.path.lexists(os.path.join(d, n, ".git")) for n in subs)
 
 
 def require_states(items, warning):

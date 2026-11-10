@@ -40,6 +40,10 @@ finds .git.
   [games]
   mygame = "mygame"                     # slug = game dir
 
+  [clean]
+  orchestrator = "lead"                 # the BENCHDB_AGENT that may pass
+                                        # plan --release-failsafe
+
   [clean.integration]                   # a repo's integration branch, by its
   xboxrecomp = "posix-host/portability" # main checkout (default: the game's
                                         # [bench] main_branch, else main)
@@ -62,7 +66,7 @@ import tomllib
 
 ENV = "BENCHDB_CONFIG"
 NAME = "benchdb.toml"
-DELETABLE = ("store", "runs", "worktrees", "scratch", "host-scratch")
+DELETABLE = ("store", "runs", "worktrees", "scratch", "host-scratch", "outputs")
 KINDS = DELETABLE + ("inbox", "checkout", "notes")
 OSES = ("macos", "windows", "linux-proton", "linux-native")
 LOCKS = ("", "flock", "bench-lock")
@@ -74,7 +78,7 @@ REFS_KEYS = {"paths", "exclude"}
 PENDING_KEYS = {"states", "states_file", "prefixes", "cache_minutes"}
 # [pending] prefixes when the table names none: the tracker project ids.
 DEFAULT_PREFIXES = ("BLX",)
-CLEAN_KEYS = {"guard_hours", "integration"}
+CLEAN_KEYS = {"guard_hours", "integration", "orchestrator"}
 BRANCH_RE = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_./-]*")
 RELEASE_KEYS = {"export_maps", "toolkit_map", "toolkit", "cli"}
 
@@ -222,6 +226,9 @@ class Config:
                 patterns = []
             if deletable and not patterns:
                 errors.append("roots.%s.pattern: a deletable root needs one" % name)
+            if kind == "outputs" and host != "local":
+                # Its guards read the tree (CMakeCache.txt, git, lsof) here.
+                errors.append("roots.%s: an outputs root is local only" % name)
             lock = r.get("lock", "")
             if lock not in LOCKS:
                 errors.append("roots.%s.lock: %r is not flock or bench-lock" % (name, lock))
@@ -304,6 +311,12 @@ class Config:
             errors.append("clean.guard_hours: a number of hours, at least 1")
             gh = None
         self.guard_hours = float(gh) if gh is not None else None
+        # The one agent (BENCHDB_AGENT) that may pass plan --release-failsafe.
+        orch = doc.get("clean", {}).get("orchestrator", "")
+        if not isinstance(orch, str):
+            errors.append("clean.orchestrator: not an agent name")
+            orch = ""
+        self.orchestrator = orch.strip()
         # The branch a merged worktree's work must be on, by its repo's
         # main checkout (clean.Planner.merged).
         integ = doc.get("clean", {}).get("integration", {})

@@ -357,25 +357,307 @@ def test_scratch_pattern_is_matched_on_the_whole_path(ws):
     assert ws.planned(plan) == ["scratch/sess-1/scratchpad"]
 
 
+def test_one_scratchpad_item_may_go_while_its_session_lives(ws, monkeypatch):
+    """A session's scratch dir is an explicit-path delete as a whole; one
+    finished item in its scratchpad goes by its own age, unless a process
+    has a file in it."""
+    write(ws.p("scratch/sess-1/scratchpad/ctest/big.bin"))
+    write(ws.p("scratch/sess-1/scratchpad/fresh/a.log"))
+    write(ws.p("scratch/sess-1/scratchpad/open/a.log"))
+    write(ws.p("scratch/sess-1/notes/a.log"))
+    for n in ("ctest", "open"):
+        age(ws.p("scratch/sess-1/scratchpad/" + n))
+    age(ws.p("scratch/sess-1/notes"))
+    held = ws.p("scratch/sess-1/scratchpad/open/a.log")
+    monkeypatch.setattr(clean, "processes", lambda: [("42", "tail", held)])
+    items = [ws.p("scratch/sess-1/scratchpad/" + n) for n in ("ctest", "fresh", "open")]
+    plan = ws.plan(*items, ws.p("scratch/sess-1/notes"))
+    assert ws.planned(plan) == ["scratch/sess-1/scratchpad/ctest"]
+    assert ws.why(plan, "scratch/sess-1/scratchpad/fresh") == "written within 7 days"
+    assert ws.why(plan, "scratch/sess-1/scratchpad/open") == "live: pid 42 (tail) has a.log open"
+    assert "does not match the scratch root's pattern" in ws.why(plan, "scratch/sess-1/notes")
+    # No process list: an item may be in use, so it stays.
+    monkeypatch.setattr(clean, "processes", lambda: None)
+    plan = ws.plan(items[0])
+    assert ws.planned(plan) == []
+    assert "processes could not be listed" in ws.why(plan, "scratch/sess-1/scratchpad/ctest")
+
+
+def cmake_tree(d, mtime=OLD):
+    write(os.path.join(d, "CMakeCache.txt"), "CMAKE_PROJECT_NAME:STATIC=x\n")
+    write(os.path.join(d, "bin", "a.o"), "x\n")
+    age(d, mtime)
+    return d
+
+
+def test_a_worktrees_build_tree_goes_without_a_merge_check(ws, monkeypatch):
+    """A CMake tree in a worktree is output: it goes a day after its last
+    write while the worktree's own work is unmerged, unless git tracks a
+    file in it or a process has one open. A dir named build-* that holds
+    no CMakeCache.txt is not one."""
+    top = ws.worktree("spike")
+    wt = os.path.join(top, "demo")
+    write(os.path.join(wt, "work.c"), "int x;\n")
+    git(wt, "add", "-A")
+    git(wt, "commit", "-qm", "unmerged work")
+    old = cmake_tree(os.path.join(wt, "build-win"))
+    ctest = cmake_tree(os.path.join(top, "posix-ctest"))
+    young = cmake_tree(os.path.join(wt, "build"), NOW - 3600)
+    notes = os.path.join(wt, "build-notes")
+    write(os.path.join(notes, "a.md"), "notes\n")
+    age(notes)
+    kept = cmake_tree(os.path.join(wt, "build-kept"))
+    git(wt, "add", "-f", "build-kept/CMakeCache.txt")
+    git(wt, "commit", "-qm", "a tracked cache")
+    age(kept)
+    other = ws.worktree("busy")
+    busy = cmake_tree(os.path.join(other, "demo", "build-busy"))
+    monkeypatch.setattr(
+        clean, "processes", lambda: [("7", "ninja", os.path.join(busy, "bin", "a.o"))]
+    )
+    plan = ws.plan(old, ctest, young, notes, kept, busy, top)
+    assert ws.planned(plan) == ["wt/spike/demo/build-win", "wt/spike/posix-ctest"]
+    rules = {os.path.relpath(i["path"], ws.d): i["rule"] for i in plan["items"]}
+    assert rules["wt/spike/demo/build-win"] == "a CMake build tree, older than 1 days"
+    assert {i["age"] for i in plan["items"]} == {86400}
+    assert ws.why(plan, young) == "written within 1 days"
+    assert "does not match the wt root's pattern" in ws.why(plan, notes)
+    assert ws.why(plan, kept) == "git tracks files in it (CMakeCache.txt)"
+    # A process anywhere in its worktree keeps it (live_tree of wt/<name>).
+    assert ws.why(plan, busy) == "live: pid 7 (ninja) has demo/build-busy/bin/a.o open"
+    # The worktree itself still needs its merge.
+    assert ws.why(plan, top) is not None
+    # A pin on a build tree's path does not keep it: it is rebuilt.
+    write(ws.p("notes/refs/b.md"), "see wt/spike/demo/build-win for the logs\n")
+    assert ws.planned(ws.plan(old)) == ["wt/spike/demo/build-win"]
+
+
+def test_a_live_worktree_keeps_its_build_trees(ws, monkeypatch):
+    """A build tree goes only when its worktree is not live: an agent may
+    be between build steps with no file open, and its started item, or a
+    process elsewhere in its dir, says it is at work."""
+    from test_benchdb_pending import OPEN, states
+
+    monkeypatch.setattr(config, "DEFAULT_PREFIXES", ("TRK",))
+    top = ws.worktree("agent-x")
+    tree = cmake_tree(os.path.join(top, "demo", "build"))
+    st = states(ws, TRK_5=OPEN + (("agent:agent-x",),))
+    plan = ws.plan(tree, states=st)
+    assert ws.planned(plan) == []
+    assert ws.why(plan, tree) == "live: TRK-5 In Progress is agent:agent-x"
+    shell = os.path.join(top, "demo")
+    monkeypatch.setattr(clean, "processes", lambda: [("9", "zsh", shell)])
+    plan = ws.plan(tree)
+    assert ws.why(plan, tree) == "live: pid 9 (zsh) has demo open"
+    monkeypatch.setattr(clean, "processes", lambda: [])
+    assert ws.planned(ws.plan(tree)) == ["wt/agent-x/demo/build"]
+
+
+def test_the_build_matrix_trees_are_kept(ws):
+    """build-all reuses wt/build-matrix's trees on purpose, saved exes and
+    save files included: none of them is a build output to plan."""
+    top = ws.p("wt/build-matrix")
+    tree = cmake_tree(os.path.join(top, "demo-pin", "build"))
+    write(os.path.join(tree, "default.d24s"), "save\n")
+    age(tree)
+    plan = ws.plan(tree, os.path.join(top, "demo-pin"))
+    assert ws.planned(plan) == []
+    assert ws.why(plan, tree) == "wt/build-matrix's build trees are reused on purpose"
+    # The dir itself, too, and by its realpath: an outputs root pointed into
+    # it is refused the same way.
+    plan = ws.plan(top)
+    assert ws.planned(plan) == []
+    assert ws.why(plan, top) == "wt/build-matrix's build trees are reused on purpose"
+    toml = TOML + '\n[roots.matrix-out]\npath = "wt/build-matrix/demo-pin"\nkind = "outputs"\n'
+    toml += "pattern = ['build[^/]*']\n"
+    write(ws.p(config.NAME), toml)
+    ws.cfg = config.load(ws.p(config.NAME))
+    plan = ws.plan("matrix-out")
+    assert ws.planned(plan) == []
+    assert ws.why(plan, tree) == "wt/build-matrix's build trees are reused on purpose"
+
+
+def test_an_outputs_root_takes_build_trees_and_stages_from_a_checkout(ws):
+    """An outputs root names a checkout the floor and [never] keep: its
+    CMake trees and dist/.stage-* may go, nothing else in it."""
+    toml = TOML.replace('local = ["runs/keep-me"]', 'local = ["runs/keep-me", "demo"]')
+    toml += (
+        '\n[roots.demo-out]\npath = "demo"\nkind = "outputs"\n'
+        "pattern = ['build[^/]*', '[^/]+-ctest', 'dist/\\.stage-[^/]+']\n"
+    )
+    assert toml != TOML
+    write(ws.p(config.NAME), toml)
+    ws.cfg = config.load(ws.p(config.NAME))
+    git(ws.game, "commit", "-q", "--allow-empty", "-m", "y")
+    with open(os.path.join(ws.game, ".gitignore"), "w", encoding="utf-8") as f:
+        f.write("build*/\n*-ctest/\ndist/\n")
+    build = cmake_tree(os.path.join(ws.game, "build"))
+    ctest = cmake_tree(os.path.join(ws.game, "posix-ctest"))
+    stage = os.path.join(ws.game, "dist", ".stage-123")
+    write(os.path.join(stage, "a.bin"), "x\n")
+    age(stage)
+    inst = os.path.join(ws.game, "dist", "demo-setup.zip")
+    write(inst, "x\n")
+    age(inst)
+    plan = ws.plan("demo-out")
+    assert ws.planned(plan) == ["demo/build", "demo/dist/.stage-123", "demo/posix-ctest"]
+    rules = {os.path.relpath(i["path"], ws.d): i["rule"] for i in plan["items"]}
+    assert rules["demo/dist/.stage-123"] == "a package stage, older than 1 days"
+    plan = ws.plan(inst, os.path.join(ws.game, "TASKS.md"), os.path.join(ws.game, "config"))
+    assert ws.planned(plan) == []
+    for p in (inst, os.path.join(ws.game, "TASKS.md"), os.path.join(ws.game, "config")):
+        assert ws.why(plan, p) == "not a build output (a CMake build tree or dist/.stage-*)"
+    # The checkout itself stays whole.
+    assert ws.why(ws.plan(ws.game), ws.game) == "the root demo-out itself"
+    assert build and ctest
+
+
+def test_an_outputs_root_is_local(ws):
+    with pytest.raises(config.ConfigError, match="an outputs root is local only"):
+        config.Config(
+            doc={
+                "hosts": {"h": {"os": "windows"}},
+                "roots": {"o": {"path": "x", "host": "h", "kind": "outputs", "pattern": "b"}},
+            }
+        )
+
+
 # ---- guard 3: the pins -------------------------------------------------------------
 
 
 def test_pins_over_every_worktree_seed_hhmmss_and_refs(ws):
     top = ws.worktree("agent1")
-    wt_tasks = os.path.join(top, "demo", "TASKS.md")
-    write(wt_tasks, "# tasks\n- golden 20261001-100001 shows the fade\n- see 100002\n")
-    git(os.path.join(top, "demo"), "commit", "-qam", "cite")
+    spec = os.path.join(top, "demo", "openspec", "changes", "fade", "tasks.md")
+    write(spec, "# tasks\n- golden 20261001-100001 shows the fade\n- see 100002\n")
+    git(os.path.join(top, "demo"), "add", "-A")
+    git(os.path.join(top, "demo"), "commit", "-qm", "cite")
     names = ["20261001-1000%02d" % i for i in range(1, 8)]
     for n in names:
         ws.store_run(n)
         ws.run_row(n)
     plan = ws.plan()
-    assert "TASKS.md cites 20261001-100001" in ws.why(plan, "bench-logs/" + names[0])
+    assert "tasks.md cites 20261001-100001" in ws.why(plan, "bench-logs/" + names[0])
     assert "cites 100002 (HHMMSS)" in ws.why(plan, "bench-logs/" + names[1])
     assert "seed_functions.json cites 20261001-100003" in ws.why(plan, "bench-logs/" + names[2])
     # An export under [refs] exclude pins nothing; the rest of [refs] does.
     assert "log.md cites 20261001-100005" in ws.why(plan, "bench-logs/" + names[4])
     assert ws.planned(plan) == sorted("bench-logs/" + n for n in (names[3], names[5], names[6]))
+
+
+def test_a_worktrees_tasks_and_resume_copies_do_not_pin(ws):
+    """A worktree's TASKS.md and RESUME are main's from the day it
+    branched: a stale copy must not keep runs main no longer names. Its
+    own specs still pin."""
+    write(os.path.join(ws.game, "TASKS.md"), "# tasks\n- old 20261001-100001\n")
+    write(os.path.join(ws.game, "RESUME.md"), "- old 20261001-100002\n")
+    git(ws.game, "add", "-A")
+    git(ws.game, "commit", "-qm", "cite")
+    top = ws.worktree("agent1")
+    wt = os.path.join(top, "demo")
+    # Main has moved on: the worktree's copies are all that cite them.
+    write(os.path.join(ws.game, "TASKS.md"), "# tasks\n")
+    os.unlink(os.path.join(ws.game, "RESUME.md"))
+    git(ws.game, "add", "-A")
+    git(ws.game, "commit", "-qm", "released")
+    write(os.path.join(wt, "openspec", "changes", "fade", "design.md"), "- 20261001-100004\n")
+    names = ["20261001-100001", "20261001-100002", "20261001-100004"]
+    for n in names:
+        ws.store_run(n)
+        ws.run_row(n)
+    plan = ws.plan()
+    assert "design.md cites 20261001-100004" in ws.why(plan, "bench-logs/" + names[2])
+    assert ws.planned(plan) == sorted("bench-logs/" + n for n in names[:2])
+
+
+def test_a_worktree_pins_by_what_it_wrote(ws):
+    """What a worktree wrote is its agent's work in flight: the files it
+    changed since it branched (committed or not), its untracked files, and
+    the notes beside its checkout (the game's ../notes ref), git's ignored
+    files included. Build trees are not read."""
+    with open(os.path.join(ws.game, "game.toml"), "a", encoding="utf-8") as f:
+        f.write('\n[bench.gc]\nrefs = ["../notes"]\n')
+    git(ws.game, "add", "-A")
+    git(ws.game, "commit", "-qm", "gc refs")
+    top = ws.worktree("agent9")
+    wt = os.path.join(top, "demo")
+    write(os.path.join(wt, "docs/probe.md"), "- 20261001-100001\n")
+    git(wt, "add", "-A")
+    git(wt, "commit", "-qm", "a committed note")
+    write(os.path.join(wt, "TASKS.md"), "# tasks\n- mine 20261001-100002\n")
+    write(os.path.join(wt, "scratch/plan.md"), "- 20261001-100008\n")
+    write(os.path.join(top, "notes/findings.md"), "- 20261001-100006\n")
+    write(os.path.join(wt, "build/CMakeCache.txt"), "x\n")
+    write(os.path.join(wt, "build/log.txt"), "- 20261001-100007\n")
+    write(os.path.join(wt, ".gitignore"), "private/\nbuild/\n")
+    write(os.path.join(wt, "private/ideas.md"), "- 20261001-100009\n")
+    names = ["20261001-10000%d" % i for i in (1, 2, 8, 6, 7, 9)]
+    for n in names:
+        ws.store_run(n)
+        ws.run_row(n)
+    plan = ws.plan()
+    assert "docs/probe.md cites 20261001-100001" in ws.why(plan, "bench-logs/" + names[0])
+    assert "TASKS.md cites 20261001-100002" in ws.why(plan, "bench-logs/" + names[1])
+    assert "scratch/plan.md cites 20261001-100008" in ws.why(plan, "bench-logs/" + names[2])
+    assert "agent9/notes/findings.md cites" in ws.why(plan, "bench-logs/" + names[3])
+    assert "private/ideas.md cites 20261001-100009" in ws.why(plan, "bench-logs/" + names[5])
+    assert ws.planned(plan) == ["bench-logs/" + names[4]]
+
+
+def test_a_worktree_with_no_common_commit_is_read_whole(ws):
+    """With no merge base there is nothing to diff against: every tracked
+    file of the worktree is its own."""
+    top = ws.worktree("orphan")
+    wt = os.path.join(top, "demo")
+    git(wt, "checkout", "-q", "--orphan", "fresh")
+    git(wt, "rm", "-q", "-r", "--cached", ".")
+    write(os.path.join(wt, "docs/old.md"), "- 20261001-100001\n")
+    git(wt, "add", "docs/old.md")
+    git(wt, "commit", "-qm", "no common commit")
+    for p in os.listdir(wt):
+        if p not in (".git", "docs"):
+            q = os.path.join(wt, p)
+            shutil.rmtree(q) if os.path.isdir(q) else os.unlink(q)
+    ws.store_run("20261001-100001")
+    ws.run_row("20261001-100001")
+    plan = ws.plan()
+    assert "docs/old.md cites 20261001-100001" in ws.why(plan, "bench-logs/20261001-100001")
+
+
+def test_own_files_fails_closed(ws, monkeypatch):
+    """What a worktree wrote is read whole or not at all: a git failure, a
+    main checkout with no HEAD or a failed diff refuses the plan."""
+    top = ws.worktree("agent7")
+    wt = os.path.join(top, "demo")
+    write(os.path.join(wt, "n.md"), "x\n")
+    assert "n.md" in refs.own_files(wt, ws.game)
+    # Not a checkout at all.
+    with pytest.raises(DbError, match="cannot list what the worktree"):
+        refs.own_files(ws.p("notes"), ws.game)
+    # A main checkout without a HEAD (no commit yet).
+    bare = ws.p("fresh")
+    os.makedirs(bare)
+    git(bare, "init", "-q")
+    with pytest.raises(DbError, match="cannot list what the worktree|HEAD"):
+        refs.own_files(wt, bare)
+    # The diff fails.
+    real = refs._git_list
+    monkeypatch.setattr(
+        refs, "_git_list", lambda root, *a: None if a[0] == "diff" else real(root, *a)
+    )
+    with pytest.raises(DbError, match="cannot diff the worktree"):
+        refs.own_files(wt, ws.game)
+    # The merge base fails for another reason than no common commit.
+    monkeypatch.setattr(refs, "_git_list", real)
+    run = subprocess.run
+
+    def bad_base(cmd, **kw):
+        if "merge-base" in cmd:
+            return subprocess.CompletedProcess(cmd, 128, b"", b"fatal")
+        return run(cmd, **kw)
+
+    monkeypatch.setattr(refs.subprocess, "run", bad_base)
+    with pytest.raises(DbError, match="merge base"):
+        refs.own_files(wt, ws.game)
 
 
 def test_a_missing_required_ref_refuses_the_whole_plan(ws):

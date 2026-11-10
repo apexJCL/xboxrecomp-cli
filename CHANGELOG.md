@@ -16,6 +16,19 @@ a release by its tag in `game.toml`'s `[cli]` table.
   them; `--low-disk-ok` runs one command anyway. A bench verb whose build
   runs on `BENCH_BUILD_HOST` only needs the light floor here. No workspace
   config, no floor.
+- `benchdb plan`: build outputs as their own items. A CMake tree in a
+  worktree (`wt/<name>/<checkout>/build*`, `*-ctest`) goes a day after its
+  last write with no merge check; a `kind = "outputs"` root over a checkout
+  takes its CMake trees and `dist/.stage-*` and nothing else. One item of a
+  session's scratchpad may go while the session lives. None of them goes
+  while git tracks a file in it or a process has one open, nor a
+  worktree's tree while its worktree is live; `wt/build-matrix` and its
+  reused trees are never planned, however a root reaches them.
+- `benchdb plan --release-failsafe NAME...`: the named fail-safe pins may
+  go when they cite no work or only closed work (never open work, an
+  unknown item or a spec not on main), for the agent `[clean]
+  orchestrator` names in `BENCHDB_AGENT` only, with the tracker read; the
+  plan records who, what was asked, released and kept.
 - Neighbour aprons in `enhance textures build`: a picture cut into tiles the
   game draws edge to edge (a loading screen) is padded at each joint with the
   next tile's texels, corners too, so no line is baked in at the joints. The
@@ -41,6 +54,15 @@ a release by its tag in `game.toml`'s `[cli]` table.
   version 4 pack.
 
 ### Changed
+- `benchdb plan`: a citation of a Backlog item no longer pins (nobody works
+  on it, and its runs waited months), except in a main checkout's
+  `TASKS.md` or `RESUME*.md`, which keep runs for later on purpose. A
+  worktree other than the main checkout adds only what it wrote to the
+  refs (its `openspec/changes/`, golden files, pipeline inputs, changed and
+  untracked files, and `../notes`): its unchanged `TASKS.md`, `RESUME*.md`
+  and docs are stale copies of main's; a git failure refuses the plan. An
+  empty `wt/<topic>` left by a removed worktree no longer keeps its runs
+  topic live; one holding notes not yet copied to `notes/<topic>/` does.
 - A rule's upscaler this machine lacks (its tool or plugin not installed,
   or its model file not named or not there) no longer refuses a build: the
   rule's entries get their class's upscaler, and keep the rule's other keys.

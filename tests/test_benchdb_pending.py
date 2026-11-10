@@ -82,11 +82,59 @@ def test_a_citation_pins_by_its_block_and_heading(ws):
     assert "t.md:5 cites 20261001-200002 (pending: TRK-11 In Progress)" in ws.why(plan, names[1])
     # The bullet's own item is unknown, its heading's is open: any open ref pins.
     assert "(pending: TRK-11 In Progress)" in ws.why(plan, names[2])
-    # Backlog is open work: what it cites stays.
-    assert "(pending: TRK-12 Backlog, TRK-11 In Progress)" in ws.why(plan, names[3])
+    # A Backlog item is not worked on: only the open heading keeps the run.
+    assert ws.why(plan, names[3]).endswith("(pending: TRK-11 In Progress)")
     pins = plan["pins"]
     assert pins["tracker"] and pins["pinned"] == 3 and pins["pinned_failsafe"] == 0
     assert pins["released"] == {"20261001-200001": ["notes/refs/t.md:2 (closed: TRK-10 Done)"]}
+
+
+def test_backlog_items_do_not_pin(ws):
+    """Nobody works on a Backlog item, by state or by group: its runs would
+    wait months. A run it still needs is named again when it is picked up."""
+    write(
+        ws.p("notes/refs/t.md"),
+        "- TRK-12 kept 20261001-200001\n- TRK-13 kept 20261001-200002\n- TRK-14 kept 20261001-200004\n",
+    )
+    names = runs(ws, "20261001-200001", "20261001-200002", "20261001-200004")
+    st = states(ws, TRK_12=BACKLOG, TRK_13=("Ideas", "backlog"), TRK_14=("Todo", "unstarted"))
+    plan = ws.plan(states=st)
+    assert ws.planned(plan) == names[:2]
+    assert plan["pins"]["released"] == {
+        "20261001-200001": ["notes/refs/t.md:1 (closed: TRK-12 Backlog)"],
+        "20261001-200002": ["notes/refs/t.md:2 (closed: TRK-13 Ideas)"],
+    }
+    # Todo is planned work: it still pins.
+    assert "(pending: TRK-14 Todo)" in ws.why(plan, names[2])
+
+
+def test_the_main_task_list_keeps_backlog_runs(ws):
+    """The main checkout's TASKS.md and RESUME*.md keep runs for later on
+    purpose (a capture of the user's, a run that cannot be made again): a
+    Backlog item cited there still pins. A spec, a note, or a worktree's
+    copy of the task list does not."""
+    write(ws.p("demo/TASKS.md"), "# tasks\n- TRK-12 keep 20261001-200001 (the user's run)\n")
+    write(ws.p("demo/RESUME-deck.md"), "# resume\n- TRK-12 keep 20261001-200002\n")
+    write(ws.p("demo/openspec/changes/x/notes/TASKS.md"), "- TRK-12 20261001-200003\n")
+    write(ws.p("notes/refs/TASKS.md"), "- TRK-12 kept 20261001-200004\n")
+    commit(ws)
+    wt = ws.worktree("copy")
+    write(os.path.join(wt, "demo", "TASKS.md"), "# tasks\n- TRK-12 keep 20261001-200005\n")
+    names = runs(ws, *("20261001-20000%d" % i for i in range(1, 6)))
+    st = states(ws, TRK_12=BACKLOG)
+    plan = ws.plan(states=st)
+    assert "demo/TASKS.md:2 cites 20261001-200001 (pending: TRK-12 Backlog)" in ws.why(
+        plan, names[0]
+    )
+    assert "(pending: TRK-12 Backlog)" in ws.why(plan, names[1])
+    # The change's own dir pins while the change is open, Backlog or not.
+    assert "(pending: openspec x open)" in ws.why(plan, names[2])
+    assert sorted(ws.planned(plan)) == [names[3], names[4]]
+    # The whole-file fail safe of a keeper weighs Backlog as open work too.
+    write(ws.p("demo/TASKS.md"), "# tasks\n\nkeep 20261001-200001\n\n## Later\n\nTRK-12\n")
+    commit(ws)
+    plan = ws.plan(states=st)
+    assert "(pending: TRK-12 Backlog (anywhere in the file))" in ws.why(plan, names[0])
 
 
 def test_a_table_row_does_not_take_its_heading(ws):
@@ -111,6 +159,100 @@ def test_a_table_row_does_not_take_its_heading(ws):
     plan = ws.plan(states=states(ws, TRK_10=DONE, TRK_11=DONE))
     assert ws.planned(plan) == [names[0]]
     assert "fail-safe: only closed" in ws.why(plan, names[1])
+
+
+def test_release_failsafe_is_the_orchestrators_and_logged(ws, monkeypatch):
+    """The fail safe keeps what it cannot tie to work; only [clean]
+    orchestrator (by BENCHDB_AGENT, never $USER) may let named pins of it
+    go, with the tracker read, and the plan names who did, what was asked
+    and what was released. Open work and golden files still pin."""
+    write(ws.p("notes/refs/t.md"), "## TRK-10\n| 20261001-200001 | bare row |\n")
+    write(ws.p("notes/refs/bare.md"), "kept 20261001-200002 for nobody\n")
+    write(ws.p("notes/refs/open.md"), "- TRK-11 kept 20261001-200004\n")
+    names = runs(ws, "20261001-200001", "20261001-200002", "20261001-200004")
+    st = states(ws, TRK_10=DONE, TRK_11=OPEN)
+    every = [os.path.basename(n) for n in names]
+    with pytest.raises(DbError, match="needs \\[clean\\] orchestrator"):
+        ws.plan(states=st, release_failsafe=every)
+    ws.cfg.orchestrator = "lead"
+    with pytest.raises(DbError, match="orchestrator \\(lead\\) only, not tester"):
+        ws.plan(states=st, release_failsafe=every)
+    monkeypatch.delenv("BENCHDB_AGENT")
+    monkeypatch.setenv("USER", "lead")
+    with pytest.raises(DbError, match="needs BENCHDB_AGENT"):
+        ws.plan(states=st, release_failsafe=every)
+    monkeypatch.setenv("BENCHDB_AGENT", "lead")
+    with pytest.raises(DbError, match="needs the tracker states"):
+        ws.plan(release_failsafe=every)
+    plan = ws.plan(states=st)
+    assert ws.planned(plan) == []
+    assert plan["pins"]["pinned_failsafe"] == 2 and "release_failsafe" not in plan
+    # Only the names given go, the bare one by its path or its name.
+    plan = ws.plan(states=st, release_failsafe=[names[1]])
+    assert ws.planned(plan) == [names[1]]
+    plan = ws.plan(states=st, release_failsafe=every)
+    assert ws.planned(plan) == names[:2]
+    assert "(pending: TRK-11 In Progress)" in ws.why(plan, names[2])
+    assert plan["release_failsafe"] == {
+        "by": "lead",
+        "asked": sorted(every),
+        "names": every[:2],
+        "kept": [every[2]],
+    }
+    assert plan["args"]["release_failsafe"] == sorted(every)
+    assert any("--release-failsafe by lead: 2 name(s)" in w for w in plan["warnings"])
+    assert any("not released" in w and every[2] in w for w in plan["warnings"])
+    lines = []
+    clean.table(plan, lines.append)
+    assert any(x.startswith("RELEASED by the fail safe's release (lead)") for x in lines)
+    assert any(x.startswith("KEPT despite --release-failsafe: ") for x in lines)
+
+
+@pytest.mark.parametrize(
+    "text,st,why",
+    [
+        # A bare row whose file names open work: kept, it may be that work's.
+        (
+            "## TRK-10\n| 20261001-200001 | row |\n\nSee TRK-11.\n",
+            dict(TRK_10=DONE, TRK_11=OPEN),
+            "(pending: TRK-11 In Progress (anywhere in the file))",
+        ),
+        # An item the tracker does not hold.
+        ("- TRK-99 kept 20261001-200001\n", {}, "(fail-safe: TRK-99 (not in the tracker))"),
+        # A change on a branch, not on main: a live worktree's spec.
+        (
+            "- openspec/changes/branchy/ kept 20261001-200001\n",
+            {},
+            "(fail-safe: openspec branchy not on main)",
+        ),
+    ],
+)
+def test_release_failsafe_keeps_open_unknown_and_unmerged(ws, monkeypatch, text, st, why):
+    write(ws.p("notes/refs/t.md"), text)
+    names = runs(ws, "20261001-200001")
+    ws.cfg.orchestrator = "lead"
+    monkeypatch.setenv("BENCHDB_AGENT", "lead")
+    plan = ws.plan(states=states(ws, TRK_1=DONE, **st), release_failsafe=names)
+    assert ws.planned(plan) == []
+    assert why in ws.why(plan, names[0])
+    assert plan["release_failsafe"]["names"] == [] and plan["release_failsafe"]["kept"] == names
+
+
+def test_release_failsafe_lets_an_only_closed_file_go(ws, monkeypatch):
+    write(ws.p("notes/refs/r.md"), "# Resume\n\nKeep 20261001-200002.\n\n## History\n\nTRK-14.\n")
+    names = runs(ws, "20261001-200002")
+    ws.cfg.orchestrator = "lead"
+    monkeypatch.setenv("BENCHDB_AGENT", "lead")
+    plan = ws.plan(states=states(ws, TRK_14=DONE), release_failsafe=names)
+    assert ws.planned(plan) == names
+    assert plan["pins"]["released"]["20261001-200002"] == [
+        "notes/refs/r.md:3 (fail safe released: fail-safe: only closed: TRK-14 Done "
+        "(anywhere in the file))"
+    ]
+
+
+def names_of(paths):
+    return sorted(os.path.basename(p) for p in paths)
 
 
 def test_a_note_maps_by_its_folder_label_and_its_name(ws):
@@ -178,10 +320,31 @@ def test_the_short_guard_and_live_topics(ws):
     for t in ("trk612-probe", "labelled", "finished", "has-wt"):
         write(ws.p("runs/%s/a.txt" % t))
         age(ws.p("runs/" + t), NOW - 1.5 * DAY)
-    os.makedirs(ws.p("wt/has-wt"))
+    ws.worktree("has-wt")
+    # A removed worktree's leftover dir is not an agent at work.
+    write(ws.p("runs/empty-wt/a.txt"))
+    age(ws.p("runs/empty-wt"), NOW - 1.5 * DAY)
+    os.makedirs(ws.p("wt/empty-wt/demo"))
+    # A dir with notes only is live until they are copied to notes/<name>:
+    # nothing reads them as refs where they are.
+    write(ws.p("runs/notes-wt/a.txt"))
+    age(ws.p("runs/notes-wt"), NOW - 1.5 * DAY)
+    write(ws.p("wt/notes-wt/NOTES.md"), "runs/notes-wt for TRK-612\n")
+    write(ws.p("wt/copied-wt/NOTES.md"), "runs/copied-wt\n")
+    write(ws.p("notes/copied-wt/NOTES.md"), "runs/copied-wt\n")
+    write(ws.p("runs/copied-wt/a.txt"))
+    age(ws.p("runs/copied-wt"), NOW - 1.5 * DAY)
     plan = ws.plan(states=st, guard_hours=6)
     assert plan["guard_hours"] == 6
-    assert sorted(ws.planned(plan)) == ["bench-logs/20261028-100000", "runs/finished"]
+    assert sorted(ws.planned(plan)) == [
+        "bench-logs/20261028-100000",
+        "runs/copied-wt",
+        "runs/empty-wt",
+        "runs/finished",
+    ]
+    assert ws.why(plan, "runs/notes-wt") == (
+        "live: wt/notes-wt holds notes not copied to notes/notes-wt (NOTES.md)"
+    )
     assert ws.why(plan, "bench-logs/20261029-100000") == "written within 6 hours"
     assert ws.why(plan, "runs/trk612-probe") == "live: TRK-612 In Progress"
     assert ws.why(plan, "runs/labelled") == "live: TRK-9 In Review is agent:labelled"

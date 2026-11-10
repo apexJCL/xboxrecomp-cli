@@ -283,8 +283,8 @@ def built_line(out, val):
 
 def host_key(info, text, cfg):
     """(key, why) of a run's host: the [hosts] markers over the run-info's
-    text first, then the uname, exactly (case-sensitive: 'guindos' and
-    'GUINDOS' are the same PC under two OSes), else (None, 'host unknown')
+    text first, then the uname, exactly (case-sensitive: 'pc' and 'PC'
+    may be the same machine under two OSes), else (None, 'host unknown')
     (D12.2)."""
     for h in cfg.hosts.values():
         if any(m.search(text) for m in h.markers):

@@ -1000,8 +1000,8 @@ never changes a command's exit code.
 | `query NAME` or `query --sql SELECT` | a named query, or a read-only SELECT |
 | `export` | the sessions as a TSV, or every table as JSONL |
 | `pull [--host KEY]` | import the records in the hosts' inboxes, then delete them there |
-| `pins [--refresh]` | the run stamps that `golden.json`, `TASKS.md`, `RESUME*.md`, `openspec/` and `[bench.gc] refs` cite in any worktree |
-| `plan [TARGET...] [--older-than DAYS] [--states FILE] [--guard-hours H] [--frames] [--json]` | what may be deleted, why, and what is refused; it saves the plan and prints its id |
+| `pins [--refresh]` | the run stamps that `golden.json`, `TASKS.md`, `RESUME*.md`, `openspec/` and `[bench.gc] refs` cite in a main checkout, and that `golden.json`, `openspec/changes/`, the files a worktree changed or left untracked and its `../notes` cite in its other worktrees |
+| `plan [TARGET...] [--older-than DAYS] [--states FILE] [--guard-hours H] [--frames] [--release-failsafe NAME...] [--json]` | what may be deleted, why, and what is refused; it saves the plan and prints its id |
 | `clean PLAN_ID [--large]` | delete what both the saved plan and a fresh plan hold, within the hour; `--large` allows over 100 GB or 20% of a disk |
 | `gc` | mark vanished artifacts missing, then optimise, rotate the backups and vacuum |
 | `regress [--build B] [--against A \| --release TAG] [--runs-only \| --builds-only] [--strict] [--json]` | a build's runs and build times against its baseline |
@@ -1015,9 +1015,33 @@ line inside a code fence is no heading) and of the file's path (a
 label), taken together. The work refs are tracker items (`BLX-n`) and
 `openspec/changes/<name>` (archived as exactly `archive/YYYY-MM-DD-<name>`).
 The citation pins while any of them is open, and stops pinning when all
-are Done or Cancelled or archived. With none, the refs anywhere in the
+are Done, Cancelled, in the Backlog (by state or group: nobody works on
+it) or archived. A game main checkout's `TASKS.md` and `RESUME*.md` are
+the exception: a Backlog item cited there still pins, because the task
+list keeps runs on purpose for later (a capture of the user's, a run
+that cannot be made again). With none, the refs anywhere in the
 file can only keep it: a citation that maps to no item keeps pinning (fail
 safe); the plan counts these in its `pins` field and `PINS:` line.
+`plan --release-failsafe NAME...` lets the named ones go (`runs/<topic>`,
+a stamp, or the plain name; put the targets before the flag), but only
+when their verdict is `fail-safe: no item` or `fail-safe: only closed`:
+a citation whose file names open work, an item the tracker does not hold
+or a change not on main still pins, as do golden files. Only the agent
+`[clean] orchestrator` names may pass it, by `BENCHDB_AGENT` (never
+`$USER`), and only with the tracker states read; the plan file records
+who passed it, the names asked, released and kept (`release_failsafe`),
+and `clean` re-plans with it.
+
+A worktree other than a game's main checkout adds only what it writes
+itself: its `openspec/changes/`, its golden files, the pipeline's seed
+and spin-wait inputs, the files it changed since its merge base with
+main's HEAD (every tracked file when it shares no commit with main),
+committed or not, and its untracked files, ignored ones included (`.md`,
+`.json`, `.txt`, outside build trees), and the `[bench.gc] refs` that leave the
+checkout (`../notes`: `wt/<name>/notes`, the agent's notes). Its
+unchanged `TASKS.md`, `RESUME*.md` and docs are copies of main's from the
+day it branched, and are not read. When git cannot list any of this
+(a failure, a main checkout without a HEAD), the plan is refused.
 
 ```toml
 [pending]
@@ -1027,6 +1051,7 @@ cache_minutes = 10   # the states are cached in <store>/tracker-states.json
 
 [clean]
 guard_hours = 6
+orchestrator = "lead"   # the one BENCHDB_AGENT that may pass --release-failsafe
 ```
 
 The states command prints `{"items": {"BLX-n": {"state": "Done", "group":
@@ -1038,7 +1063,10 @@ store's days for an unpinned run whose verdicts are all `pass` (or that
 has none), and the runs root's 2 days with at least 24 hours, when the
 tracker states were read. A run with any other verdict keeps the games'
 `[bench.gc] days`, in the store and in the retention. A runs-root topic
-stays while it is live: a `wt/<topic>` exists, or an item Ready, In
+stays while it is live: a `wt/<topic>` holds a checkout (a `.git` in it
+or one level down; an empty dir a removed worktree left is not live), or
+holds notes (`.md`, `.json`, `.txt`) not yet copied byte for byte to
+`notes/<topic>/` (nothing reads them as refs there), or an item Ready, In
 Progress, Blocked or In Review carries `agent:<topic>` or the topic's
 `blxNNN`.
 
@@ -1088,6 +1116,35 @@ game's `[bench] main_branch`, else `main`:
 [clean.integration]
 xboxrecomp = "posix-host/portability"
 ```
+
+Build outputs go by their own rule: no merge check and no pin (they are
+rebuilt from the sources), a day after their last write (`--older-than`,
+or an outputs root's `days`, may change it), and never while git tracks a
+file in them or a process has one open (a missing process list keeps
+them). A worktree's build tree also waits while the worktree is live (a
+process anywhere in `wt/<name>`, or a started item labelled
+`agent:<name>`), and `wt/build-matrix` and its trees are never planned, by realpath (an
+outputs root or link pointed into it too): the
+build-all matrix reuses them, saved exes included. They are CMake trees (`build*` or `*-ctest`, holding
+`CMakeCache.txt`) named as `wt/<name>/<tree>` or
+`wt/<name>/<checkout>/<tree>`, and, in a `kind = "outputs"` root, the
+CMake trees at its top and `dist/.stage-*`. An outputs root names a
+checkout that the floor and `[never]` keep; for these outputs only, that
+checkout's own entries do not refuse them, and everything else in it is
+refused. A sweep (`plan <root>`) lists only those shapes:
+
+```toml
+[roots.cat-out]
+path = "cat"
+kind = "outputs"
+pattern = ['build[^/]*', '[^/]+-ctest', 'dist/\.stage-[^/]+']
+```
+
+A scratch root's session dir is still an explicit-path delete as a
+whole, but one item of its scratchpad (`<entry>/scratchpad/<name>`, or
+`<entry>/<name>` when the pattern matches the scratchpad itself) may be
+named alone: it goes by its own age while the session lives, and never
+while a process has a file in it.
 
 `plan --frames` plans only the `frames/` dirs of runs in
 the db whose verdicts are all `pass`, when nothing pins them.

@@ -1,8 +1,15 @@
 """The reference text: what cites a run (design D11 guard 3). A run, host
 tree or worktree that any of it names is pinned and never deleted.
 
-It is read over every game of benchdb.toml and every worktree of each
-game's repository, and it fails closed: when git cannot list a game's
+It is read over every game of benchdb.toml: its main checkout in full,
+and of every other worktree of its repository only what the worktree
+itself writes: its open specs, its golden files and the pipeline inputs,
+the files it changed since it branched from main's HEAD, its untracked
+files, and the agent's notes beside the checkout (the game's refs that
+leave the checkout, such as ../notes, so wt/<name>/notes). A worktree's
+unchanged TASKS.md, RESUME and docs are copies of main's from the day it
+branched: a stale copy kept the runs of work main closed long ago. It
+fails closed: when git cannot list a game's
 worktrees, or a required file is missing in a main checkout (a configured
 source, or a TASKS.md or openspec/ the repo tracks), the whole plan is
 refused, because a partial reference text deletes evidence.
@@ -33,6 +40,8 @@ MAX_REF_FILE = 8 << 20
 STAGE_DIRS = ("disasm", "func_id", "abi", "recomp", "ghidra")
 # Read in every checkout that has them; required where the repo tracks them.
 CONVENTIONAL = ("TASKS.md", "openspec")
+# What a worktree that is not the main checkout adds: its own specs.
+WORKTREE_OWN = ("openspec/changes",)
 
 
 def protection(text, names, include_named=False):
@@ -234,9 +243,104 @@ def tracked(root, rel):
     return bool(r.stdout.strip())
 
 
+def _git_list(root, *args):
+    """The NUL-split paths git prints in root, or None when git fails."""
+    try:
+        r = subprocess.run(["git", "-C", root] + list(args), capture_output=True, timeout=120)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if r.returncode != 0:
+        return None
+    return [x for x in r.stdout.decode(errors="replace").split("\0") if x]
+
+
+def own_files(root, main_root):
+    """What a worktree wrote itself, relative to root: the files changed
+    since its merge base with main's HEAD (committed or not) and its
+    untracked files (an agent's notes, logs and plans). Raises DbError
+    when git cannot say: the reference text would be partial."""
+    head = _git_list(main_root, "rev-parse", "--verify", "HEAD")
+    out = _git_list(root, "ls-files", "-z", "--others", "--exclude-standard")
+    # Ignored files too: an agent's scratch notes often sit in an ignored
+    # dir. The pathspec keeps git from listing every build object.
+    ignored = _git_list(
+        root,
+        "ls-files",
+        "-z",
+        "--others",
+        "--ignored",
+        "--exclude-standard",
+        "--",
+        "*.md",
+        "*.json",
+        "*.txt",
+    )
+    if head is None or out is None or ignored is None:
+        raise DbError(
+            "cannot list what the worktree %s wrote; refusing: the reference text would be "
+            "partial" % root
+        )
+    head = head[0].strip() if head else ""
+    if not head:
+        raise DbError(
+            "cannot read the main checkout's HEAD (%s); refusing: the reference text would be "
+            "partial" % main_root
+        )
+    out += ignored
+    base = subprocess.run(
+        ["git", "-C", root, "merge-base", "HEAD", head], capture_output=True, timeout=120
+    )
+    if base.returncode == 0:
+        changed = _git_list(root, "diff", "-z", "--name-only", base.stdout.decode().strip())
+        if changed is None:
+            raise DbError(
+                "cannot diff the worktree %s; refusing: the reference text would be partial" % root
+            )
+        out += changed
+    elif base.returncode == 1:
+        # No common commit: nothing to diff against, so every tracked file
+        # is the worktree's own.
+        tracked = _git_list(root, "ls-files", "-z")
+        if tracked is None:
+            raise DbError(
+                "cannot list the worktree %s; refusing: the reference text would be partial" % root
+            )
+        out += tracked
+    else:
+        raise DbError(
+            "cannot find the merge base of the worktree %s; refusing: the reference text "
+            "would be partial" % root
+        )
+    return sorted(set(out))
+
+
+def _add_own(root, rels, skip, excl, refs):
+    """Each of rels (relative to root) that is reference text: a .md,
+    .json or .txt file outside the skipped, build and generated dirs."""
+    for rel in rels:
+        parts = rel.split("/")
+        if not parts[-1].endswith(REF_SUFFIXES) or any(x in SKIP_DIRS for x in parts[:-1]):
+            continue
+        p = os.path.join(root, *parts)
+        if os.path.islink(p) or not os.path.isfile(p):
+            continue
+        d, bad = root, False
+        for x in parts[:-1]:
+            if build_dir(d, x):
+                bad = True
+                break
+            d = os.path.join(d, x)
+            if os.path.normpath(d) in skip or refs.excluded(d):
+                bad = True
+                break
+        if not bad and not _excluded(p, excl):
+            refs.add(p)
+
+
 def read_refs(game, main_root, others, extra=(), refs=None):
     """Refs over the main checkout (every source required) and the other
-    worktrees (missing paths skipped). game is a loaded manifest."""
+    worktrees (their own specs, golden files and pipeline inputs; missing
+    paths skipped). game is a loaded manifest."""
     m = game.m
     gc = m["bench"]["gc"]
     refs = refs if refs is not None else Refs()
@@ -252,20 +356,21 @@ def read_refs(game, main_root, others, extra=(), refs=None):
         required = [m["golden"]["json"]] if m["golden"]["json"] else []
         required += [m["golden"]["audio"]] if m["golden"]["audio"] else []
         refs.golden |= {os.path.realpath(os.path.join(root, x)) for x in required}
-        required += list(gc["refs"])
         # TASKS.md and openspec/ are what most games keep, not what every
         # game has: they are required where the repo tracks them (a tracked
         # one gone from the disk is a partial text), and skipped where it
         # never had them.
-        need = [x for x in CONVENTIONAL if not main or tracked(root, x)]
-        required += need
+        need = [x for x in CONVENTIONAL if tracked(root, x)] if main else []
+        conventional = CONVENTIONAL if main else WORKTREE_OWN
+        if main:
+            required += list(gc["refs"]) + need
         # The pipeline's own inputs cite runs too: a seed's "source" names
         # the bench run that observed it.
         required += list(m["pipeline"]["seeds"])
         required += [m["pipeline"]["spin_waits"]] if m["pipeline"]["spin_waits"] else []
         # An untracked one on the disk is read all the same: a game that
         # keeps its TASKS.md out of git still cites runs in it.
-        for rel in required + [x for x in CONVENTIONAL if x not in need]:
+        for rel in required + [x for x in conventional if x not in need]:
             p = os.path.join(root, rel)
             if not os.path.exists(p):
                 if main and rel in required:
@@ -275,9 +380,21 @@ def read_refs(game, main_root, others, extra=(), refs=None):
                 _walk(p, REF_SUFFIXES, skip, excl, refs)
             elif not _excluded(p, excl):
                 refs.add(p)
-        for n in sorted(os.listdir(root)) if os.path.isdir(root) else ():
+        for n in sorted(os.listdir(root)) if main and os.path.isdir(root) else ():
             if n == "OPEN_QUESTIONS.md" or (n.startswith("RESUME") and n.endswith(".md")):
                 refs.add(os.path.join(root, n))
+        if not main and os.path.isdir(root):
+            _add_own(root, own_files(root, main_root), skip, excl, refs)
+            # The agent's notes beside its checkout (../notes: wt/<name>/notes),
+            # untracked and its own: what it keeps for its work in flight.
+            for rel in gc["refs"]:
+                if rel.split("/")[0] != "..":
+                    continue
+                p = os.path.normpath(os.path.join(root, rel))
+                if os.path.isdir(p):
+                    _walk(p, REF_SUFFIXES, skip, excl, refs)
+                elif os.path.isfile(p) and not _excluded(p, excl):
+                    refs.add(p)
     for e in extra:
         if os.path.isdir(e):
             _walk(e, None, set(), [], refs)

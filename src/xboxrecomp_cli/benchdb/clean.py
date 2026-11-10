@@ -22,6 +22,10 @@ The guards (D11.3), each checked at plan and again at clean time:
   6. in the store, D10 decides: a superseded run loses its heavy files, and
      a run dir goes whole only when every row of it is unparsed;
   7. a host tree's bench-logs/<stamp> runs each have a whole local copy.
+Build outputs (Planner.output_of: a CMake tree, a package stage) are
+regenerable: they skip guards 3 and 4 and the merge check, but keep
+guards 1, 2 and 5 (at OUTPUT_DAYS), hold no tracked file and have no
+file open in any process.
 A refusal names the rule. Nothing is renamed, moved or relinked to get
 past one."""
 
@@ -48,6 +52,19 @@ CLEAN_LOCK = "benchdb-clean.lock"
 PLAN_MAX_AGE = 3600
 # Guard 5's least age for --older-than without --force-young, in days.
 MIN_OLDER_THAN = 1.0
+# A build output's age (an outputs root's days override it): a day after
+# its last write, the review or bench that made it is over.
+OUTPUT_DAYS = 1.0
+# The CMake trees a build or test makes: build, build-win, posix-ctest.
+OUTPUT_TREE_RE = re.compile(r"build[A-Za-z0-9_.-]*|[A-Za-z0-9_.-]+-ctest")
+# A package's stage, which a failed or interrupted package leaves behind.
+OUTPUT_STAGE_RE = re.compile(r"dist/\.stage-[A-Za-z0-9_.-]+")
+# Where a session keeps its scratch files below a scratch root's entry.
+SCRATCHPAD = "scratchpad"
+# Worktree dirs whose build trees are kept on purpose: the build-all matrix
+# reuses its trees run after run (a clean would force full rebuilds), and
+# they hold the saved exes and save files the matrix compares.
+REUSED_BUILDS = ("build-matrix",)
 # guard_hours' floor for a runs topic (from review): a topic is named
 # by hand, so its live work is told only loosely.
 RUNS_GUARD_HOURS = 24.0
@@ -143,7 +160,12 @@ class Pins:
     With a pending.Pending judge each citation is weighed by the
     work it belongs to, and only a live one pins; the answer then names
     the file and line and why it is live. released keeps the names whose
-    every citation was closed work, and stats counts the judged citations."""
+    every citation was closed work, and stats counts the judged citations.
+    release_failsafe (plan --release-failsafe NAME...) is the names whose
+    fail-safe verdicts may go as closed ones would, when the judge calls
+    them releasable (no work ref at all, or only closed work in the file);
+    golden references, open work, unknown items and specs not on main
+    still pin. freed_asked keeps the asked names that were released."""
 
     def __init__(self, refs, base=None, pending=None):
         self.refs = refs
@@ -156,6 +178,8 @@ class Pins:
             for s in set(refs_mod.SIX_RE.findall(text)):
                 self.six.setdefault(s, []).append(path)
         self.released = {}
+        self.release_failsafe = frozenset()
+        self.freed_asked = set()
         self._cache = {}
 
     def where(self, path):
@@ -174,6 +198,8 @@ class Pins:
 
     def _source(self, names):
         closed, seen = [], set()
+        asked = [n for n in names if n and n in self.release_failsafe]
+        free = bool(asked)
         for n in names:
             if not n:
                 continue
@@ -186,12 +212,12 @@ class Pins:
                 seen.add(st)
                 pat = re.compile(r"(?<!\d)" + st + r"(?!\d)")
                 for path in self.stamp.get(st, ()):
-                    got = self.cite(path, pat, "%s cites %s", st, closed)
+                    got = self.cite(path, pat, "%s cites %s", st, closed, free)
                     if got:
                         return got
                 pat = re.compile(r"(?<!\d)" + st[9:] + r"(?!\d)")
                 for path in self.six.get(st[9:], ()):
-                    got = self.cite(path, pat, "%s cites %s (HHMMSS)", st[9:], closed)
+                    got = self.cite(path, pat, "%s cites %s (HHMMSS)", st[9:], closed, free)
                     if got:
                         return got
                 continue
@@ -207,26 +233,36 @@ class Pins:
                 continue
             for path, text in self.refs.files.items():
                 if pat.search(text):
-                    got = self.cite(path, pat, "%s names %s", n, closed)
+                    got = self.cite(path, pat, "%s names %s", n, closed, free)
                     if got:
                         return got
         if closed:
             first = next((n for n in names if n), "")
             self.released[first] = list(dict.fromkeys(closed))
+            if any(FREED in x for x in closed):
+                self.freed_asked.update(asked)
         return None
 
-    def cite(self, path, pat, fmt, what, closed):
+    def cite(self, path, pat, fmt, what, closed, free=False):
         """The answer for path's citations of pat, or None when the judge
-        finds every one of them closed (each added to closed)."""
+        finds every one of them closed (each added to closed). free: the
+        name was given to --release-failsafe."""
         if self.pending is None:
             return fmt % (self.where(path), what)
         for m in pat.finditer(self.refs.files[path]):
             live, failsafe, why, line = self.pending.judge(path, m.start())
             where = "%s:%d" % (self.where(path), line)
+            if live and failsafe and free and self.pending.releasable(why):
+                closed.append("%s (%s%s)" % (where, FREED, why))
+                continue
             if live:
                 return (fmt % (where, what)) + " (%s)" % why
             closed.append("%s (%s)" % (where, why))
         return None
+
+
+# The mark of a citation --release-failsafe let go, in Pins.released.
+FREED = "fail safe released: "
 
 
 # ---- helpers ------------------------------------------------------------------
@@ -664,6 +700,24 @@ BUILD_OUTPUT_RE = re.compile(
 )
 
 
+def tracked_in(d):
+    """Why a build output may not go because git tracks a file in it, or
+    None. Outside any repository nothing is tracked; a git that cannot say
+    keeps it."""
+    r = subprocess.run(
+        ["git", "-C", d, "ls-files", "-z", "--", "."], capture_output=True, timeout=120
+    )
+    if r.returncode != 0:
+        err = r.stderr.decode(errors="replace").strip()
+        if "not a git repository" in err:
+            return None
+        return "cannot list its tracked files (%s)" % (err or "git exited %d" % r.returncode)
+    if r.stdout.strip(b"\0"):
+        first = r.stdout.split(b"\0")[0].decode(errors="replace")
+        return "git tracks files in it (%s)" % first
+    return None
+
+
 def build_output(d, path):
     path = path.rstrip("/")
     if BUILD_OUTPUT_RE.search(path):
@@ -845,7 +899,7 @@ class Planner:
 
     # ---- results -----------------------------------------------------------
 
-    def add(self, root, path, rel, kind, size, mtime, rule, host="local", copy=None):
+    def add(self, root, path, rel, kind, size, mtime, rule, host="local", copy=None, age=None):
         if (host, path) in self.seen:
             return
         self.seen.add((host, path))
@@ -858,7 +912,7 @@ class Planner:
             bytes=int(size),
             mtime=int(mtime),
             rule=rule,
-            age=int(self.days(root) * 86400),
+            age=int((self.days(root) if age is None else age) * 86400),
         )
         if copy:
             # [source, destination] pairs remove_local copies first.
@@ -933,7 +987,9 @@ class Planner:
             if r.local:
                 out.append((os.path.realpath(r.path), r))
         # The deepest root first: a store inside a runs root is the store.
-        out.sort(key=lambda x: len(x[0]), reverse=True)
+        # At one path a deletable root comes first: an outputs root names a
+        # checkout that a reference-only checkout root also names.
+        out.sort(key=lambda x: (len(x[0]), x[1].deletable), reverse=True)
         return out
 
     def resolve(self, path):
@@ -971,16 +1027,24 @@ class Planner:
         rel = os.path.relpath(res, base).replace(os.sep, "/")
         return (r, res, rel, st), None
 
-    def never_hit(self, host, path):
+    def never_hit(self, host, path, output_of=None):
         """The never-path a local path is under or over: the built-in floor
-        first, which no config lifts, then the config's [never]."""
+        first, which no config lifts, then the config's [never].
+        output_of: the checkout an outputs root names, for a build output
+        in it (output_of): that one checkout's own floor and never entry do
+        not keep it (they keep everything else in the checkout)."""
         if self._floor is None:
             self._floor = local_floor(self.cfg)
-        hit = floor_hit(self._floor, path)
+        floor = self._floor
+        if output_of is not None:
+            floor = [(k, n) for k, n in floor if not (k == "tree" and n == output_of)]
+        hit = floor_hit(floor, path)
         if hit:
             return "%s (built in)" % hit
         for n in self.cfg.never.get(host, []):
             nr = spelling(os.path.realpath(n), self._names) if host == "local" else n
+            if output_of is not None and nr == output_of:
+                continue
             if under(path, nr) or under(nr, path):
                 return n
         return None
@@ -996,6 +1060,16 @@ class Planner:
             self.refuse(path if dotdot else os.path.abspath(path), why)
             return
         r, res, rel, st = got
+        reused = self.reused_build(res)
+        if reused:
+            self.refuse(res, "%s's build trees are reused on purpose" % reused, r)
+            return
+        out = self.output_of(r, res, rel, st)
+        if out is not None:
+            return self.output(r, res, rel, st, out)
+        if r.kind == "outputs":
+            self.refuse(res, "not a build output (a CMake build tree or dist/.stage-*)", r)
+            return
         kind = "link" if stat.S_ISLNK(st.st_mode) else None
         first = rel.split("/")[0]
         if r.kind == "store" and first in STORE_OWN:
@@ -1011,6 +1085,7 @@ class Planner:
             not inside
             and not r.matches(rel)
             and not (kind == "link" and r.kind == "store" and "/" not in rel)
+            and not self.scratch_item(r, rel)
         ):
             self.refuse(res, "%s does not match the %s root's pattern" % (rel, r.name), r)
             return
@@ -1120,6 +1195,12 @@ class Planner:
         if live:
             self.refuse(res, live, r)
             return
+        if self.scratch_item(r, rel):
+            # A live session's scratch: its own files may be in use now.
+            why = self.open_in(res, strict=True)
+            if why:
+                self.refuse(res, why, r)
+                return
         mt = refs_mod.newest_mtime(res)
         if merged is not None:
             # Its work is on the integration branch and no agent is in it:
@@ -1140,6 +1221,119 @@ class Planner:
         else:
             rule = "older than %s" % span(d)
         self.add(r, res, rel, kind, refs_mod.allocated(res), mt, rule)
+
+    def scratch_item(self, r, rel):
+        """Whether rel is one item of a session's scratchpad in a scratch
+        root: <entry>/scratchpad/<name>, or <entry>/<name> when the entry
+        the pattern matches is the scratchpad itself. The session's dir as
+        a whole stays an explicit-path delete; one finished item (a 5 GB
+        test tree) may go while the session lives."""
+        if r.kind != "scratch" or "/" not in rel:
+            return False
+        head, name = rel.rsplit("/", 1)
+        if name in ("", ".", ".."):
+            return False
+        if head.split("/")[-1] == SCRATCHPAD and r.matches(head):
+            return True
+        if "/" in head and head.endswith("/" + SCRATCHPAD):
+            return r.matches(head[: -len(SCRATCHPAD) - 1])
+        return False
+
+    def open_in(self, top, strict=False):
+        """Why top is in use: a process has a file in it (its cwd, an
+        executable, any open file), or None. strict: with no process list
+        it may be in use, so that is the reason."""
+        if self._procs is False:
+            self._procs = processes()
+        if self._procs is None and strict:
+            return "the processes could not be listed (it may be in use)"
+        for pid, cmd, path in self._procs or ():
+            if under(path, top):
+                return "live: pid %s (%s) has %s open" % (
+                    pid,
+                    cmd or "?",
+                    os.path.relpath(path, top),
+                )
+        return None
+
+    # ---- build outputs -------------------------------------------------------
+
+    def output_of(self, r, res, rel, st):
+        """What a build output is ('a CMake build tree', 'a package stage'),
+        or None. An outputs root's entry: a CMake tree (build*, *-ctest)
+        at its top, or dist/.stage-*. A worktrees root's sub-item: a CMake
+        tree at wt/<name>/<tree> or wt/<name>/<checkout>/<tree>. A CMake
+        tree holds CMakeCache.txt: a spec dir named build-notes does not."""
+        if not stat.S_ISDIR(st.st_mode):
+            return None
+        parts = rel.split("/")
+        name = parts[-1]
+        cmake = OUTPUT_TREE_RE.fullmatch(name) and os.path.isfile(
+            os.path.join(res, "CMakeCache.txt")
+        )
+        if r.kind == "outputs":
+            if len(parts) == 1 and cmake:
+                return "a CMake build tree"
+            if OUTPUT_STAGE_RE.fullmatch(rel):
+                return "a package stage"
+            return None
+        if r.kind == "worktrees" and len(parts) in (2, 3) and cmake and r.matches(parts[0]):
+            return "a CMake build tree"
+        return None
+
+    def output(self, r, res, rel, st, what):
+        """Guards for a build output: no merge check and no pins (it is
+        rebuilt from the sources, and a note naming it cites a path, not
+        evidence), but the floor, the pattern, no tracked file in it, no
+        process in it, its worktree not live, and OUTPUT_DAYS since its last
+        write."""
+        own = os.path.realpath(r.path) if r.kind == "outputs" else None
+        hit = self.never_hit("local", res, output_of=own)
+        if hit:
+            self.refuse(res, "under or over the never-path %s" % hit, r)
+            return
+        if r.kind == "outputs" and not r.matches(rel):
+            self.refuse(res, "%s does not match the %s root's pattern" % (rel, r.name), r)
+            return
+        if r.own and st.st_uid != os.getuid():
+            self.refuse(res, "owned by uid %d, not this user" % st.st_uid, r)
+            return
+        why = tracked_in(res)
+        if why:
+            self.refuse(res, why, r)
+            return
+        if r.kind == "worktrees":
+            # The worktree's agent may be mid-build with no file open (between
+            # steps): its started item or a process anywhere in its dir keeps
+            # the tree, as it keeps the whole dir.
+            why = self.live_tree(os.path.join(os.path.realpath(r.path), rel.split("/")[0]))
+            if why:
+                self.refuse(res, why, r)
+                return
+        why = self.open_in(res, strict=True)
+        if why:
+            self.refuse(res, why, r)
+            return
+        if self.older_than is not None:
+            d = float(self.older_than)
+        elif r.kind == "outputs" and r.days is not None:
+            d = r.days
+        else:
+            d = OUTPUT_DAYS
+        mt = refs_mod.newest_mtime(res)
+        if mt > self.now - d * 86400:
+            self.refuse(res, "written within %s" % span(d), r)
+            return
+        self.add(
+            r,
+            res,
+            rel,
+            "tree",
+            refs_mod.allocated(res),
+            mt,
+            "%s, older than %s" % (what, span(d)),
+            age=d,
+        )
 
     def live(self, r, rel):
         """Why a runs-root entry is being written now, or None. Only with
@@ -1297,19 +1491,27 @@ class Planner:
 
     # ---- merged worktrees ----------------------------------------------------
 
+    def reused_build(self, res):
+        """The wt/<name> of REUSED_BUILDS that res is or lies in, by its
+        realpath, under any worktrees root: an outputs root or a link
+        pointed into it is refused as well."""
+        real = os.path.realpath(res)
+        for w in self.cfg.roots.values():
+            if not (w.local and w.kind == "worktrees"):
+                continue
+            for name in REUSED_BUILDS:
+                d = os.path.realpath(os.path.join(w.path, name))
+                if real == d or real.startswith(d + os.sep):
+                    return "wt/" + name
+        return None
+
     def live_tree(self, top):
         """Why a worktree dir is in use now, or None: a process has a file
         (its cwd, an executable, any open file) in it, or (with tracker states) a started
         item carries its name as agent:<name> or its blxNNN."""
-        if self._procs is False:
-            self._procs = processes()
-        for pid, cmd, path in self._procs or ():
-            if under(path, top):
-                return "live: pid %s (%s) has %s open" % (
-                    pid,
-                    cmd or "?",
-                    os.path.relpath(path, top),
-                )
+        why = self.open_in(top)
+        if why:
+            return why
         if self.judge is not None:
             why = self.judge.live_topic(os.path.basename(top), ())
             if why:
@@ -1599,6 +1801,19 @@ class Planner:
         if not os.path.isdir(base):
             self.refuse(base, "the root %s does not exist" % r.name, r)
             return
+        if r.kind == "outputs":
+            # Only the shapes an outputs root holds: the rest of a checkout
+            # is its sources.
+            names = sorted(os.listdir(base))
+            cands = [n for n in names if OUTPUT_TREE_RE.fullmatch(n)]
+            dist = os.path.join(base, "dist")
+            if os.path.isdir(dist) and not os.path.islink(dist):
+                cands += ["dist/" + n for n in sorted(os.listdir(dist)) if n.startswith(".stage-")]
+            for n in cands:
+                p = os.path.join(base, *n.split("/"))
+                if os.path.isdir(p) and not os.path.islink(p) and r.matches(n):
+                    self.check_local(p)
+            return
         for n in sorted(os.listdir(base)):
             p = os.path.join(base, n)
             if r.kind == "store":
@@ -1759,6 +1974,7 @@ class Planner:
             by[k][w] = by[k].get(w, 0) + 1
         kept = [x for x in self.refused if x["why"].startswith("pinned: ")]
         fs = [x for x in kept if "(fail-safe:" in x["why"] or "(anywhere in the file)" in x["why"]]
+        freed = {k: v for k, v in self.pins.released.items() if any(FREED in x for x in v)}
         return dict(
             tracker=self.judge.items is not None,
             citations={k: sum(v.values()) for k, v in by.items()},
@@ -1767,6 +1983,7 @@ class Planner:
             pinned_failsafe=len(fs),
             pinned_golden=sum(1 for x in kept if "(golden reference)" in x["why"]),
             released=dict(sorted(self.pins.released.items())),
+            released_failsafe=sorted(freed),
         )
 
     # ---- remote roots ------------------------------------------------------
@@ -2145,6 +2362,31 @@ def check_older_than(days, force_young):
     return days
 
 
+def check_release_failsafe(cfg, judge, names):
+    """The agent allowed to let the fail safe go, or DbError. A fail-safe
+    pin is a citation benchdb could not tie to any work: only the
+    orchestrator, who knows what the workspace still needs, may release
+    them, and only with the tracker read (without it every item is
+    unknown, and every pin would go). It names what it lets go: a blanket
+    release would free runs a note keeps for work benchdb cannot see.
+    BENCHDB_AGENT is required (not $USER, which every agent shares)."""
+    who = os.environ.get("BENCHDB_AGENT", "").strip()
+    if not cfg.orchestrator:
+        raise DbError("--release-failsafe needs [clean] orchestrator in benchdb.toml")
+    if not who:
+        raise DbError("--release-failsafe needs BENCHDB_AGENT (the orchestrator's name)")
+    if who != cfg.orchestrator:
+        raise DbError(
+            "--release-failsafe is for the orchestrator (%s) only, not %s (BENCHDB_AGENT)"
+            % (cfg.orchestrator, who)
+        )
+    if judge is None or judge.items is None:
+        raise DbError("--release-failsafe needs the tracker states ([pending] or --states)")
+    if not names:
+        raise DbError("--release-failsafe needs the names to release")
+    return who
+
+
 def make_plan(
     cfg,
     db,
@@ -2157,12 +2399,14 @@ def make_plan(
     states=None,
     guard_hours=None,
     frames=False,
+    release_failsafe=(),
 ):
     """The plan of targets (as split_targets reads them); with none, the
     local store and runs roots. Raises DbError when the reference text
     cannot be read whole. states (a tracker states file) and [pending]
     turn the pending judge on, guard_hours (or [clean] guard_hours) the
-    short age, frames the --frames plan."""
+    short age, frames the --frames plan, release_failsafe lets the fail
+    safe's pins of those names go (check_release_failsafe)."""
     cfg.require("plan")
     older_than = check_older_than(older_than, force_young)
     now = now if now is not None else time.time()
@@ -2183,7 +2427,13 @@ def make_plan(
             "days apply" % guard
         )
         guard = None
+    if release_failsafe is True or release_failsafe is False:
+        # A plan saved before the flag took names: release nothing.
+        release_failsafe = ()
+    asked = sorted({n.strip().rstrip("/\\") for n in release_failsafe or () if n.strip()})
+    by = check_release_failsafe(cfg, judge, asked) if release_failsafe else None
     pl = Planner(cfg, db, older_than, force_dirty, now, refs, judge, guard)
+    pl.pins.release_failsafe = frozenset(asked)
     roots, local, remote = split_targets(cfg, targets)
     if not targets:
         roots = [r.name for r in cfg.roots.values() if r.local and r.kind in ("store", "runs")]
@@ -2230,11 +2480,28 @@ def make_plan(
             states=states,
             guard_hours=guard_hours,
             frames=bool(frames),
+            release_failsafe=asked,
         )
     )
     stats = pl.pin_stats()
     if stats is not None:
         plan["pins"] = stats
+    if by is not None:
+        # Logged in the plan file: who let the fail safe go, and which
+        # names it held that now may be deleted.
+        freed = stats["released_failsafe"] if stats else []
+        kept = [n for n in asked if n not in pl.pins.freed_asked]
+        plan["release_failsafe"] = dict(by=by, asked=asked, names=freed, kept=kept)
+        warnings.append(
+            "--release-failsafe by %s: %d name(s) the fail safe kept are no longer pinned"
+            % (by, len(freed))
+        )
+        if kept:
+            warnings.append(
+                "--release-failsafe: not released (not pinned by a releasable fail safe: "
+                "open work, an unknown item, a spec not on main, or no fail safe): %s"
+                % ", ".join(kept)
+            )
     if guard is not None:
         plan["guard_hours"] = guard
     if older_than is not None and older_than < MIN_OLDER_THAN:
@@ -2436,6 +2703,7 @@ def clean(cfg, db, pid, large=False, force_dirty=False, now=None, refs=None, say
             args.get("states"),
             args.get("guard_hours"),
             bool(args.get("frames")),
+            args.get("release_failsafe") or (),
         )
         kept, skipped = intersect(old, fresh)
         why = over_cap(cfg, kept, fresh.get("disks", {}))
@@ -2642,6 +2910,14 @@ def table(plan, out_say=print):
                 len(ps["released"]),
             )
         )
+    rf = plan.get("release_failsafe")
+    if rf:
+        out_say(
+            "RELEASED by the fail safe's release (%s): %s"
+            % (rf["by"], ", ".join(rf["names"]) or "none")
+        )
+        if rf.get("kept"):
+            out_say("KEPT despite --release-failsafe: %s" % ", ".join(rf["kept"]))
     out_say(
         "plan %s: %d to remove, %s; %d refused"
         % (plan.get("id"), len(plan["items"]), human(plan["bytes"]), len(plan["refused"]))

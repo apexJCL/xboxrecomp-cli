@@ -23,7 +23,7 @@ CREATE TABLE hosts (
   label TEXT
 );
 CREATE TABLE host_names (          -- what a run-info's host: line says -> key
-  seen TEXT PRIMARY KEY,           -- 'Scylla', 'GUINDOS', 'azathoth'
+  seen TEXT PRIMARY KEY,           -- 'steamdeck', 'PC', 'mac-a'
   host TEXT NOT NULL REFERENCES hosts(key)
 );
 

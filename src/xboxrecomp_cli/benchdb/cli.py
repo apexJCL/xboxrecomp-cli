@@ -545,6 +545,16 @@ def _cfg_plan(p):
         action="store_true",
         help="plan only the frame dumps of passing, unpinned runs in the db",
     )
+    p.add_argument(
+        "--release-failsafe",
+        nargs="+",
+        action="extend",
+        metavar="NAME",
+        default=[],
+        help="let the fail safe's pins of these names go (runs/<topic> or the plain "
+        "name), when they cite no work or only closed work; for the [clean] "
+        "orchestrator only, logged in the plan; put the targets before it",
+    )
     p.add_argument("--json", action="store_true", help="the plan as JSON")
 
 
@@ -564,6 +574,7 @@ def cmd_plan(a, cfg):
         states=os.path.abspath(a.states) if a.states else None,
         guard_hours=a.guard_hours,
         frames=a.frames,
+        release_failsafe=a.release_failsafe,
     )
     pid, path = clean.save_plan(cfg, plan)
     if a.json:
