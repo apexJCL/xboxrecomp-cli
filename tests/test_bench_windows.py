@@ -418,7 +418,7 @@ def test_pull_windows_gets_frames_and_pulls(win, monkeypatch, capsys, tmp_path):
     calls(win)
     bg.pull_windows(b, "s", "20261024-120000", str(log), ["1", "2"])
     out = capsys.readouterr().out
-    assert "golden: s frame_2.bmp was not dumped" in out
+    assert "golden: s frame_2 was not dumped" in out
     assert "golden: s: some flip dumps were not pulled" in out
     assert (log / "frames" / "frame_1.bmp").exists() and (
         log / "frames" / "flip_00080.bmp"
@@ -426,7 +426,10 @@ def test_pull_windows_gets_frames_and_pulls(win, monkeypatch, capsys, tmp_path):
     assert seen == [("pulls", "s", str(log / "game-stdio.log"))]
     batches = [e for k, _, e in calls(win) if k == "sftp"]
     remote = "/D:/bench/bench/blinx2/bench-logs/20261024-120000/frames"
+    # Both spellings asked for, PNG first: the run's toolkit picks one.
+    assert '-get "%s/frame_1.png"' % remote in batches[0]
     assert '-get "%s/frame_1.bmp"' % remote in batches[0]
+    assert '-get "%s/flip_00081.png"' % remote in batches[1]
     assert '-get "%s/flip_00081.bmp"' % remote in batches[1]
 
 

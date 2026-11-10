@@ -1,6 +1,7 @@
-"""Frame dumps as lossless PNG: the toolkit's dumpers write BMP (a copy in
-the render path, so the game's timing is untouched) and the CLI turns them
-into PNG once the run is over. Standard library only.
+"""Frame dumps as lossless PNG. A toolkit with img_dump (src/platform/
+img_dump.h) writes its dumps as PNG itself; an older one writes BMP, which
+the CLI turns into PNG once the run is over. Every reader takes either
+spelling (existing()). Standard library only.
 
   <game> frames compact [--dry-run] [--jobs N] [--pins FILE]... [--no-pins] DIR...
   xbr frames compact ...            the same outside a game
@@ -41,7 +42,14 @@ and each file left as pinned; it writes and removes nothing.
 The commands that run the game and keep frames (bench golden, golden run,
 hud-map capture and check) do the same to the frames they keep, once the
 run is over and the check has read them. XBR_FRAMES_BMP=1 (the environment,
-or scripts/bench.env for bench) or --bmp-frames keeps their BMPs.
+or scripts/bench.env for bench) or --bmp-frames keeps their BMPs, and asks
+the runtime for BMPs (RECOMP_DEBUG=dump_format=bmp).
+
+The dump budget: on macOS the runtime stops dumping once a run has written
+2 GiB of images (RECOMP_DEBUG=dump_budget_mb, the Mac's disk is the
+workbench's) and says so in one "[DUMP] budget:" line. The commands that run
+the game on the Mac take --big-ok (dump_budget_mb=0, no cap) and report
+the line when a run hit it (budget_line()).
 """
 
 import os
@@ -85,6 +93,54 @@ def existing(path):
 
 def with_png(name):
     return os.path.splitext(name)[0] + ".png"
+
+
+def spellings(names):
+    """Each dump name in both spellings, PNG first: what a pull asks the
+    host for, since the run's toolkit decides which one it wrote."""
+    out = []
+    for n in names:
+        stem, ext = os.path.splitext(n)
+        if ext.lower() in (".bmp", ".png"):
+            out += [stem + ".png", stem + ".bmp"]
+        else:
+            out.append(n)
+    return out
+
+
+def missing(dest, names):
+    """The names of `names` with neither spelling in dest."""
+    return [n for n in names if not os.path.isfile(existing(os.path.join(dest, n)))]
+
+
+# The runtime's debug keys (RECOMP_DEBUG) the commands that run the game add.
+DUMP_BMP = "dump_format=bmp"
+BIG_OK = "dump_budget_mb=0"
+BUDGET_TAG = "[DUMP] budget:"
+
+
+def budget_line(log):
+    """The runtime's "[DUMP] budget:" line in the game log `log` (the run
+    stopped dumping at its cap), else None."""
+    try:
+        with open(log, "rb") as f:
+            for raw in f:
+                if BUDGET_TAG.encode() in raw:
+                    return raw.decode("utf-8", "replace").strip()
+    except OSError:
+        pass
+    return None
+
+
+def budget_warning(log, flag="--big-ok"):
+    """The message for a run that hit the dump budget, else None."""
+    line = budget_line(log)
+    if line is None:
+        return None
+    return (
+        "the run hit the Mac's dump budget and stopped dumping (%s); frames after it are "
+        "missing. Point heavy output at the PC, or pass %s for no cap" % (line, flag)
+    )
 
 
 # ---- BMP in: (w, h, bpp, pixels top-down, RGB or RGBA) ------------------

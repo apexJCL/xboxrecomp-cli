@@ -149,10 +149,13 @@ verdict; one that is pass-with-known keeps only the images its check read
 Both have their run's frames/ on the host removed. A run that fails, is
 INCOMPLETE or INCONCLUSIVE, or --record, keeps everything.
 
---bmp-frames (golden; or XBR_FRAMES_BMP=1): keep the frames a golden keeps
-as the dumper's BMPs. Without it they become PNGs of the same names once
-pulled, checked and pruned (`frames compact`: lossless, each one read back
-and compared before its BMP goes; a quarter of the size or less).
+--bmp-frames (golden; or XBR_FRAMES_BMP=1): the runtime dumps BMP
+(RECOMP_DEBUG=dump_format=bmp) and the frames a golden keeps stay BMP.
+Without it a toolkit with img_dump writes lossless PNG itself (1-91% of
+the BMP a frame, about half over a golden run); an older one's BMPs become PNGs of the same names once pulled,
+checked and pruned (`frames compact`: each read back and compared before
+its BMP goes). The pulls take either spelling. Bench hosts have no dump
+budget (the Mac's 2 GiB cap is for golden run and hud-map; --big-ok there).
 
 --proton-log (any command that runs the game or pulls logs; or
 BENCH_PROTON_LOG=full): keep and pull Proton's whole log,

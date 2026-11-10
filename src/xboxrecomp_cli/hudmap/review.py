@@ -4,7 +4,7 @@ One static HTML file beside the capture: per captured frame, the frame at
 4:3 with each element's boxes coloured by kind and labelled with element,
 group and site, and beside it a preview at the wide ratio (the frame in
 grey pads, each element's crop moved or stretched by its kind's rule).
-The frames are the capture's BMPs, linked by relative path, never copied
+The frames are the capture's pictures (PNG, or an older toolkit's BMP), linked by relative path, never copied
 or embedded: the sheet is as private as the capture.
 """
 

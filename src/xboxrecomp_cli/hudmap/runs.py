@@ -122,6 +122,24 @@ def check_env(env, frames_dir, dumpat):
     return env
 
 
+def dump_env(env, a):
+    """--bmp-frames asks the runtime for BMP dumps, --big-ok lifts the
+    Mac's dump budget (frames.DUMP_BMP, frames.BIG_OK)."""
+    from ..golden_run import add_list
+
+    if getattr(a, "bmp_frames", False):
+        add_list(env, "RECOMP_DEBUG", frame_files.DUMP_BMP)
+    if getattr(a, "big_ok", False):
+        add_list(env, "RECOMP_DEBUG", frame_files.BIG_OK)
+    return env
+
+
+def budget_say(logp, say):
+    w = frame_files.budget_warning(logp)
+    if w:
+        say("hud-map: WARNING " + w)
+
+
 _FRAME_TYPE_RE = re.compile(r'"type"\s*:\s*"frame"')
 _FRAME_NO_RE = re.compile(r'"frame"\s*:\s*(\d+)')
 DONE_RE = re.compile(r"^\[hud\.capture\] done:", re.M)
@@ -320,7 +338,7 @@ def do_capture(G, a, say=print, popen=subprocess.Popen):
     if table:
         table = capture_table(G, table, out)
     cfg = run_config(os.path.join(out, "run-config.toml"), "4:3", mod, a.level == 1)
-    env = capture_env(base_env(os.environ, scen_env, out, cfg), out, frames, table)
+    env = dump_env(capture_env(base_env(os.environ, scen_env, out, cfg), out, frames, table), a)
     logp = os.path.join(out, "game-stdio.log")
     last = frames[0] + frames[1] - 1
     with locked("%s hud-map capture %s" % (G.slug, a.scenario), a.lock_wait, say):
@@ -336,7 +354,9 @@ def do_capture(G, a, say=print, popen=subprocess.Popen):
             )
     got = captured_up_to(jsonl)
     say("hud-map capture: %s, %s (exit %s); frames up to %d of %d" % (out, why, rc, got, last))
-    # capture.jsonl keeps the dumper's .bmp names; Frame reads either.
+    budget_say(logp, say)
+    # capture.jsonl names what the dumper wrote; an older toolkit's .bmp
+    # becomes a PNG here, and Frame reads either.
     frame_files.after_run([out], say=say, bmp=getattr(a, "bmp_frames", False), match=_FRAME_BMP)
     if not os.path.exists(jsonl):
         raise CliError("no capture.jsonl in %s: see game-stdio.log" % out)
@@ -399,8 +419,13 @@ def do_check(G, a, say=print, popen=subprocess.Popen):
                     )
                     os.makedirs(os.path.join(d, "frames"), exist_ok=True)
                     cfg = run_config(os.path.join(d, "run-config.toml"), r, mod, on)
-                    env = check_env(
-                        base_env(os.environ, scen_env, d, cfg), os.path.join(d, "frames"), dumpat
+                    env = dump_env(
+                        check_env(
+                            base_env(os.environ, scen_env, d, cfg),
+                            os.path.join(d, "frames"),
+                            dumpat,
+                        ),
+                        a,
                     )
                     logp = os.path.join(d, "game-stdio.log")
                     flog = FlipLog(logp)
@@ -417,6 +442,7 @@ def do_check(G, a, say=print, popen=subprocess.Popen):
                         "hud-map check: %s %s mod %s: %s (exit %s)"
                         % (scen, r, "on" if on else "off", why, rc)
                     )
+                    budget_say(logp, say)
                     runs[(r, on)] = (d, rc, why)
             todo.append((scen, runs))
     # Out of the lock: the frames to PNG, then the sheets that link them.

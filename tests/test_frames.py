@@ -499,3 +499,90 @@ def test_link_never_overwrites_a_png_made_meanwhile(tmp_path, monkeypatch):
     assert status == "conflict" and p.exists()
     assert (tmp_path / "f.png").read_bytes() == b"theirs"
     assert not [n for n in os.listdir(tmp_path) if ".tmp-" in n]
+
+
+# rgb.png of the toolkit's tests/img_dump (stb_image_write, as the runtime
+# writes a dump): 37x23 RGB of its frame() pattern.
+STB_PNG = (
+    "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"
+)
+
+
+def stb_pattern(w=37, h=23):
+    """tests/img_dump's frame(): bytes B, G, R from x, y and an LCG."""
+    seed, out = 12345, bytearray()
+    for y in range(h):
+        for x in range(w):
+            seed = (seed * 1103515245 + 12345) & 0xFFFFFFFF
+            b, g = (x * 3) & 0xFF, (y * 5) & 0xFF
+            r = (seed >> 16) & 0xFF if (x + y) & 1 else (x ^ y) & 0xFF
+            out += bytes((r, g, b))
+    return bytes(out)
+
+
+def test_decode_png_reads_the_runtimes_stb_png(tmp_path):
+    import base64
+
+    p = tmp_path / "frame_0001.png"
+    p.write_bytes(base64.b64decode("".join(STB_PNG)))
+    w, h, bpp, px = F.decode_png(p.read_bytes())
+    assert (w, h, bpp) == (37, 23, 3)
+    assert bytes(px) == stb_pattern()
+
+
+def test_spellings_and_missing(tmp_path):
+    assert F.spellings(["frame_0001.png", "flip_00061.bmp", "pulls.txt"]) == [
+        "frame_0001.png",
+        "frame_0001.bmp",
+        "flip_00061.png",
+        "flip_00061.bmp",
+        "pulls.txt",
+    ]
+    (tmp_path / "flip_00061.bmp").write_bytes(b"BM")
+    (tmp_path / "flip_00062.png").write_bytes(b"x")
+    names = ["flip_00061.png", "flip_00062.bmp", "flip_00063.bmp"]
+    assert F.missing(str(tmp_path), names) == ["flip_00063.bmp"]
+
+
+def test_budget_warning(tmp_path):
+    log = tmp_path / "game-stdio.log"
+    log.write_text("[flip] 1\n")
+    assert F.budget_warning(str(log)) is None
+    assert F.budget_warning(str(tmp_path / "none.log")) is None
+    log.write_text(
+        "[flip] 1\n[DUMP] budget: 2047 MiB written or queued, the run's cap is 2048 MiB"
+        " (RECOMP_DEBUG=dump_budget_mb); no further dumps\n"
+    )
+    w = F.budget_warning(str(log))
+    assert "2047 MiB written or queued" in w and "--big-ok" in w

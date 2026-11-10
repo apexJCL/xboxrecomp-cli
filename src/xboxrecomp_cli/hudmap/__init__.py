@@ -32,7 +32,12 @@ def _run_opts(p):
     p.add_argument(
         "--bmp-frames",
         action="store_true",
-        help="keep the frame dumps as BMP (default: lossless PNG after the run; XBR_FRAMES_BMP=1)",
+        help="the runtime dumps BMP, kept as BMP (default: lossless PNG; XBR_FRAMES_BMP=1)",
+    )
+    p.add_argument(
+        "--big-ok",
+        action="store_true",
+        help="no cap on the bytes a run dumps (the Mac's default stops dumping at 2 GiB)",
     )
 
 

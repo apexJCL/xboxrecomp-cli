@@ -3,8 +3,8 @@ Metal, or the CPU path), headless and silent, one at a time under the Mac
 run lock, each stopped once the last frame its check reads is dumped.
 
   <game> golden run [SCEN...] [--backend metal|cpu] [--secs S] [--exe PATH]
-                    [--out DIR] [--keep-frames] [--bmp-frames] [--lock-wait S]
-                    [VAR=val...]
+                    [--out DIR] [--keep-frames] [--bmp-frames] [--big-ok]
+                    [--lock-wait S] [VAR=val...]
 
 SCEN: golden.json's scenarios (default: all, in its order). Per scenario:
 
@@ -15,7 +15,10 @@ SCEN: golden.json's scenarios (default: all, in its order). Per scenario:
          (the run's save/; with RECOMP_HDD_DIR=@seed:PATH, a copy of the
          hdd tree PATH, relative to the game root, in the run's hdd/
          instead, its UDATA the save), frame dumps by flip (fb_dump into the run's
-         frames/, fb_dump_at = golden dumpat), then the VAR=val arguments
+         frames/, fb_dump_at = golden dumpat; PNG from a toolkit with img_dump,
+         dump_format=bmp with --bmp-frames), dump_budget_mb=0 with --big-ok (no
+         cap on the bytes the run dumps; the Mac's default is 2 GiB, and a run
+         that reaches it says so after its check), then the VAR=val arguments
          (RECOMP_TRACE and RECOMP_DEBUG add up, comma-joined)
   lock   ~/.recomp-mac-run.lock, as the workspace's mac-run-lock.sh takes
          it (a directory with pid and cmd; a dead holder's lock is taken
@@ -35,10 +38,10 @@ SCEN: golden.json's scenarios (default: all, in its order). Per scenario:
          "verdict: SCEN WORD" line in the run's golden.txt; a passing run's
          frame dumps dropped unless --keep-frames, or unless its flips
          presented a surface the walker did not draw
-  png    once every scenario has run and the lock is released, the frames
-         left in each run's frames/ become PNGs of the same names (frames
-         compact: each read back and compared before its BMP goes), unless
-         --bmp-frames or XBR_FRAMES_BMP=1
+  png    once every scenario has run and the lock is released, any BMP frames
+         left in each run's frames/ (an older toolkit writes BMP) become PNGs of
+         the same names (frames compact: each read back and compared before its
+         BMP goes), unless --bmp-frames or XBR_FRAMES_BMP=1
 
 Run dirs: DIR/<stamp>-<backend>-<scen>/ (DIR: --out, default the game's
 bench-logs/) with run-info.txt, game-stdio.log, frames/, save/ (or hdd/,
@@ -250,8 +253,10 @@ def add_list(env, k, v):
     env[k] = env[k] + "," + v if env.get(k) else v
 
 
-def run_env(base, scen_env, backend, run_dir, dumpat, extra):
+def run_env(base, scen_env, backend, run_dir, dumpat, extra, bmp=False, big_ok=False):
     """The game's environment for one run (see the module doc)."""
+    from . import frames
+
     env = {k: v for k, v in base.items() if not k.startswith("RECOMP_")}
     env.update(scen_env)
     env.update(
@@ -267,6 +272,10 @@ def run_env(base, scen_env, backend, run_dir, dumpat, extra):
     add_list(
         env, "RECOMP_DEBUG", "fb_dump=%s/,fb_dump_at=%s" % (os.path.join(run_dir, "frames"), dumpat)
     )
+    if bmp:
+        add_list(env, "RECOMP_DEBUG", frames.DUMP_BMP)
+    if big_ok:
+        add_list(env, "RECOMP_DEBUG", frames.BIG_OK)
     for k, v in extra:
         if k in ("RECOMP_TRACE", "RECOMP_DEBUG"):
             add_list(env, k, v)
@@ -387,7 +396,16 @@ def run_one(o, scen, sc, scen_env, secs, say):
     d = os.path.join(o["out"], "%s-%s-%s" % (stamp, o["backend"], scen))
     os.makedirs(os.path.join(d, "frames"))
     dumpat = G.dumpat_ranges(sc, backend=o["backend"])
-    env = run_env(os.environ, scen_env, o["backend"], d, dumpat, o["extra"])
+    env = run_env(
+        os.environ,
+        scen_env,
+        o["backend"],
+        d,
+        dumpat,
+        o["extra"],
+        bmp=o.get("bmp", False),
+        big_ok=o.get("big_ok", False),
+    )
     hdd = seed_hdd(env, o["root"], d, o.get("game_files"))
     if hdd is None:
         os.makedirs(os.path.join(d, "save"))
@@ -521,6 +539,7 @@ def parse(args):
         "out": None,
         "keep": False,
         "bmp": False,
+        "big_ok": False,
         "lock_wait": 3600,
         "extra": [],
     }
@@ -545,6 +564,8 @@ def parse(args):
             o["keep"] = True
         elif a == "--bmp-frames":
             o["bmp"] = True
+        elif a == "--big-ok":
+            o["big_ok"] = True
         elif a.startswith("-"):
             raise RunError("golden run: unknown option %s" % a)
         elif "=" in a:
@@ -571,9 +592,9 @@ def cmd_run(args):
     o["root"] = game.root
     o["game_files"] = game.game_files
     o["exe"] = o["exe"] or game.exe(game.build_dir("macos"), "macos")
-    if not o["out"]:
-        from . import frames as frame_files
+    from . import frames as frame_files
 
+    if not o["out"]:
         o["out"] = os.path.join(game.root, "bench-logs")
         w = frame_files.logs_warning(game.root)
         if w:
@@ -634,6 +655,9 @@ def cmd_run(args):
                 mem = mem_summary(os.path.join(d, "game-stdio.log"))
                 if mem:
                     say(mem)
+                bw = frame_files.budget_warning(os.path.join(d, "game-stdio.log"))
+                if bw:
+                    say("golden run: WARNING " + bw)
                 erc, lines = end_check(d, why, rc, game.m["bench"]["crash_tag"])
                 for x in lines:
                     say(x)

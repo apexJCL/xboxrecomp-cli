@@ -1074,11 +1074,13 @@ def _pull_frames(b, cfg, stamp, log, out, last=3):
 
     frames = "%s/bench-logs/%s/frames" % (cfg.remote_game, stamp)
     rc, text = b.host.powershell(
-        "Get-ChildItem -LiteralPath %s -Filter *.bmp | Sort-Object Name | "
-        "Select-Object -Last %d | ForEach-Object { $_.Name }" % (ps_quote(frames), last),
+        "Get-ChildItem -LiteralPath %s -File | Where-Object { $_.Extension -in '.png','.bmp' } | "
+        "Sort-Object Name | Select-Object -Last %d | ForEach-Object { $_.Name }"
+        % (ps_quote(frames), last),
         capture=True,
     )
-    names = [x.strip() for x in (text or "").splitlines() if x.strip().endswith(".bmp")]
+    # PNG from a toolkit with img_dump, BMP from an older one.
+    names = [x.strip() for x in (text or "").splitlines() if x.strip().endswith((".png", ".bmp"))]
     if rc or not names:
         out("frames: none on the host in %s" % frames)
         return

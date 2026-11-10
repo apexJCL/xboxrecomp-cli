@@ -11,7 +11,7 @@ nowhere else. One JSON object per line, each VA a "0x%08X" string:
           level 0 adds "draw": VA and "name": S (the [capture] draws row)
   frame   {"type": "frame", "frame": F, "flip": N|null,
            "canvas": {w, h, origin, y, view, target, pad}|null,
-           "bmp": "frame_NNNNN.bmp"|null}
+           "bmp": "frame_NNNNN.png"|"frame_NNNNN.bmp"|null}
 
 - A frame's sprites come before its frame line, so a frame line means the
   frame is complete. Guest frames count from 1.

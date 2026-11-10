@@ -13,6 +13,7 @@ import sys
 import tempfile
 import time
 
+from .. import frames as frame_files
 from .checks import check_present_mismatch, check_run_end, report_mem
 from .remote import BenchError, host_path, quote_words
 from .sync import rsync
@@ -243,12 +244,21 @@ def prune(b, runs, res, words=None):
             b.say("golden: the host's frames/ were not all removed (exit %d)" % rc)
 
 
+def pull_filters(names):
+    """rsync filter arguments that take exactly NAMES (in both spellings)
+    from a run's frames/ and nothing else."""
+    return ["--include=%s" % n for n in frame_files.spellings(names)] + ["--exclude=*"]
+
+
 def pull_windows(b, scen, stamp, log, idxs):
     """A Windows run's checked frames and the flips the check reads, by sftp
     (as the rsync pulls below do on a POSIX host)."""
     frames = os.path.join(log, "frames")
-    for name in b.host.pull_frames(stamp, ["frame_%s.bmp" % i for i in idxs], frames):
-        b.say("golden: %s %s was not dumped" % (scen, name))
+    # Both spellings asked for: the run's toolkit decides PNG or BMP.
+    checked = ["frame_%s.png" % i for i in idxs]
+    b.host.pull_frames(stamp, frame_files.spellings(checked), frames)
+    for name in frame_files.missing(frames, checked):
+        b.say("golden: %s %s was not dumped" % (scen, os.path.splitext(name)[0]))
     pulls = os.path.join(frames, "pulls.txt")
     with open(pulls, "w", encoding="utf-8") as f:
         rc, _ = golden_py(b, "pulls", scen, os.path.join(log, "game-stdio.log"), stdout=f)
@@ -256,7 +266,8 @@ def pull_windows(b, scen, stamp, log, idxs):
     if rc == 0:
         with open(pulls, encoding="utf-8") as f:
             names = [x.strip() for x in f if x.strip()]
-    if b.host.pull_frames(stamp, names, frames):
+    b.host.pull_frames(stamp, frame_files.spellings(names), frames)
+    if frame_files.missing(frames, names):
         b.say(
             "golden: %s: some flip dumps were not pulled (the check says INCOMPLETE if it "
             "needed them)" % scen
@@ -357,7 +368,6 @@ def write_text(path, text):
 def cmd_golden(b, args, bench_env=None, kind="golden"):
     b.need_host()
     mode, force, force_tests, only = parse_args(args)
-    from .. import frames as frame_files
     from ..benchdb import live
 
     w = frame_files.logs_warning(b.cfg.game_dir)
@@ -400,6 +410,9 @@ def cmd_golden(b, args, bench_env=None, kind="golden"):
         if rc != 0:
             raise BenchError("golden: no dumpat list for %s" % scen)
         dumpat = dumpat.rstrip("\n")
+        # --bmp-frames: the runtime writes BMP (an older toolkit always does).
+        if (b.cfg.get(frame_files.OPT_OUT) or "0") == "1":
+            dumpat += "," + frame_files.DUMP_BMP
         stamp = b.run_game(
             [],
             bench_env=(bench_env + " " if bench_env else "")
@@ -436,16 +449,17 @@ def cmd_golden(b, args, bench_env=None, kind="golden"):
             runs[scen] = (stamp, os.path.join(log, "frames"), e == 0 and pm == 0)
             notes[scen] = (log, lines, e, pm)
             continue
-        for idx in idxs.split():
-            if (
-                rsync(
-                    "-az",
-                    "%s:%s/bench-logs/%s/frames/frame_%s.bmp" % (c.host, c.remote_game, stamp, idx),
-                    os.path.join(log, "frames") + "/",
-                )
-                != 0
-            ):
-                b.say("golden: %s frame_%s.bmp was not dumped" % (scen, idx))
+        fdir = os.path.join(log, "frames")
+        checked = ["frame_%s.png" % i for i in idxs.split()]
+        if checked:
+            rsync(
+                "-az",
+                *pull_filters(checked),
+                "%s:%s/bench-logs/%s/frames/" % (c.host, c.remote_game, stamp),
+                fdir + "/",
+            )
+        for name in frame_files.missing(fdir, checked):
+            b.say("golden: %s %s was not dumped" % (scen, os.path.splitext(name)[0]))
         # Only the flips the check reads (each target +-2, from the run's
         # anchors), not all of dumpat's window (150-230 MB a scenario).
         pulls = os.path.join(log, "frames", "pulls.txt")
@@ -459,20 +473,21 @@ def cmd_golden(b, args, bench_env=None, kind="golden"):
                 BENCH_BACKEND,
                 stdout=f,
             )
-        if rc != 0:
-            open(pulls, "w", encoding="utf-8").close()
-        # A directory source with --files-from does not get its leading ~
-        # expanded on the host; the remote rsync starts in $HOME anyway.
-        rg = c.remote_game[2:] if c.remote_game.startswith("~/") else c.remote_game
-        if (
+        names = []
+        if rc == 0:
+            with open(pulls, encoding="utf-8") as f:
+                names = [x.strip() for x in f if x.strip()]
+        # Filters, not --files-from: each name in both spellings, and the
+        # one the run did not write is no error. What is missing after it
+        # is what was not dumped (or not pulled).
+        if names:
             rsync(
                 "-az",
-                "--files-from=%s" % pulls,
-                "%s:%s/bench-logs/%s/frames/" % (c.host, rg, stamp),
-                os.path.join(log, "frames") + "/",
+                *pull_filters(names),
+                "%s:%s/bench-logs/%s/frames/" % (c.host, c.remote_game, stamp),
+                fdir + "/",
             )
-            != 0
-        ):
+        if frame_files.missing(fdir, names):
             b.say(
                 "golden: %s: some flip dumps were not pulled (the check says INCOMPLETE if it "
                 "needed them)" % scen

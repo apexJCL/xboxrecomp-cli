@@ -108,6 +108,15 @@ def test_run_env():
     assert env["RECOMP_TRACE"] == "flip,pacing" and env["RECOMP_GLOW"] == "off"
 
 
+def test_run_env_bmp_and_big_ok():
+    env = R.run_env({}, {}, "metal", "/r/d", "61", [], bmp=True, big_ok=True)
+    assert env["RECOMP_DEBUG"] == (
+        "fb_dump=/r/d/frames/,fb_dump_at=61,dump_format=bmp,dump_budget_mb=0"
+    )
+    assert R.parse(["--big-ok", "--bmp-frames"])["big_ok"] is True
+    assert R.parse([])["big_ok"] is False
+
+
 def test_mac_lock(tmp_path):
     lock = str(tmp_path / "lock")
     said = []
@@ -322,7 +331,7 @@ def test_run_one_removes_the_hdd_copy(tmp_path, monkeypatch):
         raise KeyboardInterrupt
 
     monkeypatch.setattr(R, "run_game", boom)
-    monkeypatch.setattr(R, "run_env", lambda base, env, *a: dict(env))
+    monkeypatch.setattr(R, "run_env", lambda base, env, *a, **k: dict(env))
     out = tmp_path / "out"
     o = {"root": str(root), "out": str(out), "keep": False, "game_files": None}
     o.update(backend="metal", extra=[])
