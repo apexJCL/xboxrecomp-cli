@@ -87,6 +87,8 @@ Developer commands:
                                         it would save)
   @slug@ workflow --check               the CI workflows against the CLI's
                                         templates
+  @slug@ wt new NAME REPO...            an agent's worktree set under the
+                                        workspace's wt/ (xbr wt new --help)
   @slug@ new DIR                        start another game: a manifest, bootstrap
                                         and template in DIR (xbr new --help)
   @slug@ bench <command>                drive the Proton bench host (@slug@ bench --help)

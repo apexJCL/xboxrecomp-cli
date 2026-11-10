@@ -8,6 +8,21 @@ a release by its tag in `game.toml`'s `[cli]` table.
 ## [Unreleased]
 
 ### Added
+- `xbr wt new NAME REPO...`: an agent's worktree set under the workspace's
+  wt root, one worktree per repo on its own branch, made with absolute
+  paths whatever the cwd. A game repo gets its `game_files`, `third_party`
+  and `.venv*` linked and its `pipeline.out` and `pipeline.gen` cloned
+  (clonefile, else a copy); untracked top-level symlinks are re-made with
+  absolute targets; `[wt.repos.<repo>]` in `benchdb.toml` adds links,
+  clones and a base. Every check runs before the first write (existing
+  dir, a set inside a main checkout, a bad branch name, a branch held by
+  a worktree, an unknown repo or base, a bare `--base` that would override
+  a configured one, a `--base` an existing branch would ignore, the
+  `[disk]` floor); `--dry-run` prints the plan; `--add` grows a set. A
+  failure part way prints how to remove what was made and leaves no empty
+  folder. `xbr wt repos`
+  lists the repos found. Removal stays with `git worktree remove` and
+  benchdb.
 - `benchdb plan --slim`: only the bulk of the runs topics (`[clean.slim]`
   suffixes, default `.bmp .img .f32 .bgra .rec`, and `dump-*` dirs; at
   least 1 MiB, 7 days old). The topic's write-ups and small evidence stay;

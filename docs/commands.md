@@ -877,6 +877,90 @@ mygame`); the no-pipe way is a clone and `uv run xbr new ../mygame`.
 | `--license mit` | also a `LICENSE`: MIT, this year, "`<name>` static recompilation contributors" (default: none, the choice is the owner's; `doctor` reports it missing) |
 | `--no-openspec` | skip `openspec/` (`config.yaml`, `specs/`, `changes/`), for a game that will have no `[public]` |
 
+### `xbr wt new NAME REPO...`
+
+An agent's worktree set: for each REPO, a worktree at
+`<wt root>/NAME/<repo>` on its own branch, with the untracked state the
+repo needs, linked or cloned from its main checkout. Runs without a game
+(`xbr wt ...`, or `mygame wt ...`). The workspace is the folder of
+`benchdb.toml` (`$BENCHDB_CONFIG`, else found walking up from the cwd) or
+`--workspace DIR`; with neither it refuses (`no-workspace`).
+
+- **Repos** are the workspace's main checkouts (a `.git` folder, not a
+  worktree's `.git` file) one or two levels down, outside the wt root,
+  named by their path from the workspace (`cat`, `jsrf/skates`). The set
+  keeps that path (`wt/NAME/jsrf/skates`), so `../xboxrecomp` resolves
+  inside it too. `xbr wt repos` lists them with their bases and rules.
+- **Absolute paths only:** every command is `git -C <main> worktree add
+  <abs path>`, whatever the cwd.
+- **Base:** `--base REPO=BRANCH`, a bare `--base BRANCH`, `[wt.repos.<repo>]
+  base`, `[clean.integration] <repo>`, else the branch the main checkout is
+  on. A bare `--base` never overrides a configured base: it refuses
+  (`base-conflict`) and asks for `--base REPO=BRANCH`, which the plan line
+  then shows as `overriding <source> <base>`. **Branch:** `--branch
+  REPO=BRANCH`, a bare `--branch BRANCH`, else NAME. A branch that exists
+  and no worktree holds is checked out as it is; an explicit `--base` for
+  it refuses (`base-unused`), since the branch would not start there. A
+  dirty main checkout does not matter: the branch starts from the base
+  ref.
+- **Links** (to the main entry's real path, absolute): a game repo's
+  (`game.toml` at its root) `data.game_files`, `third_party` and `.venv*`;
+  every repo's untracked top-level symlinks (`bench-logs -> ../bench-logs`
+  becomes a link to the workspace's `bench-logs`); `[wt.repos.<repo>] link`.
+  `.venv*` is linked only in game repos: a repo that installs itself
+  would share a venv that runs the main checkout's source. A link git does
+  not ignore is warned about (`git add -A` would commit it).
+- **Clones:** a game repo's `pipeline.out` and `pipeline.gen`, and
+  `[wt.repos.<repo>] clone`; one `clonefile(2)` per entry, a folder in one
+  call, where the filesystem has it (APFS: no space), else a plain copy.
+  Symlinks inside a clone stay as they are; an entry that is itself a
+  symlink becomes a link to its real path. A path the branch tracks in
+  part is entered: only the missing children are linked or cloned, and a
+  tracked file always wins. A rule inside another rule's whole link or
+  clone is skipped with a warning (writing it would go through the link
+  into the main checkout). No default rule names `build*/` (a CMake cache
+  names its source tree); a game's `pipeline.out` may (Burnout 3's
+  `build/xr`).
+- **Disk:** the `[disk] min_free_gb` floor (`--low-disk-ok`); when a
+  clone can only be a copy, also the floor after the copy.
+
+Every check runs before the first write, and each refusal is listed:
+`unknown-repo`, `bad-name` (NAME is `[A-Za-z0-9_.-]+`, and every branch,
+the one NAME gives included, passes `git check-ref-format --branch`),
+`wt-exists` (`wt/NAME` exists, unless `--add`; `wt/NAME/<repo>` always),
+`wt-in-repo` (the worktree's real path is inside a main checkout: a `[wt]
+dir` there, or a symlinked `wt/NAME`), `branch-in-use` (a worktree holds
+the branch, the main checkout included, named), `no-base` (no base, or one
+that is not a commit), `base-conflict`, `base-unused`, `low-disk`. If git
+fails half way, the worktrees made stay and the `git worktree remove` line
+for each is printed; only the folders this run made that are still empty
+are removed, so no empty `wt/NAME` is left, and any it keeps are named.
+`[wt.repos]` keys, paths and rules are relative and have no `..`. There
+is no `wt rm`:
+removal is `git worktree remove` plus `benchdb plan` and `clean`, whose
+guards check for open files, uncommitted work and pins.
+
+| Option | Effect |
+|---|---|
+| `--base [REPO=]BRANCH` | the branch or commit a new branch starts from (repeatable) |
+| `--branch [REPO=]BRANCH` | the branch name (repeatable; default NAME) |
+| `--add` | add repos to an existing set |
+| `--dry-run` | run every check and print the plan (each git command, link and clone); write nothing; exit 1 if a check refuses |
+| `--workspace DIR` | the workspace (default: `benchdb.toml`'s folder) |
+| `--low-disk-ok` | start under the `[disk]` floor, with a warning |
+
+`benchdb.toml` can set the wt root and per-repo rules:
+
+```toml
+[wt]
+dir = "wt"                       # default: the one worktrees root, else wt
+[wt.repos.xboxrecomp]            # key: the repo's path from the workspace
+base = "posix-host/portability"
+link = ["third_party/llvm-mingw"]
+clone = []
+path = "xboxrecomp"              # a repo the scan does not find
+```
+
 ### `mygame bench <command>`
 
 Drive the Proton bench host: a Linux x86-64 machine reached over ssh that

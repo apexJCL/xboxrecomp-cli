@@ -217,6 +217,8 @@ class Config:
             "clean",
             # The machine's free-space floor: the CLI's (disk.py), not benchdb's.
             "disk",
+            # Worktree sets: the CLI's (wt.py), not benchdb's.
+            "wt",
         }
         for k in doc:
             if k not in known:

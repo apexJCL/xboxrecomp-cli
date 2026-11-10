@@ -948,6 +948,11 @@ def main(argv=None):
         # The one command without a game: it writes the game.toml the
         # others load.
         return scaffold.main(argv[1:], prog or "xbr")
+    if argv[:1] == ["wt"]:
+        # Worktree sets are the workspace's, not a game's (wt.py).
+        from . import wt
+
+        return wt.main(argv[1:], root, prog or "xbr")
     if argv[:1] == ["frames"]:
         # Needs no game, as frame dirs can sit anywhere; inside one, its
         # golden.json pins the dumps its references came from.
