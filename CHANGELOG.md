@@ -8,6 +8,14 @@ a release by its tag in `game.toml`'s `[cli]` table.
 ## [Unreleased]
 
 ### Added
+- A free-space floor for developer machines: `[disk] min_free_gb` (default
+  20 GB) and `light_min_free_gb` (2 GB) in the workspace's `benchdb.toml`.
+  `build`, `all`, `package`, `extract`, `golden run` and `play`, and the
+  bench verbs refuse to start under it (`refused: low-disk`) and list the
+  five largest entries in the workspace with the `benchdb plan` line for
+  them; `--low-disk-ok` runs one command anyway. A bench verb whose build
+  runs on `BENCH_BUILD_HOST` only needs the light floor here. No workspace
+  config, no floor.
 - Neighbour aprons in `enhance textures build`: a picture cut into tiles the
   game draws edge to edge (a loading screen) is padded at each joint with the
   next tile's texels, corners too, so no line is baked in at the joints. The

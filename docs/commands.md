@@ -173,6 +173,31 @@ less free space, the command stops with a `disk:` message that lists each
 stage's share and how to free space, and `refused: disk`.
 `--ignore-disk-space` builds anyway. `import` keeps its own check.
 
+A developer machine can also keep a floor of free space, whatever one
+build needs: `[disk]` in the workspace's private `benchdb.toml` (the one
+`benchdb` reads; one per machine, never in a repo).
+
+```toml
+[disk]
+min_free_gb = 80        # heavy commands (default 20; 0: no floor)
+light_min_free_gb = 2   # light ones (default 2; 0: no floor)
+```
+
+Heavy commands write gigabytes on this machine: `build`, `all`,
+`package` (not `--plan`), `extract`, `golden run` and `golden play`, and
+`bench build`, `all` and `integrate` when this machine compiles. Light
+ones write logs, pulled frames or an exe: `bench run`, `golden`, `pacing`,
+`logs`, `sync` and `buildhost`, any bench verb when `BENCH_BUILD_HOST` or
+`BENCH_BUILD=host` compiles elsewhere, and `frames compact` (which frees
+space). Under the floor the command stops before it starts with a `disk:`
+message: the free space, the floor and its file, the five largest entries
+two levels under the workspace, the `benchdb plan` line for them, and
+`refused: low-disk`. `--low-disk-ok` runs that one command anyway, with a
+warning. The check reads the machine that runs the command, so a build on
+`BENCH_BUILD_HOST` driven from a machine under its heavy floor still
+starts, and the build host's own `build` reads its own config. Without a
+workspace config (a player's machine) there is no floor.
+
 ### `mygame doctor`
 
 What this host has (uv, the venv, llvm-mingw, makensis, the toolkit and CLI

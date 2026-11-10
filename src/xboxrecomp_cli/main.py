@@ -18,8 +18,19 @@ import os
 import sys
 
 from . import build as build_mod
+from . import (
+    disk,
+    fingerprint,
+    helptext,
+    host,
+    manifest,
+    pins,
+    pipeline,
+    resources,
+    scaffold,
+    setup,
+)
 from . import doctor as doctor_mod
-from . import fingerprint, helptext, host, manifest, pins, pipeline, resources, scaffold, setup
 from .host import CliError
 
 COMMANDS = []  # (name, help, configure(parser), func(args)), in --help order
@@ -59,6 +70,7 @@ def _cfg_build(p):
     )
     resources.add_jobs(p)
     resources.add_flag(p)
+    disk.add_flag(p)
     p.set_defaults(passthrough="extra CMake arguments")
 
 
@@ -118,6 +130,7 @@ def _cfg_all(p):
     )
     resources.add_jobs(p)
     resources.add_flag(p)
+    disk.add_flag(p)
 
 
 def _cfg_analyze(p):
@@ -393,6 +406,7 @@ def _cfg_package(p):
     )
     resources.add_jobs(p)
     resources.add_flag(p)
+    disk.add_flag(p)
 
 
 def cmd_package(a):
@@ -594,6 +608,7 @@ def _cfg_extract(p):
     from .extract import cli
 
     cli.configure(p)
+    disk.add_flag(p)
 
 
 def cmd_extract(a):
@@ -810,12 +825,12 @@ def native_target(os_name=None):
     return native
 
 
-def cmd_bench(argv):
+def cmd_bench(argv, low_disk_ok=False):
     """The bench controller is loaded only here; its own help and argument
     handling are bench's."""
     from . import bench
 
-    return bench.main(argv, host.g())
+    return bench.main(argv, host.g(), low_disk_ok=low_disk_ok)
 
 
 def tool_argv(name, argv):
@@ -901,6 +916,15 @@ def split_global(argv):
     return root or os.getcwd(), prog, argv
 
 
+def refused(name, e):
+    """An error's lines, and a refusal's code after them (a front end's
+    cue); returns the exit code."""
+    print("%s: %s" % (name, e), file=sys.stderr)
+    if isinstance(e, host.Refusal):
+        print("%s: refused: %s" % (name, e.code), file=sys.stderr)
+    return 1
+
+
 def main(argv=None):
     argv = sys.argv[1:] if argv is None else list(argv)
     root, prog, argv = split_global(argv)
@@ -915,6 +939,11 @@ def main(argv=None):
         from . import frames
 
         have = os.path.isfile(os.path.join(root, manifest.FILE))
+        argv, low_ok = disk.take_flag(argv)
+        try:
+            disk.check(disk.tier(argv), root, low_ok)
+        except CliError as e:
+            return refused(prog or "xbr", e)
         return frames.main(argv[1:], root if have else None, prog or "xbr")
     if argv in ([], ["-h"], ["--help"]) and not os.path.isfile(os.path.join(root, manifest.FILE)):
         # A first `xbr --help` outside any game: say how to start one rather
@@ -930,13 +959,15 @@ def main(argv=None):
         return 1
     name = prog or G.slug
     if argv[:1] == ["bench"]:
-        return cmd_bench(argv[1:])
+        argv, low_ok = disk.take_flag(argv)
+        return cmd_bench(argv[1:], low_ok)
     if argv[:1] and argv[0] in TOOLS:
+        argv, low_ok = disk.take_flag(argv)
         try:
+            disk.check(disk.tier(argv), G.root, low_ok)
             return tool_argv(argv[0], argv[1:]) or 0
         except CliError as e:
-            print("%s: %s" % (name, e), file=sys.stderr)
-            return 1
+            return refused(name, e)
     ap, sub = make_parser(name)
     if not argv or (argv[0].startswith("-") and argv[0] not in ("-h", "--help")):
         argv = ["package", native_target()] + argv
@@ -955,12 +986,10 @@ def main(argv=None):
         sub.choices["package"].error("--replace goes with --dump PATH")
     a.extra = extra
     try:
+        disk.check(disk.tier(argv), G.root, getattr(a, "low_disk_ok", False))
         return a.func(a) or 0
     except (CliError, manifest.ManifestError) as e:
-        print("%s: %s" % (name, e), file=sys.stderr)
-        if isinstance(e, host.Refusal):
-            print("%s: refused: %s" % (name, e.code), file=sys.stderr)
-        return 1
+        return refused(name, e)
     except KeyboardInterrupt:
         return 130
 

@@ -144,6 +144,8 @@ class Config:
             "games",
             "pending",
             "clean",
+            # The machine's free-space floor: the CLI's (disk.py), not benchdb's.
+            "disk",
         }
         for k in doc:
             if k not in known:

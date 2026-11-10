@@ -19,6 +19,7 @@ import subprocess
 import sys
 import time
 
+from .. import disk, host
 from . import checks, tests_skip
 from . import ship as ship_mod
 from .config import Config, ConfigError
@@ -1118,8 +1119,9 @@ def dispatch(b, cmd, args):
     return COMMANDS[cmd](b, args)
 
 
-def main(argv, game):
-    """game: the manifest.Game the CLI was started for."""
+def main(argv, game, low_disk_ok=False):
+    """game: the manifest.Game the CLI was started for; low_disk_ok: the
+    CLI's --low-disk-ok (disk.py), which main takes off argv."""
     argv = list(argv)
     cmd = argv.pop(0) if argv else ""
     if cmd in ("-h", "--help", "help"):
@@ -1169,6 +1171,18 @@ def main(argv, game):
     if "--proton-log" in argv:
         cfg.env["BENCH_PROTON_LOG"] = "full"
         argv = [a for a in argv if a != "--proton-log"]
+    # The floor is this machine's (disk.py): heavy only when it compiles
+    # here, light when it only pulls logs, frames or an exe built elsewhere.
+    try:
+        disk.check(disk.bench_tier(cmd, cfg.local_build, cfg.build_host), cfg.game_dir, low_disk_ok)
+    except host.Refusal as e:
+        print("bench: %s" % e, file=sys.stderr)
+        print("bench: refused: %s" % e.code, file=sys.stderr)
+        return 1
+    except host.CliError as e:
+        # A malformed [disk] in benchdb.toml: one line, not a traceback.
+        print("bench: %s" % e, file=sys.stderr)
+        return 1
     b = Bench(cfg)
     try:
         return dispatch(b, cmd, argv) or 0
