@@ -34,6 +34,8 @@ WANT = {
     "render.scale": 1,
     "render.aniso": 0,
     "render.snap_2d": False,
+    "render.ao": False,
+    "render.ao_suited": True,
     "display.aspect": "4:3",
     "display.movie": "black",
     "display.overscan": 0,

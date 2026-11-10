@@ -27,6 +27,13 @@ aniso = 0                 # anisotropic filtering on mipmapped textures: 0 (stoc
 snap_2d = false           # true: above scale 1, 2D batches sample their textures
                           # on the guest grid, as at 1x (no seams between
                           # tiles, blockier 2D art)
+ao = false                # true: ambient occlusion on the 3D scene before the
+                          # HUD, from the depth buffer (Metal and Direct3D 11;
+                          # the software renderer ignores it). Also on the
+                          # menu's Render page
+ao_suited = true          # false where AO does not suit the game's art
+                          # (cel-shaded): the menu says so and recommends off;
+                          # the option still works
 
 [display]
 aspect = "4:3"            # "4:3" (stock) or wider, "16:9", "16:10", "21:9": Hor+

@@ -76,6 +76,11 @@ a release by its tag in `game.toml`'s `[cli]` table.
   version 4 pack.
 
 ### Changed
+- `xbr new`'s `packaging/config.default.toml` gains the toolkit's scene AO
+  keys at its defaults: `render.ao = false` (off, as stock) and
+  `render.ao_suited = true`. A game whose art AO does not suit (cel-shaded)
+  sets `ao_suited = false` in its own file. doctor's `defaults:` line
+  compares them too.
 - `package` cleans up after itself: a successful run removes its
   `dist/.stage-<target>/` once the bundle is made (`--keep-stage`, no
   longer hidden, keeps it for in-place reuse; a failed run always keeps
