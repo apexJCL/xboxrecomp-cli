@@ -19,6 +19,7 @@ import pytest
 from test_xbe import XDK, fence_wait, header, image
 
 from xboxrecomp_cli import (
+    adx,
     cli_dir,
     config_defaults,
     doctor,
@@ -42,12 +43,13 @@ CLI = "1" * 40
 TK = "2" * 40
 
 # The marks the template carries, as the toolkit's templates/new-game has
-# them on 2026-10-07, with the two-host template's host section
+# them on 2026-10-07 (the add_subdirectory line since 2026-11-10), with the two-host template's host section
 # (test_real_template_patches_match reads the real one).
 FAKE_CMAKE = """\
 cmake_minimum_required(VERSION 3.20)
 # YOUR_GAME_NAME - Static Recompilation
 project(your_game_recomp C)
+add_subdirectory(${XBOXRECOMP_DIR} ${CMAKE_BINARY_DIR}/xboxrecomp)
 add_executable(${PROJECT_NAME} WIN32 src/main.c src/recomp_manual.c)
 """
 FAKE_MAIN = """\
@@ -634,6 +636,18 @@ def test_real_template_patches_match(d, game, monkeypatch):
         assert "xbox_Nv2aMirrorFence" not in template
         assert "add `xbox_Nv2aMirrorFence(0x00235528, 0x2C, 0x30)` after" in out, out
         assert "xbox_Nv2aMirrorFence" not in c
+    # An ADX title: the env wiring lands after the toolkit's add_subdirectory.
+    root = os.path.join(d, "g3")
+    dump = adx_dump(os.path.join(d, "adx", "default.xbe"))
+    rc, out, err = new(
+        root, "--offline", "--xbe", dump, "--cli-commit", CLI, "--toolkit-commit", TK
+    )
+    assert rc == 0, err
+    assert "(the template changed)" not in out, out
+    assert "RECOMP_ENV_HAVE_GAME_KEYS" in read(os.path.join(root, "CMakeLists.txt"))
+    if os.path.isfile(os.path.join(REAL_TOOLKIT, "src", "platform", "recomp_env.h")):
+        env_h = read(os.path.join(REAL_TOOLKIT, "src", "platform", "recomp_env.h"))
+        assert ("recomp_env table" in out) == bool(adx.toolkit_gap(env_h)), out
 
 
 def test_bootstrap_runs_in_the_scaffold(d, tk, game):
@@ -963,3 +977,163 @@ def test_license_and_openspec_are_choices(d, tk, game):
     ign = read(os.path.join(root2, ".gitignore")).split("\n")
     for want in ("/wt/", "_local/", "runs/", "*.bak", "*.bak-*", "*.pack", "CACHE/"):
         assert want in ign, want
+
+
+ADXM_DATA = b"\0" * 32 + b"1060102: Internal Error: adxm_goto_mwidle_border\0" + b"\0" * 16
+
+
+def adx_dump(path, sofdec=True):
+    """A synthetic ADX title: the manager's error string in .rdata and,
+    with sofdec, Sofdec's sections."""
+    secs = [(".text", 0x6, b"\x90" * 64), (".rdata", 0x0, ADXM_DATA)]
+    if sofdec:
+        secs += [("PSGSFD00", 0x6, b"\x90" * 16), ("PSGSFD_I", 0x6, b"\x90" * 16)]
+    return fence_dump(path, secs)
+
+
+def test_new_gives_an_adx_title_the_guest_lock_and_scheduler(d, tk, game, capsys):
+    """An ADX title: the env header with both rows and why, its CMake
+    wiring, game.toml's env_header, the doc, and the summary line; analyze's
+    parse records it and stays quiet while the rows are there."""
+    dump = adx_dump(os.path.join(d, "dump", "default.xbe"))
+    root = os.path.join(d, "g")
+    rc, out, err = new(
+        root, "--offline", "--xbe", dump, "--cli-commit", CLI, "--toolkit-commit", TK
+    )
+    assert rc == 0, err
+    h = read(os.path.join(root, "src", "env", "recomp_env_game.h"))
+    assert '    D(GUEST_LOCK, "1") \\\n    D(GUEST_SCHED, "1")\n' in h
+    assert "time critical" in h and "suspends the helper threads" in h
+    assert "hung at boot on two of" in h
+    cm = read(os.path.join(root, "CMakeLists.txt"))
+    assert "target_compile_definitions(recomp_env PUBLIC RECOMP_ENV_HAVE_GAME_KEYS)" in cm
+    assert cm.index("add_subdirectory(") < cm.index("RECOMP_ENV_HAVE_GAME_KEYS")
+    G = manifest.load(root)
+    assert G.m["game"]["env_header"] == "src/env/recomp_env_game.h"
+    assert G.m["pipeline"]["adx_notice"] is True
+    assert "RECOMP_GUEST_LOCK" in read(os.path.join(root, "docs", "env.md"))
+    assert (
+        "CRI ADX: found: adxm_ strings (adxm_goto_mwidle_border) and Sofdec sections "
+        "(PSGSFD00, PSGSFD_I); src/env/recomp_env_game.h defaults GUEST_LOCK and "
+        "GUEST_SCHED to 1"
+    ) in out, out
+    assert "(the template changed)" not in out
+    # The fake toolkit has no env table: the summary says so.
+    assert "the toolkit has no recomp_env table at this pin" in out
+    write(
+        os.path.join(tk, "src", "platform", "recomp_env.h"),
+        'X(GUEST_LOCK, CONFIG, "RECOMP_GUEST_LOCK", NULL, "")\n',
+    )
+    rc, out, err = new(
+        os.path.join(d, "g1"),
+        "--offline",
+        "--xbe",
+        dump,
+        "--cli-commit",
+        CLI,
+        "--toolkit-commit",
+        TK,
+    )
+    assert "the toolkit's recomp_env table has no GUEST_SCHED row" in out, out
+    write(
+        os.path.join(tk, "src", "platform", "recomp_env.h"),
+        "X(GUEST_LOCK, ...)\nX(GUEST_SCHED, ...)\n",
+    )
+    rc, out, err = new(
+        os.path.join(d, "g1b"),
+        "--offline",
+        "--xbe",
+        dump,
+        "--cli-commit",
+        CLI,
+        "--toolkit-commit",
+        TK,
+    )
+    assert "recomp_env table" not in out, out
+
+    # analyze's parse step, past the toolkit's parser: recorded, no notice.
+    shutil.copy(dump, os.path.join(root, "game_files", "default.xbe"))
+    manifest.use(G)
+    capsys.readouterr()
+    pipeline.middleware()
+    said = capsys.readouterr().out
+    assert " ".join(said.split()) == (
+        "CRI ADX: found: adxm_ strings (adxm_goto_mwidle_border) and Sofdec sections "
+        "(PSGSFD00, PSGSFD_I)"
+    )
+    import json
+
+    rec = json.loads(read(os.path.join(root, "analysis", "middleware.json")))
+    assert rec == {
+        "cri_adx": True,
+        "adxm_strings": ["adxm_goto_mwidle_border"],
+        "sofdec_sections": ["PSGSFD00", "PSGSFD_I"],
+        "truncated_sections": [],
+    }
+
+    # A game that chose one row (BLiNX 2's lock on, or the lock off) has made
+    # its choice: no notice.
+    hp = os.path.join(root, "src", "env", "recomp_env_game.h")
+    for row in ('    D(GUEST_LOCK, "1") \\\n', '    D(GUEST_LOCK, "0") \\\n'):
+        with open(hp, "w", encoding="utf-8") as f:
+            f.write(
+                h.replace('    D(GUEST_SCHED, "1")', "").replace('    D(GUEST_LOCK, "1") \\\n', row)
+            )
+        pipeline.middleware()
+        said = capsys.readouterr().out
+        assert said.startswith("CRI ADX: found") and "streaming" not in said, said
+    # A game with neither row: the notice, naming both...
+    with open(hp, "w", encoding="utf-8") as f:
+        f.write(h.replace('    D(GUEST_LOCK, "1") \\\n', "").replace('    D(GUEST_SCHED, "1")', ""))
+    pipeline.middleware()
+    said = capsys.readouterr().out
+    assert "This game uses CRI ADX streaming." in said
+    assert "    RECOMP_GUEST_LOCK=1 RECOMP_DEBUG=guest_sched=1\n" in said
+    assert "Do not use RECOMP_GUEST_LOCK=1 alone as a first try." in said
+    flat = " ".join(said.split())
+    assert 'D(GUEST_LOCK, "1") and D(GUEST_SCHED, "1") in RECOMP_ENV_GAME_DEFAULTS' in flat
+    # ... never an edit of the defaults.
+    assert "D(GUEST_" not in read(hp)
+    # A game that settled on its own choice turns it off.
+    G2 = manifest.load(root)
+    G2.m["pipeline"]["adx_notice"] = False
+    manifest.use(G2)
+    pipeline.middleware()
+    said = capsys.readouterr().out
+    assert said.startswith("CRI ADX: found") and "streaming" not in said
+
+
+def test_new_on_a_title_without_adx_writes_no_env_header(d, tk, game):
+    dump = fence_dump(os.path.join(d, "dump", "default.xbe"), [(".text", 0x6, b"\x90" * 64)])
+    root = os.path.join(d, "g")
+    rc, out, err = new(
+        root, "--offline", "--xbe", dump, "--cli-commit", CLI, "--toolkit-commit", TK
+    )
+    assert rc == 0, err
+    assert "CRI ADX: not found" in out
+    assert not os.path.exists(os.path.join(root, "src", "env"))
+    assert not os.path.exists(os.path.join(root, "docs"))
+    assert "RECOMP_ENV_HAVE_GAME_KEYS" not in read(os.path.join(root, "CMakeLists.txt"))
+    assert manifest.load(root).m["game"]["env_header"] == ""
+    # Sofdec alone counts: its movies' audio is ADX.
+    dump = adx_dump(os.path.join(d, "dump2", "default.xbe"))
+    with open(dump, "rb") as f:
+        raw = f.read().replace(b"adxm_", b"xxxx_")
+    with open(dump, "wb") as f:
+        f.write(raw)
+    rc, out, err = new(
+        os.path.join(d, "g2"),
+        "--offline",
+        "--xbe",
+        dump,
+        "--cli-commit",
+        CLI,
+        "--toolkit-commit",
+        TK,
+    )
+    assert "CRI ADX: found: Sofdec sections (PSGSFD00, PSGSFD_I)" in out, out
+    # No XBE read: no line about ADX at all.
+    rc, out, err = new(
+        os.path.join(d, "g3"), "--offline", "--cli-commit", CLI, "--toolkit-commit", TK
+    )
+    assert "CRI ADX" not in out

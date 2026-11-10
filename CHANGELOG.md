@@ -8,6 +8,15 @@ a release by its tag in `game.toml`'s `[cli]` table.
 ## [Unreleased]
 
 ### Added
+- CRI ADX detection: `xbr new` and `analyze` look for CRI's ADX manager
+  (`adxm_` strings) or Sofdec's sections (`PSGSFD*`, `PSFD*`) in the XBE.
+  On several host cores ADX's priority lock races and the port hangs or
+  starves its audio. `new` gives an ADX title `D(GUEST_LOCK, "1")` and
+  `D(GUEST_SCHED, "1")` in a new `src/env/recomp_env_game.h`, with its
+  CMake lines and `docs/env.md`. `analyze` writes `middleware.json` and,
+  when the game's defaults have neither row, prints what to try; it never
+  edits them. `[pipeline] adx_notice = false` turns the notice off for a
+  game that settled on another choice.
 - The toolkit pin check: `build`, every pipeline stage (`analyze`,
   `recomp`, `all`), `bench build`, `bench integrate` and `bench buildhost`
   refuse a toolkit clone whose HEAD is not `game.toml`'s `[toolkit]` pin.

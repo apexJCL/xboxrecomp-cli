@@ -143,6 +143,17 @@ def header_size(data):
     return struct.unpack_from("<I", data, 0x108)[0]
 
 
+def headers(read):
+    """The headers (header_size bytes) of the XBE read(off, n) gives bytes
+    of: 64 KiB first, then the rest when the header says it is larger,
+    capped so a corrupt size reads no more than a real header could be."""
+    head = read(0, 0x10000)
+    size = header_size(head)
+    if size > len(head):
+        head = read(0, min(size, 0x1000000))
+    return head
+
+
 def _table(data, count_at, entry_len, what):
     if len(data) < TABLES_LEN:
         raise XbeError("header too short for the %s table (%d bytes)" % (what, len(data)))

@@ -109,6 +109,7 @@ and the wizard leaves out the config options (see
 | `symbols` | `""` | A symbol map ([docs/symbols.md](symbols.md)): its function names become gen's identifiers, and its notes, globals, fields and labels become comments. Empty leaves gen as it was. |
 | `names` | `""` | The port's names ([docs/names.md](names.md)): the functions, globals and values the hand-written code and seeds use, at the reference's addresses. `analyze` and `recomp` write `gen/recomp_names.h` for the release in `game_files` and pass recomp `--names`. Empty changes nothing. |
 | `releases` | `"config/releases"` | The release maps `match` writes: one `<id>.toml` per other release, giving the names its addresses. Read only with `names`. |
+| `adx_notice` | `true` | Whether `analyze` prints the CRI ADX notice: for an XBE that links CRI ADX, when the game's `RECOMP_ENV_GAME_DEFAULTS` has neither a `GUEST_LOCK` nor a `GUEST_SCHED` row (a game with either has made its choice), it says what to try ([porting.md](porting.md#cri-adx)). `false` for a game that measured its own choice. The detection is recorded in `<out>/middleware.json` either way. |
 
 ### [pipeline.disasm]
 

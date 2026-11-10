@@ -668,7 +668,7 @@ checked out at the pin. This is the fix that `build`, the pipeline and
 
 | Command | Stage |
 |---|---|
-| `mygame analyze` | with `[pipeline] names`, first the check that the code builds for this release ([names.md](names.md)); then `parse`, `disasm`, `funcid`, `abi`, `names` when a Ghidra export or a symbol map exists, then `hooks` when `[mods]` lists hook functions |
+| `mygame analyze` | with `[pipeline] names`, first the check that the code builds for this release ([names.md](names.md)); then `parse`, `disasm`, `funcid`, `abi`, `names` when a Ghidra export or a symbol map exists, then `hooks` when `[mods]` lists hook functions; `parse` also writes `middleware.json` (CRI ADX, [porting](porting.md#cri-adx)) |
 | `mygame recomp` | lift x86 to C into `pipeline.gen` |
 | `mygame all [--system-tools] [--jobs N]` | `analyze`, `recomp`, then `build` for the host's default target |
 | `mygame parse\|disasm\|funcid\|abi\|ghidra\|names [-- ARGS]` | one stage; extra arguments go to the stage's tool |

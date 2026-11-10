@@ -29,7 +29,19 @@ import subprocess
 import sys
 from importlib import metadata
 
-from . import cli_dir, config_defaults, dump, gitpin, host, manifest, pins, toolkit, wrapper, xbe
+from . import (
+    adx,
+    cli_dir,
+    config_defaults,
+    dump,
+    gitpin,
+    host,
+    manifest,
+    pins,
+    toolkit,
+    wrapper,
+    xbe,
+)
 from .host import CliError
 
 # The toolkit every game the CLI builds pins: the fork's integration branch.
@@ -55,7 +67,7 @@ schema = 1
 [game]
 name = "@NAME@"
 slug = "@SLUG@"
-
+@ENV_HEADER_LINE@
 [xbe]
 path = "game_files/default.xbe"
 # The certificate's title ID: `package` refuses a dump with another one.
@@ -515,6 +527,14 @@ TEMPLATE_PATCHES = (
         "@FENCE_LINE@",
         "add `@FENCE_CALL@` after xbox_MemoryLayoutInit yourself",
     ),
+    (
+        "CMakeLists.txt",
+        adx.CMAKE_ANCHOR,
+        "@ENV_CMAKE@",
+        "after add_subdirectory(xboxrecomp), define RECOMP_ENV_HAVE_GAME_KEYS on the "
+        "recomp_env target and add src/env to its include directories (PUBLIC), "
+        "so @ENV_HEADER@ is read",
+    ),
 )
 # A declaration the template lacks and Clang (llvm-mingw) requires; MSVC
 # only warned. Added after the entry point's declaration when the file has
@@ -701,12 +721,7 @@ def find_fence(path):
     """(Fence or None, why not, [(library, version)]): D3D's fence wait in
     the dump's D3D section, or in every executable section when it has
     none, with exactly one match."""
-    head = read_xbe_header(path)
-    size = xbe.header_size(head)
-    if size > len(head):
-        # Past the 64 KiB read first; capped, so a corrupt size reads no
-        # more than a real header could be.
-        head = read_xbe_bytes(path, 0, min(size, 0x1000000))
+    head = xbe.headers(lambda off, n: read_xbe_bytes(path, off, n))
     secs = xbe.sections(head)
     try:
         libs = xbe.libraries(head)
@@ -783,6 +798,33 @@ def fence_note(start, v, main_c):
     if v["FENCE_LINE"] in main_c:
         return start + "; main.c carries the mirror line"
     return start + "; the template has no example line to replace (see below)"
+
+
+def adx_values(path, h):
+    """What CRI ADX detection gives game.toml, the template and the summary:
+    ({ENV_HEADER_LINE, ENV_HEADER[, ENV_CMAKE]}, the note or ''). ENV_CMAKE
+    is there only for an ADX title: `new` then writes the env header with
+    the guest lock and scheduler defaults, its CMake wiring and its doc."""
+    v = {"ENV_HEADER_LINE": "", "ENV_HEADER": adx.ENV_HEADER}
+    if not h:
+        return v, ""
+    try:
+        f = adx.scan(lambda off, n: read_xbe_bytes(path, off, n))
+    except (OSError, ValueError, CliError) as e:
+        return v, "CRI ADX: not looked for (%s)" % e
+    if not adx.found(f):
+        return v, adx.describe(f)
+    v["ENV_HEADER_LINE"] = (
+        "# This game's recomp_env rows and defaults (CRI ADX: the guest lock and\n"
+        "# scheduler), documented in docs/env.md.\n"
+        'env_header = "%s"\n' % adx.ENV_HEADER
+    )
+    v["ENV_CMAKE"] = adx.CMAKE_TEXT
+    return v, "%s; %s defaults GUEST_LOCK and GUEST_SCHED to 1 (CRI's priority lock, %s)" % (
+        adx.describe(f),
+        adx.ENV_HEADER,
+        adx.ENV_DOC,
+    )
 
 
 def xbe_values(path, asked=False):
@@ -876,6 +918,7 @@ def scaffold(root, a):
     xbe_path = a.xbe or os.path.join(root, "game_files", "default.xbe")
     h, xbe_note = xbe_values(xbe_path, asked=bool(a.xbe))
     fence_v, fence_start, lib_note = fence_values(xbe_path, h)
+    adx_v, adx_note = adx_values(xbe_path, h)
     name = clean_name(a.name or h.get("title") or "", slug)
     cli_tag, cli_commit, cli_how = resolve_cli_pin(a.cli_tag, a.cli_commit, a.offline)
     tk_commit, tk_how = resolve_toolkit_commit(
@@ -904,12 +947,15 @@ def scaffold(root, a):
         "WINDOWS_DIR": "build-win",
         "MACOS_DIR": "build",
         **fence_v,
+        **adx_v,
     }
     notes = [
         xbe_note,
         "cli %s: %s" % (gitpin.describe({"tag": cli_tag, "commit": cli_commit}), cli_how),
     ]
     notes.append("toolkit commit %s: %s" % (tk_commit[:12], tk_how))
+    if adx_note:
+        notes.append(adx_note)
 
     def j(*p):
         return os.path.join(root, *p)
@@ -942,6 +988,9 @@ def scaffold(root, a):
         write(j("openspec", "config.yaml"), fill(OPENSPEC_CONFIG, v))
         for d in ("specs", "changes"):
             write(j("openspec", d, ".gitkeep"), "")
+    if "ENV_CMAKE" in v:
+        write(j(*adx.ENV_HEADER.split("/")), adx.HEADER_TEXT)
+        write(j(*adx.ENV_DOC.split("/")), adx.DOC_TEXT)
     write(j("config", "seed_functions.json"), "[]\n")
     os.makedirs(G.game_files, exist_ok=True)
     os.makedirs(G.gen, exist_ok=True)
@@ -980,6 +1029,21 @@ def finish(root, v, a, notes, fence=("", "")):
     if fence[1]:
         notes.append(fence[1])
     notes += template_notes
+    if tk and "ENV_CMAKE" in v:
+        # The defaults name two toolkit rows: a toolkit without them would
+        # not compile the header, so say it now rather than at the build.
+        env_h = None
+        try:
+            with open(os.path.join(tk, "src", "platform", "recomp_env.h"), encoding="utf-8") as f:
+                env_h = f.read()
+        except OSError:
+            pass
+        gap = adx.toolkit_gap(env_h)
+        if gap:
+            notes.append(
+                "%s: %s at this pin; drop the rows it lacks or move the pin to the fork"
+                % (adx.ENV_HEADER, gap)
+            )
     if not tk:
         later.append(
             "then copy external/xboxrecomp/%s/ (CMakeLists.txt, src/) here and set "
@@ -987,6 +1051,12 @@ def finish(root, v, a, notes, fence=("", "")):
             "YOUR_GAME_DIR %s, and declare recomp_dispatch_init in src/main.c"
             % (TEMPLATE_DIR, v["EXE"], v["ENTRY"], v["XBE_PATH"], v["GAME_FILES"])
         )
+        if "ENV_CMAKE" in v:
+            later.append(
+                "and in CMakeLists.txt, after add_subdirectory(xboxrecomp): "
+                "target_compile_definitions(recomp_env PUBLIC RECOMP_ENV_HAVE_GAME_KEYS) and "
+                "target_include_directories(recomp_env PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src/env)"
+            )
     if a.offline:
         later.append(
             "'%s pins refresh' writes config/setup-pins.json and uv.lock (offline now)" % cmd

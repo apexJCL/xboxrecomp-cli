@@ -194,7 +194,7 @@ it to `xbr` with the game's root. `./mygame --help` lists them;
 | `mygame fingerprint [PATH]` | Says whether a dump's XBE is known, differs only in its header, has modded data or code, or is another release (region or version) |
 | `mygame clean` | Frees space: lists the bundles and build trees it would delete, deletes with `--yes` |
 | `mygame all` | Runs analyze, recomp and build |
-| `mygame analyze`, `recomp` | Runs the pipeline's stages |
+| `mygame analyze`, `recomp` | Runs the pipeline's stages ([CRI ADX](docs/porting.md#cri-adx)) |
 | `mygame build [windows\|macos]` | Configures once, then compiles incrementally, as many jobs as the free memory holds (`--jobs N` to choose) |
 | `mygame package <target>` | Makes a private bundle for `windows`, `steamos` or `macos` |
 | `mygame wizard <config\|build\|check>` | Builds the player's build wizard for a release |

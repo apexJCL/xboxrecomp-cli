@@ -62,6 +62,33 @@ files (`[enhance.hud]` names the set; a TrueType font the owner installs,
 named there, re-renders the Latin atlas) and `package --hud-pack` puts it in
 their private bundle. Packs are game data and are never published.
 
+## CRI ADX
+
+CRI's ADX manager keeps its threads apart by priority and `SuspendThread`
+alone: its lock raises the holder to time critical and suspends the
+helper threads, which on the console's one CPU stops them. On several host
+cores they keep running, the handshake races, and the port hangs (at
+boot, in a menu, at a load) or starves its audio.
+
+`xbr new` and `analyze` look for it in the XBE: the manager's `adxm_`
+error strings in any section, or Sofdec's sections (`PSGSFD*`, `PSFD*` in
+some builds), since Sofdec plays its movies' audio through ADX.
+
+- `xbr new` on an ADX title writes `src/env/recomp_env_game.h` with
+  `D(GUEST_LOCK, "1")` and `D(GUEST_SCHED, "1")` in
+  `RECOMP_ENV_GAME_DEFAULTS`, each with a comment saying why, the CMake
+  lines that add it to the toolkit's table, `docs/env.md`, and
+  `game.env_header`. A title without ADX gets none of these.
+- `analyze` records what it found in `middleware.json` in
+  `pipeline.out` (`cri_adx`, `adxm_strings`, `sofdec_sections`,
+  `truncated_sections`). On an ADX title whose `env_header` has neither
+  row (a game with either has made its own choice), it prints what to try (`RECOMP_GUEST_LOCK=1
+  RECOMP_DEBUG=guest_sched=1`), how to check it with
+  `RECOMP_TRACE=pacing`, and when to back off. It never edits the
+  defaults.
+- A game that measured and settled on another choice sets `[pipeline]
+  adx_notice = false`; `analyze` then prints only the one-line finding.
+
 ## The D3D fence
 
 XDK D3D waits for the GPU through a fence. It keeps a pointer to its device

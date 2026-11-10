@@ -13,7 +13,7 @@ import shutil
 import subprocess
 import sys
 
-from . import doctor, hooks, host, names, resources, symbols, toolkit
+from . import adx, doctor, hooks, host, names, resources, symbols, toolkit
 from .host import CliError
 
 
@@ -352,6 +352,35 @@ def stage_parse(extra=()):
     # under pipeline.out that does not exist yet.
     os.makedirs(os.path.dirname(g().analysis_json), exist_ok=True)
     run_cmds(parse_cmds(extra))
+    middleware()
+
+
+def middleware():
+    """CRI ADX in the XBE: recorded in <out>/middleware.json, and the notice
+    for a game whose defaults have neither the guest lock nor the scheduler
+    row (one with either has made its own choice). Not a
+    tool run, so not in the generation key; a failure here is a line, never
+    the end of analyze."""
+    G = g()
+    try:
+        f = adx.scan_file(G.xbe)
+    except (OSError, ValueError) as e:
+        host.say("CRI ADX: not looked for (%s)" % e)
+        return
+    _write_json(os.path.join(G.out, adx.OUTPUT), adx.record(f))
+    if not adx.found(f):
+        return
+    header = G.m["game"]["env_header"]
+    have = set()
+    if header:
+        try:
+            with open(G.path(header), encoding="utf-8") as fh:
+                have = adx.defaults_rows(fh.read())
+        except OSError:
+            pass
+    lines = adx.notice(f, header) if G.m["pipeline"]["adx_notice"] and not have else adx.finding(f)
+    for line in lines:
+        host.say(line)
 
 
 def stage_disasm(extra=()):

@@ -106,6 +106,9 @@ SPEC = {
         # The port's names and their per-release maps (docs/names.md).
         "names": (STR, ""),
         "releases": (STR, "config/releases"),
+        # parse's CRI ADX notice (adx.py), for a game whose defaults lack the
+        # guest lock and scheduler rows; off for one that settled otherwise.
+        "adx_notice": (BOOL, True),
     },
     "pipeline.disasm": {
         "text_only": (BOOL, False),
