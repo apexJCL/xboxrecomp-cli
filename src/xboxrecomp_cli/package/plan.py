@@ -215,9 +215,15 @@ def make_plan(a, lib, imp=None, enhance=True, seed=None, into=None):
         up = {"compile": compile_key, "icon": icon_key, "import": imp_key}
         key = buildstate.stage_key(inputs, up)
         why = st.check(sname, key, inputs, up)
-        if not why and not isinstance((st.get(sname) or {}).get("meta"), dict):
+        rec = st.get(sname) or {}
+        if not why and not isinstance(rec.get("meta"), dict):
             why = ["not built yet"]
-        if p.add(sname, why, ["stage the files"]):
+        # A stage that reruns under its recorded key (package removed it
+        # after the last run, or a file in it moved) stages the same bytes
+        # again, so the wrap is still judged by its basis: a no-op rerun
+        # must not plan, nor need the disk for, a new bundle.
+        same = rec.get("key") == key and isinstance(rec.get("meta"), dict)
+        if p.add(sname, why, ["stage the files"]) or same:
             stage_key = key
 
     # wrap
@@ -454,6 +460,13 @@ def keep_row(p, st, timings):
         p.row("hud", "keep", ["made again"] + ([why] if why else []), est)
     else:
         p.row("hud", "keep", ["from the store" if where == "store" else "from dist/enhance/"])
+        # Where the kept pack is read from, for the stage's disk need: the
+        # store or dist/enhance/, wherever those are (plan_keep checked it).
+        p.kept_pack = (
+            incr.pack_in_store(st, hp["sha256"])
+            if where == "store"
+            else tweaks.dist_pack(tweaks.base_kind(base))
+        )
     return hp["sha256"]
 
 
@@ -555,7 +568,13 @@ def plan_disk(a, p, target, out=None, into=None):
         patch_bytes = out.get("patch_size") or 0
     try:
         needs = disk_needs(
-            a, stages, getattr(p, "imp", None), getattr(p, "setup_needs", ()), hud, patch_bytes
+            a,
+            stages,
+            getattr(p, "imp", None),
+            getattr(p, "setup_needs", ()),
+            hud,
+            patch_bytes,
+            pack=getattr(p, "kept_pack", None),
         )
         vols = resources.by_volume(needs)
     except (OSError, CliError):

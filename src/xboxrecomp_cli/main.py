@@ -321,9 +321,12 @@ def _cfg_package(p):
         "folder's config/config.toml when that file does not exist yet",
     )
     p.add_argument("--out", default=host.g().dist, help="output directory (default dist/)")
-    # The stage is always kept now (dist/.stage-<target>/, reused in place);
-    # the flag stays so older scripts keep working.
-    p.add_argument("--keep-stage", action="store_true", help=argparse.SUPPRESS)
+    p.add_argument(
+        "--keep-stage",
+        action="store_true",
+        help="keep the staging tree (OUT/.stage-<target>/) after a successful run, so the "
+        "next run reuses it in place; by default it is removed (a failed run always keeps it)",
+    )
     p.add_argument(
         "--verify",
         action="store_true",
@@ -368,11 +371,11 @@ def _cfg_package(p):
     )
     p.add_argument(
         "--keep-bundles",
-        type=_positive,
+        type=_keep_count,
         default=None,
         metavar="N",
         help="bundles of the target kept in the output folder (default 2; older ones "
-        "are deleted, their manifest records stay)",
+        "are deleted, their manifest records stay); 'all' deletes none",
     )
     p.add_argument(
         "--plain",
@@ -435,6 +438,18 @@ def _positive(v):
     if n < 1:
         raise argparse.ArgumentTypeError("%s: want a whole number of 1 or more" % v)
     return n
+
+
+def _keep_count(v):
+    """--keep-bundles: a count of 1 or more, or "all" (0: nothing pruned)."""
+    if v == "all":
+        return 0
+    try:
+        return _positive(v)
+    except argparse.ArgumentTypeError:
+        raise argparse.ArgumentTypeError(
+            "%s: want a whole number of 1 or more, or all" % v
+        ) from None
 
 
 def _cfg_clean(p):

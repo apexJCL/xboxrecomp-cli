@@ -555,9 +555,12 @@ def test_package_disk_counts_what_runs(game, monkeypatch):  # noqa: F811
     game["run"]()
     base = first_record(game)
     monkeypatch.setattr(resources, "disk_free", lambda p: 3 * GiB)
-    # All current: nothing to write, nothing refused.
+    # All current: the removed stage is made again (the program files, no
+    # game files on this volume), the bundle kept, nothing refused.
     doc = plan_of(game)
-    assert doc["disk"] == [] and doc["output"]["kind"] != "none", doc["output"]
+    assert doc["output"]["kind"] != "none", doc["output"]
+    assert [v["stages"] for v in doc["disk"]] == [{"package": 512 * 1024 * 1024}], doc["disk"]
+    assert {r["stage"]: r["action"] for r in doc["stages"]}["wrap:steamos"] == "reuse"
     game["run"]()
     assert checked[-1] == doc["disk"]
     # A full bundle of a new build: the game files again, refused.

@@ -544,7 +544,9 @@ def stage_payload(target, a, lib, seed=None, hud_pack=None):
     # changed nothing reuses it whole.
     stage = os.path.join(a.out, ".stage-%s" % target)
     payload = os.path.join(stage, incr.PAYLOAD)
-    os.makedirs(payload, exist_ok=True)
+    # Not the payload itself: stage_files' sync makes it, and the stage
+    # check then says a removed one "is gone" rather than "changed".
+    os.makedirs(stage, exist_ok=True)
     return stage, payload, version, overrides, exe
 
 
@@ -690,7 +692,15 @@ def stage_hud_pack(payload, target, info):
     kind = info.get("kind", tweaks.HUD)
     d = os.path.join(payload, "enhance")
     os.makedirs(d, exist_ok=True)
-    shutil.copy2(info["path"], os.path.join(d, kind.name))
+    # A clone (APFS) or a hard link (NTFS, ext4), a copy only across
+    # volumes: a whole-game pack is GBs, and the stage is made afresh on
+    # every run. A link is safe: enhance hud and textures build write a
+    # new pack and rename it over the old (pack.write), never in place,
+    # and nothing writes into the staged one.
+    dst = os.path.join(d, kind.name)
+    if os.path.lexists(dst):
+        os.remove(dst)
+    incr._linker()(info["path"], dst)
     rel = "../Resources/" + kind.rel if target == "macos" else kind.rel
     sha = host.sha256_path(info["path"])
     defaults = os.path.join(payload, "config.default.toml")
@@ -974,7 +984,7 @@ def package_plan(a, imp=None):
     return plan
 
 
-def disk_needs(a, stages, imp=None, setup_needs=(), hud=False, patch_bytes=None):
+def disk_needs(a, stages, imp=None, setup_needs=(), hud=False, patch_bytes=None, pack=None):
     """What the stages this run will run write (D9), as resources.Need:
     the import, what setup fetches, the analysis and gen/, the build tree,
     a HUD pack made again, and the bundle. A stage that is current is not
@@ -982,7 +992,8 @@ def disk_needs(a, stages, imp=None, setup_needs=(), hud=False, patch_bytes=None)
     program, plus the game files when the output folder is on another
     volume, where they cannot be cloned or linked); "wrap" writes the
     bundle: the game files for a full one, patch_bytes for a patch.
-    "package" stands for both."""
+    "package" stands for both. pack: where a kept pack is read from
+    (--keep-hud-pack: the store or dist/enhance/)."""
     from .. import dump
 
     G = g()
@@ -1024,10 +1035,36 @@ def disk_needs(a, stages, imp=None, setup_needs=(), hud=False, patch_bytes=None)
             n += 512 * R.MiB
             if R.volume(a.out) != R.volume(G.game_files):
                 n += gf
+            n += staged_pack_bytes(a, pack)
         if wrapping:
             n += gf if patch_bytes is None else patch_bytes
         out.append(R.Need("package", a.out, n, "the bundle"))
     return out
+
+
+def staged_pack_bytes(a, pack=None):
+    """What the run's pack costs the stage: nothing when the output folder
+    is on the pack's volume (stage_hud_pack clones or links it), else its
+    size. pack: the path a kept pack is read from (tweaks.found_pack's,
+    as the plan resolved it); a pack flag's own is its DIR or the CLI's
+    default. A pack not made yet (a remake, a preset) counts 0 here: on
+    the game's own volume it is linked like the rest."""
+    choice = tweaks.hud_choice(a)
+    if choice == "keep":
+        path = pack
+    elif choice == "make":
+        kind = tweaks.flag_kind(a)
+        arg = getattr(a, "texture_pack" if kind is tweaks.TEXTURES else "hud_pack", None)
+        path = pack or os.path.join(
+            os.path.abspath(arg or os.path.join(g().dist, "enhance", kind.sub)), kind.name
+        )
+    else:
+        return 0
+    if not path or not os.path.isfile(path):
+        return 0
+    if resources.volume(path) == resources.volume(a.out):
+        return 0
+    return os.path.getsize(path)
 
 
 def run_disk_needs(a, lib, imp, enhance, seed, plan, hud):
@@ -1355,27 +1392,73 @@ def wrap(a, stage, payload, version, exe, overrides, lib):
     return result
 
 
+def drop_stage(stage):
+    """The staging tree, once the bundle is made: the bundle and its
+    manifest record hold all a later run (or a patch) needs, and a stage
+    left behind per target was GBs of dist/ (its program files and any
+    pack are real bytes; its game files clones or hard links, whose
+    removal frees nothing but leaves the dump alone). The next run stages
+    afresh ("payload is gone") and still keeps a bundle whose bytes did
+    not change. --keep-stage keeps it; a failed run never gets here."""
+    from .. import clean
+
+    if not os.path.isdir(stage) or os.path.islink(stage):
+        return
+    try:
+        clean._rmtree(stage)
+    except OSError as e:
+        # The bundle is made: a stage that will not go is a warning.
+        host.say("WARNING: could not remove %s: %s" % (stage, e))
+        return
+    host.say("stage: removed %s (--keep-stage keeps it)" % os.path.basename(stage))
+
+
+def records_reach_benchdb():
+    """True when a package record lands somewhere besides its sidecar
+    (benchdb.live._land): a db in the benchdb.toml found from the game, or
+    this host's inbox (BENCHDB_INBOX and BENCHDB_HOST, or the config's)."""
+    from ..benchdb import config, live, record
+
+    if record.inbox():
+        return True
+    try:
+        cfg = config.load(cwd=g().root)
+    except Exception:  # noqa: BLE001 (a bad config: keep the sidecars)
+        return False
+    if cfg.present and cfg.db:
+        return True
+    return bool(live.this_host(g().root)[1])
+
+
 def prune_bundles(a, target, current):
     """The newest --keep-bundles (2) bundles of the target, and as many of
     its patches, stay in the output folder, the one just made always among
-    them; the older ones go
-    (their manifest records stay, so a patch against them can still be
-    made). Only in a folder inside the game folder: an --out elsewhere is
-    the player's own, and nothing there is deleted."""
+    them; the older ones go, with their package record when it reached
+    benchdb (their manifest records stay, so a patch against them can
+    still be made). It runs as the wrap finishes (wrap's done()). Only names the package made (incr.bundles_on_disk's patterns),
+    and only in a folder inside the game folder: an --out elsewhere is
+    the player's own, and nothing there is deleted. --keep-bundles all
+    (0) deletes none."""
     from .. import clean
 
-    keep = getattr(a, "keep_bundles", None) or incr.KEEP_BUNDLES
+    keep = getattr(a, "keep_bundles", None)
+    keep = incr.KEEP_BUNDLES if keep is None else keep
     G = g()
-    if not clean._inside(os.path.realpath(a.out), os.path.realpath(G.root)):
+    if keep == 0 or not clean._inside(os.path.realpath(a.out), os.path.realpath(G.root)):
         return
     cur = os.path.abspath(current)
     c = clean.collect(())
+    # A record that reached benchdb (its db or this host's inbox) is a
+    # copy, clutter beside a bundle that is gone. Without either the
+    # sidecar is the only copy a later backfill of dist/ can ingest, so
+    # it stays.
+    records = [PACKAGE_RECORD] if records_reach_benchdb() else []
     # Full bundles and patches each keep their newest.
     for patches in (False, True):
         found = incr.bundles_on_disk(a.out, target, app(), patches)
         found.sort(key=lambda x: os.path.abspath(x[0]) != cur)
         for p, extra in found[keep:]:
-            for q in [p] + extra:
+            for q in [p] + extra + [p + r for r in records]:
                 c.add("bundles", q)
     for _cat, p, n in c.items:
         host.say(
@@ -1628,6 +1711,8 @@ def package(a):
     finally:
         HASHER = None
         hc.save()
+    if not getattr(a, "keep_stage", False):
+        drop_stage(stage)
     host.VIEW.end(True)
     if "-dirty" in version:
         host.say("WARNING: built from uncommitted changes (%s)" % version)

@@ -11,6 +11,7 @@ import re
 import shutil
 import subprocess
 import tarfile
+from types import SimpleNamespace
 
 import pytest
 from test_second_game import PKG2, game2_tree, write
@@ -354,6 +355,7 @@ def tar_manifest(path):
 
 
 def test_second_run_reuses_everything(game):
+    game["a"].keep_stage = True  # the stage reused in place
     G, calls = game["G"], game["calls"]
     game["run"]()
     assert calls == {"build": 1, "afresh": 0, "tar": 1}
@@ -387,6 +389,7 @@ def test_reproducible_built_time(game):
 def test_present_shaders_beside_the_exe_are_staged(game):
     """present.shader: the shaders/ tree and librashader.dll the build put
     beside the exe go into the bundle, and a change to them restages."""
+    game["a"].keep_stage = True  # the stage reused in place
     G, calls = game["G"], game["calls"]
     game["run"]()
     (b,) = bundles(G)
@@ -569,6 +572,7 @@ def test_crash_mid_stage_reruns_it(game, monkeypatch):
 def test_moved_folder_keeps_the_keys(game, d):
     """The records name paths under the game as $ROOT/...: the folder moved
     whole (its .git with it) reuses the build and the stage."""
+    game["a"].keep_stage = True  # the stage reused in place
     G, calls = game["G"], game["calls"]
     game["run"]()
     st = buildstate.State(G.root)
@@ -644,6 +648,7 @@ def G_state(game):
 
 
 def test_plan_after_a_run_reuses_everything(game):
+    game["a"].keep_stage = True  # the stage reused in place
     game["run"]()
     p = plan_of(game)
     assert {r["action"] for r in p["stages"]} == {"reuse"}, p["stages"]
@@ -661,6 +666,7 @@ def test_plan_after_a_run_reuses_everything(game):
 def test_plan_names_the_toolkit_and_matches_the_run(game):
     """The spec's code-only change: import, generate and icon reused, the
     compile, stage and wrap run, the compile naming the tree."""
+    game["a"].keep_stage = True  # the stage reused in place
     tk = game["tk"]
     game["run"]()
     write(os.path.join(tk, "src", "runtime.c"), "int y;\n")
@@ -800,6 +806,277 @@ def test_a_third_bundle_evicts_the_first(game):
     commit_all(G.root, "c9")
     game["run"](keep_bundles=1)
     assert len(bundles(G)) == 1
+
+
+def test_a_run_removes_its_stage_and_the_next_keeps_the_bundle(game):
+    """The stage goes once the bundle is made; the next run stages afresh
+    and keeps the bundle whose bytes did not change. --keep-stage keeps
+    it, and the run after reuses it in place."""
+    G, calls = game["G"], game["calls"]
+    stage = G.path("dist", ".stage-steamos")
+    out = game["run"]()
+    assert not os.path.exists(stage), out
+    assert "stage: removed .stage-steamos" in out
+    (b,) = bundles(G)
+    # The game files were clones or links: the dump is untouched.
+    with open(os.path.join(G.game_files, "media", "a.bin"), encoding="utf-8") as f:
+        assert f.read() == "media"
+    out = game["run"]()
+    assert "stage: dist/.stage-steamos/payload is gone" in out, out
+    assert "bundle: current" in out and calls["tar"] == 1, out
+    assert bundles(G) == [b] and not os.path.exists(stage)
+    out = game["run"](keep_stage=True)
+    assert os.path.isdir(os.path.join(stage, incr.PAYLOAD)) and "stage: removed" not in out
+    out = game["run"](keep_stage=True)
+    assert "stage: current" in out, out
+
+
+def test_a_failed_run_keeps_its_stage_and_prunes_nothing(game, monkeypatch):
+    G = game["G"]
+    for i in range(2):
+        write(G.path("notes%d.txt" % i), "n")
+        commit_all(G.root, "c%d" % i)
+        game["run"]()
+    before = bundles(G)
+    assert len(before) == 2
+    write(G.path("notes2.txt"), "n")
+    commit_all(G.root, "c2")
+
+    def boom(*a, **k):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(steamos, "wrap_steamos", boom)
+    with pytest.raises(OSError):
+        game["run"]()
+    assert os.path.isdir(G.path("dist", ".stage-steamos", incr.PAYLOAD))
+    assert bundles(G) == before
+
+
+def test_prune_takes_the_record_and_leaves_other_files(game, monkeypatch):
+    """Only the package's own names go, each bundle with its package
+    record; another game's bundle and the owner's files stay. --keep-bundles
+    all deletes none."""
+    G = game["G"]
+    monkeypatch.setattr(pkg, "records_reach_benchdb", lambda: True)
+    others = [
+        G.path("dist", "notes.txt"),
+        G.path("dist", "Other-1-steamos.tar"),
+        G.path("dist", "enhance", "hud", "hud.pack"),
+    ]
+    for p in others:
+        write(p, "x")
+    made = []
+    for i in range(3):
+        write(G.path("notes%d.txt" % i), "n")
+        commit_all(G.root, "c%d" % i)
+        game["run"]()
+        new = [n for n in bundles(G) if n not in made and not n.startswith("Other")]
+        made += new
+        for n in new:
+            write(G.path("dist", n + pkg.PACKAGE_RECORD), "{}")
+    on_disk = [n for n in bundles(G) if not n.startswith("Other")]
+    assert on_disk == sorted(made[1:])
+    assert not os.path.exists(G.path("dist", made[0] + pkg.PACKAGE_RECORD))
+    assert all(os.path.isfile(G.path("dist", n + pkg.PACKAGE_RECORD)) for n in made[1:])
+    assert all(os.path.isfile(p) for p in others)
+    write(G.path("notes9.txt"), "n")
+    commit_all(G.root, "c9")
+    game["run"](keep_bundles=0)
+    assert len([n for n in bundles(G) if not n.startswith("Other")]) == 3
+
+
+def windows_tree(out, app, names):
+    """Windows bundle folders in out, oldest first, each with a package
+    record and the --archive zip; returns their paths."""
+    paths = []
+    for i, n in enumerate(names):
+        p = os.path.join(out, "%s-%s" % (app, n))
+        write(os.path.join(p, "game.exe"), n)
+        write(p + ".zip", "zip " + n)
+        write(p + pkg.PACKAGE_RECORD, "{}")
+        t = (1_700_000_000 + i) * 10**9
+        os.utime(p, ns=(t, t))
+        paths.append(p)
+    return paths
+
+
+def test_windows_prune_takes_folders_with_their_zip_and_record(game, monkeypatch):
+    """The windows patterns end in '*', so they also match the zip, the
+    record and a .part: each is the folder's, never a bundle of its own.
+    The oldest full bundle and the oldest patch go with their zips and
+    records; the rest stay whole, and so does a .part being written."""
+    G = game["G"]
+    monkeypatch.setattr(pkg, "records_reach_benchdb", lambda: True)
+    out = G.path("dist")
+    app = pkg.app()
+    full = windows_tree(out, app, ["v1-windows", "v2-windows", "v3-windows"])
+    patches = windows_tree(
+        out,
+        app,
+        ["v%d-windows-patch-from-v%d" % (i + 1, i) for i in (1, 2, 3)],
+    )
+    # wrap_windows_patch writes into a .part folder: one a failed run
+    # left is no patch, and takes no kept patch's place.
+    part = patches[2] + ".part"
+    write(os.path.join(part, "game.exe"), "half")
+    t = (1_700_000_000 + 10) * 10**9
+    os.utime(part, ns=(t, t))
+    assert [p for p, _ in incr.bundles_on_disk(out, "windows", app, True)] == patches[::-1]
+    assert incr.bundles_on_disk(out, "windows", app)[0] == (full[2], [full[2] + ".zip"])
+    pkg.prune_bundles(SimpleNamespace(out=out, keep_bundles=2), "windows", full[2])
+    for p in (full[0], patches[0]):
+        for q in (p, p + ".zip", p + pkg.PACKAGE_RECORD):
+            assert not os.path.lexists(q), q
+    for p in full[1:] + patches[1:]:
+        assert os.path.isfile(os.path.join(p, "game.exe")), p
+        assert os.path.isfile(p + ".zip") and os.path.isfile(p + pkg.PACKAGE_RECORD), p
+    assert os.path.isfile(os.path.join(part, "game.exe"))
+
+
+def test_prune_keeps_the_record_when_it_reached_no_benchdb(game, monkeypatch):
+    """Without a db or an inbox the sidecar is the record's only copy (a
+    later backfill of dist/ ingests it): its bundle goes, it stays."""
+    G = game["G"]
+    out = G.path("dist")
+    app = pkg.app()
+    assert not pkg.records_reach_benchdb()
+    full = windows_tree(out, app, ["v1-windows", "v2-windows", "v3-windows"])
+    pkg.prune_bundles(SimpleNamespace(out=out, keep_bundles=2), "windows", full[2])
+    assert not os.path.exists(full[0]) and not os.path.exists(full[0] + ".zip")
+    assert os.path.isfile(full[0] + pkg.PACKAGE_RECORD)
+    monkeypatch.setenv("BENCHDB_INBOX", os.path.join(G.root, "inbox"))
+    monkeypatch.setenv("BENCHDB_HOST", "mac")
+    assert pkg.records_reach_benchdb()
+
+
+def test_a_stage_that_will_not_go_is_a_warning(game, monkeypatch):
+    """The bundle is made: a stage removal that fails (a read-only hard
+    link on Windows) warns, and the run succeeds."""
+    from xboxrecomp_cli import clean
+
+    G = game["G"]
+
+    def stuck(p):
+        raise PermissionError(13, "Access is denied", p)
+
+    monkeypatch.setattr(clean, "_rmtree", stuck)
+    out = game["run"]()
+    assert "WARNING: could not remove" in out and ".stage-steamos" in out, out
+    assert len(bundles(G)) == 1
+    assert os.path.isdir(G.path("dist", ".stage-steamos"))
+
+
+def test_plan_with_an_edited_kept_stage_reuses_the_bundle(game):
+    """A kept stage with a file edited by hand reruns under its recorded
+    key: the plan stages again and still reuses the bundle, as the run
+    does (the restage puts the same bytes back)."""
+    G, calls = game["G"], game["calls"]
+    game["run"](keep_stage=True)
+    payload = G.path("dist", ".stage-steamos", incr.PAYLOAD)
+    edited = os.path.join(payload, "LICENSE")
+    assert os.path.isfile(edited)
+    with open(edited, "a", encoding="utf-8") as f:
+        f.write("# by hand\n")
+    acts = actions(plan_of(game))
+    assert acts["stage:steamos"][0] == "run", acts
+    assert acts["wrap:steamos"][0] == "reuse", acts
+    out = game["run"](keep_stage=True)
+    assert "bundle: current" in out and calls["tar"] == 1, out
+
+
+def test_keep_bundles_flag_takes_all():
+    from xboxrecomp_cli import main
+
+    assert main._keep_count("all") == 0 and main._keep_count("3") == 3
+    for bad in ("0", "-1", "two"):
+        with pytest.raises(main.argparse.ArgumentTypeError, match="or all"):
+            main._keep_count(bad)
+
+
+def test_a_pack_is_cloned_into_the_stage(d, monkeypatch):
+    """stage_hud_pack clones the pack where the filesystem can, hard links
+    it where clonefile is missing or fails, and copies it only when a link
+    fails too (another volume)."""
+    src = os.path.join(d, "hud.pack")
+    write(src, "pack bytes")
+    info = {"path": src, "entries": 1, "scale": 2, "kind": pkg.tweaks.HUD}
+    seen = []
+
+    def clone(s, t, flags):
+        seen.append((os.fsdecode(s), os.fsdecode(t)))
+        shutil.copyfile(s, t)
+        return 0
+
+    monkeypatch.setattr(pl, "_clonefile", lambda: clone)
+    monkeypatch.setattr(pkg.tweaks, "made_with", lambda path, sha: None)
+    for i, fake in enumerate((clone, lambda s, t, f: -1, None)):
+        monkeypatch.setattr(pl, "_clonefile", lambda fake=fake: fake)
+        payload = os.path.join(d, "payload%d" % i)
+        write(os.path.join(payload, "config.default.toml"), "")
+        rec = pkg.stage_hud_pack(payload, "windows", info)
+        dst = os.path.join(payload, "enhance", "hud.pack")
+        with open(dst, encoding="utf-8") as f:
+            assert f.read() == "pack bytes"
+        assert rec["path"] == "enhance/hud.pack"
+        assert os.path.samefile(src, dst) == (i > 0), i
+    assert seen == [(src, os.path.join(d, "payload0", "enhance", "hud.pack"))]
+
+    def no_link(s, t):
+        raise OSError(18, "Invalid cross-device link")
+
+    monkeypatch.setattr(os, "link", no_link)
+    payload = os.path.join(d, "payload9")
+    write(os.path.join(payload, "config.default.toml"), "")
+    pkg.stage_hud_pack(payload, "windows", info)
+    dst = os.path.join(payload, "enhance", "hud.pack")
+    assert not os.path.samefile(src, dst)
+    with open(dst, encoding="utf-8") as f:
+        assert f.read() == "pack bytes"
+
+
+def test_a_pack_on_another_volume_counts_in_the_stage_need(game, monkeypatch):
+    """A pack the stage can neither clone nor link (another volume) is
+    copied, so its size is in the stage's disk need; on the output's own
+    volume it costs nothing."""
+    from xboxrecomp_cli import resources
+
+    G = game["G"]
+    pack = G.path("dist", "enhance", "hud", "hud.pack")
+    write(pack, "p" * 4096)
+    a = SimpleNamespace(out=G.path("dist"), hud_pack="")
+    assert pkg.staged_pack_bytes(a) == 0
+    real = resources.volume
+    monkeypatch.setattr(
+        resources, "volume", lambda p: "other" if p.endswith("hud.pack") else real(p)
+    )
+    assert pkg.staged_pack_bytes(a) == 4096
+    assert pkg.staged_pack_bytes(SimpleNamespace(out=G.path("dist"))) == 0
+    (need,) = pkg.disk_needs(
+        SimpleNamespace(out=G.path("dist"), hud_pack="", target="steamos"), {"stage"}
+    )
+    assert need.n == 512 * resources.MiB + 4096
+    # --keep-hud-pack: the pack the plan found (the store, here), not
+    # dist/'s; with none found it counts nothing.
+    kept = os.path.join(G.root, "store", "hud.pack")
+    write(kept, "k" * 1024)
+    keep = SimpleNamespace(out=G.path("dist"), keep_hud_pack=True)
+    assert pkg.staged_pack_bytes(keep, kept) == 1024
+    assert pkg.staged_pack_bytes(keep) == 0
+
+
+def test_the_plan_names_the_kept_pack_for_the_stage_need(game, monkeypatch):
+    """--keep-hud-pack's pack comes from the store or dist/enhance/: the
+    plan passes the one it found to the stage's disk need."""
+    from xboxrecomp_cli.package import plan as plan_mod
+    from xboxrecomp_cli.package import tweaks
+
+    monkeypatch.setattr(tweaks, "plan_keep", lambda st, base: ("store", ""))
+    monkeypatch.setattr(tweaks, "base_pack", lambda base: {"sha256": "ab" * 32})
+    p = SimpleNamespace(base=object(), hud={}, rows=[])
+    p.row = lambda *a, **k: None
+    st = buildstate.State(game["G"].root)
+    assert plan_mod.keep_row(p, st, {}) == "ab" * 32
+    assert p.kept_pack == incr.pack_in_store(st, "ab" * 32)
 
 
 def test_a_debug_build_gets_its_own_version(game):

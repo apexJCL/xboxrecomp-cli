@@ -83,7 +83,8 @@ A private bundle for one target in `dist/`. Needs `[package]` in `game.toml`.
 | `--verify` | hash every recorded output and game file instead of trusting size and mtime (for a folder copied or restored from elsewhere) |
 | `--plan [--json]` | only say which stages would be reused and which would run, and why, with estimates from `build-logs/timings.json`, and list the bundle records as `bases`; runs and records nothing |
 | `--clean[=all]` | rebuild everything: drop the build state, `build-pkg-*/` and the staging trees first; `gen/` stays when its key is current. `--clean=all` also drops `gen/` and the analysis cache, which then rerun |
-| `--keep-bundles N` | bundles of the target kept in the output folder (default 2) |
+| `--keep-bundles N` | bundles of the target kept in the output folder (default 2; `all` deletes none) |
+| `--keep-stage` | keep the staging tree `OUT/.stage-<target>/` after a successful run, so the next run reuses it in place (by default it is removed; a failed run always keeps it) |
 | `--jobs N` | compile N jobs at once, and N HUD workers (default: as many as the free memory and the cores allow; see Build jobs below) |
 | `--ignore-disk-space` | build even when a volume looks too small: a warning instead of the `disk` refusal (for a filesystem that compresses or deduplicates) |
 
@@ -102,8 +103,12 @@ git), never in the tree, so `git status` stays clean. A stage is skipped
 when its key matches and its outputs are unchanged (size and mtime; sha256
 when they differ or with `--verify`), and prints `current`; otherwise it
 says why it runs. A toolchain change configures the build tree afresh. The
-staged payload stays in `dist/.stage-<target>/` and is updated in place,
-game files by clonefile or hard links. `manifest.json` is always written
+payload is staged in `dist/.stage-<target>/`, game files and a
+`--hud-pack` or `--texture-pack` by clonefile (hard links where the
+filesystem has no clones, copies only across volumes). A successful run removes the stage once
+the bundle is made, and the next run stages afresh; `--keep-stage` keeps
+it, updated in place by the next run. A failed run always keeps it, for
+a look at what was staged. `manifest.json` is always written
 again, and the bundle is remade only when it changed: a new commit with
 the same files still gets a bundle that names it. The version and the
 manifest's `built` take their time from `SOURCE_DATE_EPOCH`, else the
@@ -117,8 +122,12 @@ a version; a stock build keeps the plain format.
 Each wrap also copies its `manifest.json` to
 `.git/xbr/bundles/<target>/<sha256>.json` (about 100 KB): the base a
 patch is made against. The newest 2 bundles of the target stay in `dist/`
-and older ones are deleted (`--keep-bundles N`; only when the output
-folder is inside the game folder); their records stay.
+and older ones are deleted, and the same for patches (`--keep-bundles N`,
+`all` for none; only when the output folder is inside the game folder,
+only names the package makes, and only once the wrap has succeeded);
+their manifest records stay. A deleted bundle's `.package-record.json`
+goes with it when the record reached benchdb (a db or this host's inbox),
+and stays as its only copy otherwise.
 
 `--plan --json` prints one document: `stages` (each with `stage`,
 `action` `reuse` or `run`, `why` and `estimate_s`, the step's last

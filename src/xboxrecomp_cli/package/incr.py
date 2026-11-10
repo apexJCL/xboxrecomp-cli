@@ -735,6 +735,15 @@ def bundles_on_disk(out, target, app, patches=False):
         for p in glob.glob(os.path.join(glob.escape(out), pat)):
             if not patches and PATCH_MARK in os.path.basename(p):
                 continue
+            # The windows patterns end in "*": they also match a bundle's
+            # --archive zip, its .package-record.json and the .part folder
+            # wrap_windows_patch writes into (one a failed run left). A
+            # windows bundle or patch is a finished folder; those go with
+            # it (the zip as its extra), never stand for one.
+            if target == "windows" and (
+                not os.path.isdir(p) or os.path.islink(p) or p.endswith(".part")
+            ):
+                continue
             extra = [p + ".zip"] if target == "windows" and os.path.isfile(p + ".zip") else []
             found.append((p, extra))
     found.sort(key=lambda x: os.lstat(x[0]).st_mtime_ns, reverse=True)

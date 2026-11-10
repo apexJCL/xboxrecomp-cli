@@ -54,6 +54,16 @@ a release by its tag in `game.toml`'s `[cli]` table.
   version 4 pack.
 
 ### Changed
+- `package` cleans up after itself: a successful run removes its
+  `dist/.stage-<target>/` once the bundle is made (`--keep-stage`, no
+  longer hidden, keeps it for in-place reuse; a failed run always keeps
+  it), the `--hud-pack` or `--texture-pack` is cloned or hard linked into
+  the stage (a copy only across volumes, counted in the disk check), and
+  the bundles pruned past `--keep-bundles` (default 2) as the wrap
+  finishes take their `.package-record.json` with them when the record
+  reached benchdb (its db or this host's inbox). `--keep-bundles all`
+  prunes nothing. A windows patch's zip and record no longer count as
+  bundles of their own.
 - `benchdb plan`: a citation of a Backlog item no longer pins (nobody works
   on it, and its runs waited months), except in a main checkout's
   `TASKS.md` or `RESUME*.md`, which keep runs for later on purpose. A
