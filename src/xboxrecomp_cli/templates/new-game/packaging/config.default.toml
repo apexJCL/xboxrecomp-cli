@@ -31,6 +31,10 @@ ao = false                # true: ambient occlusion on the 3D scene before the
                           # HUD, from the depth buffer (Metal and Direct3D 11;
                           # the software renderer ignores it). Also on the
                           # menu's Render page
+ao_strength = 1.5         # with ao: how dark full occlusion gets, 0.0 to 2.0;
+                          # out of range is clamped with a line
+ao_radius = 20.0          # with ao: the occlusion's reach in 480-line guest
+                          # pixels, 2 to 32; out of range is clamped with a line
 ao_suited = true          # false where AO does not suit the game's art
                           # (cel-shaded): the menu says so and recommends off;
                           # the option still works
@@ -77,6 +81,11 @@ surface = "auto"          # "auto": the frame-sized surface goes to gamescope fo
 shader_lines = "auto"     # what a shader gets: "guest" (the guest's line count),
                           # "host" (the frame at render.scale) or "auto" (by the
                           # preset's name, or a profile's own lines)
+
+[overlay]
+ui_scale = 1.0            # the menu's and the overlays' size over the automatic
+                          # scale, 0.75 to 2 in quarter steps: larger for a TV
+                          # across the room. Also on the menu
 
 [menu]
 enabled = true            # the in-game menu over the game: F10, Guide+A or

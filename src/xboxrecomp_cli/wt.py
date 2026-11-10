@@ -344,15 +344,21 @@ class RepoPlan:
 def nest(actions):
     """(actions, skipped [(action, the action that holds it)]): an entry
     inside another's whole link or clone is already there, and writing it
-    would go through the link into the main checkout."""
-    kept, skipped = [], []
-    for act in actions:
-        outer = next((k for k in kept if act.dst == k.dst or act.dst.startswith(k.dst + "/")), None)
+    would go through the link into the main checkout. Checked in target
+    order, so an outer entry is seen before its inner ones whatever the
+    rule order; the plan keeps the rule order."""
+    outers, skipped, drop = [], [], set()
+    for i in sorted(range(len(actions)), key=lambda i: (actions[i].dst, i)):
+        act = actions[i]
+        outer = next(
+            (k for k in outers if act.dst == k.dst or act.dst.startswith(k.dst + "/")), None
+        )
         if outer:
             skipped.append((act, outer))
+            drop.add(i)
         else:
-            kept.append(act)
-    return kept, skipped
+            outers.append(act)
+    return [a for i, a in enumerate(actions) if i not in drop], skipped
 
 
 def size_of(path):

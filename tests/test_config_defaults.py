@@ -35,6 +35,8 @@ WANT = {
     "render.aniso": 0,
     "render.snap_2d": False,
     "render.ao": False,
+    "render.ao_strength": 1.5,
+    "render.ao_radius": 20.0,
     "render.ao_suited": True,
     "display.aspect": "4:3",
     "display.movie": "black",
@@ -48,6 +50,7 @@ WANT = {
     "present.shader_lines": "auto",
     "storage.ram_cache": True,
     "system.language": "en",
+    "overlay.ui_scale": 1.0,
     "menu.enabled": False,
 }
 
@@ -107,6 +110,19 @@ def test_drift_names_only_keys_set_to_another_value(tmp_path):
         "config.default.toml: differs from the toolkit's defaults: "
         'present.fullscreen = 0 (toolkit false), present.pacing = "spin" (toolkit "sleep")'
     )
+    # A float key takes an int: the toolkit reads ao_radius = 20 as 20.0. An
+    # int key does not take a float (enhance_cfg_int refuses 1.0 and falls
+    # back), and a bool is no number.
+    write(p, "[render]\nao_radius = 20\nao_strength = 1\nscale = 1.0\n")
+    assert config_defaults.drift(p) == [
+        ("render.scale", 1.0, 1),
+        ("render.ao_strength", 1, 1.5),
+    ]
+    write(p, "[render]\nscale = true\nao_radius = true\n")
+    assert config_defaults.drift(p) == [
+        ("render.scale", True, 1),
+        ("render.ao_radius", True, 20.0),
+    ]
     # The menu on, as every game ships it, is no drift; off is, against the
     # ports' value rather than the toolkit's.
     write(p, "[menu]\nenabled = true\n")
@@ -138,9 +154,13 @@ def test_the_defaults_match_the_toolkit_beside():
         m.group(1): re.findall(r'"(\w+)"', m.group(2))
         for m in re.finditer(r"static const char \*const (s_\w+)\[\] = \{([^}]*)\}", src)
     }
+    # render.ao_strength and ao_radius default to nv2a_ao_cfg_default's
+    # fields (c.strength): read them where it sets them.
+    with open(os.path.join(TOOLKIT, "src", "kernel", "nv2a_scene_ao.c"), encoding="utf-8") as f:
+        ao = dict(re.findall(r"c->(\w+) = ([0-9.]+)f?;", f.read()))
     seen = {}
     for kind, key, arg in re.findall(
-        r'enhance_cfg_(int|bool|choice|string)\("([a-z_]+\.[a-z_0-9]+)",\s*([^)]*)\)', src
+        r'enhance_cfg_(int|bool|choice|string|float)\("([a-z_]+\.[a-z_0-9]+)",\s*([^)]*)\)', src
     ):
         if kind == "choice":
             table, dflt = [x.strip() for x in arg.split(",")]
@@ -158,6 +178,14 @@ def test_the_defaults_match_the_toolkit_beside():
             seen[key] = arg.strip() != "0"
         elif kind == "int":
             seen[key] = int(arg)
+        elif kind == "float":
+            arg = arg.strip()
+            field = re.fullmatch(r"c\.(\w+)", arg)
+            if field:
+                if field.group(1) not in ao:
+                    pytest.fail("%s: %s is not set in nv2a_ao_cfg_default" % (key, arg))
+                arg = ao[field.group(1)]
+            seen[key] = float(arg.rstrip("f"))
         else:
             seen[key] = arg.strip().strip('"')
     # menu.enabled is read by the mods layer (mod.c), not enhance.c.
@@ -177,4 +205,4 @@ def test_the_defaults_match_the_toolkit_beside():
     assert keys - COMMENTED == set(WANT), sorted((keys - COMMENTED) ^ set(WANT))
     for key, want in WANT.items():
         assert key in seen, f"{key}: not read by this toolkit"
-        assert seen[key] == want, key
+        assert seen[key] == want and type(seen[key]) is type(want), key

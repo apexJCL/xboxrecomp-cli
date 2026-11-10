@@ -63,6 +63,16 @@ def toolkit_defaults():
     return out
 
 
+def same(a, b):
+    """A game's value a equal to the template's b as the toolkit reads it:
+    a float key (enhance_cfg_float) takes 20 and 20.0 alike; every other
+    key wants the template's type (enhance_cfg_int refuses 1.0 and falls
+    back to its default)."""
+    if isinstance(b, float) and isinstance(a, (int, float)) and not isinstance(a, bool):
+        return a == b
+    return a == b and type(a) is type(b)
+
+
 def drift(path):
     """[(key, game value, template value)] of the keys the game's file sets
     to another value than the template's, in the template's order: the
@@ -75,7 +85,7 @@ def drift(path):
     return [
         (k, game[k], v)
         for k, v in template_defaults().items()
-        if k in game and (game[k] != v or type(game[k]) is not type(v))
+        if k in game and not same(game[k], v)
     ]
 
 

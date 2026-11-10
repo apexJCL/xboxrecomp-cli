@@ -147,6 +147,12 @@ a release by its tag in `game.toml`'s `[cli]` table.
   than 8%. With `font_margin` and no `font_gap` the fit is unchanged.
 
 ### Fixed
+- The new-game `config.default.toml` now holds every key the toolkit
+  reads at its default, as its header says: the number keys
+  `render.ao_strength` (1.5), `render.ao_radius` (20.0) and
+  `overlay.ui_scale` (1.0) were missing. The defaults test reads the
+  toolkit's float keys too, and doctor treats `20` and `20.0` as the same
+  value.
 - `enhance preview`: a `dering` rule now clamps a crop smaller than the
   texture, and a dering render and a plain one of the same crop are cached
   apart, as are renders of two `cell` sizes. Before, the crop's padded

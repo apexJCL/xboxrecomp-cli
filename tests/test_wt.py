@@ -474,3 +474,40 @@ def test_repo_keys_stay_inside_the_workspace(ws, capsys, table):
         f.write("\n" + table)
     assert run("repos", "--workspace", ws) == 1
     assert "absolute or has .." in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("outer_first", [True, False])
+def test_nest_finds_the_outer_entry_in_either_order(outer_first):
+    outer = wt.Action("clone", "/m/analysis", "analysis")
+    inner = wt.Action("link", "/m/analysis/disasm", "analysis/disasm")
+    other = wt.Action("link", "/m/analysis-x", "analysis-x")
+    acts = [outer, other, inner] if outer_first else [inner, other, outer]
+    kept, skipped = wt.nest(acts)
+    assert kept == [a for a in acts if a is not inner]
+    assert skipped == [(inner, outer)]
+
+
+@pytest.mark.parametrize(
+    "table,warning",
+    [
+        # Links come before clones: the inner rule is planned first.
+        ('link = ["data/sub"]\nclone = ["data"]\n', "skip link data/sub: inside the clone of data"),
+        ('link = ["data"]\nclone = ["data/sub"]\n', "skip clone data/sub: inside the link of data"),
+    ],
+)
+def test_nested_rules_in_either_order(ws, capsys, table, warning):
+    game = os.path.join(ws, "game")
+    write(os.path.join(game, "data", "sub", "x"), "x")
+    write(os.path.join(game, "data", "y"), "y")
+    with open(os.path.join(game, ".gitignore"), "a", encoding="utf-8") as f:
+        f.write("/data\n")
+    git(game, "commit", "-q", "-am", "ignore data")
+    with open(os.path.join(ws, "benchdb.toml"), "a", encoding="utf-8") as f:
+        f.write("\n[wt.repos.game]\n" + table)
+    assert run("new", "a", "game", "--workspace", ws) == 0
+    assert warning in capsys.readouterr().out
+    d = os.path.join(ws, "wt", "a", "game", "data")
+    with open(os.path.join(d, "sub", "x"), encoding="utf-8") as f:
+        assert f.read() == "x"
+    assert sorted(os.listdir(os.path.join(game, "data"))) == ["sub", "y"]
+    assert sorted(os.listdir(os.path.join(game, "data", "sub"))) == ["x"]
