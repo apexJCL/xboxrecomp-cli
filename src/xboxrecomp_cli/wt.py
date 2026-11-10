@@ -1,9 +1,9 @@
 """Worktree sets: one agent's worktrees, one per repo, under the workspace's
-wt root, each on its own branch, with the untracked state its repo's rules
-name. Run outside any game, like `frames`.
+wt root, each on its own branch (or detached at its base, --detach), with
+the untracked state its repo's rules name. Run outside any game, like `frames`.
 
   xbr wt new NAME REPO... [--base [REPO=]BRANCH]... [--branch [REPO=]BRANCH]...
-             [--add] [--dry-run] [--workspace DIR] [--low-disk-ok]
+             [--detach] [--add] [--dry-run] [--workspace DIR] [--low-disk-ok]
   xbr wt repos [--workspace DIR]
 
 The workspace is the folder of benchdb.toml ($BENCHDB_CONFIG, else found
@@ -22,13 +22,18 @@ asks for REPO=B, which the plan line then names as an override. The
 branch: --branch REPO=B, a bare --branch B, else NAME, each a valid branch
 name (git check-ref-format --branch); one that exists and no worktree holds
 is checked out as it is, and an explicit --base for it refuses
-(base-unused): the branch would not start from it. A dirty main checkout
-does not matter: the branch starts from the base ref, not the working
-tree.
+(base-unused): the branch would not start from it. --detach makes no
+branch: each worktree is detached at its base's commit, for read-only
+bench and golden runs that would otherwise leave empty branches behind;
+it refuses --branch (detach-branch), and an existing branch named NAME is
+neither checked out nor a reason for base-unused. A dirty main checkout does not
+matter: the branch starts from the base ref, not the working tree.
 
 Untracked state (the repo's rules; only entries the main checkout has):
-- a game repo (game.toml at its root) links data.game_files, third_party
-  and .venv*, and clones pipeline.out and pipeline.gen;
+- a game repo (game.toml at its root) links data.game_files, third_party,
+  .venv* and bench-logs (the runs' store, a link or a real folder in the
+  main checkout), and clones pipeline.out, pipeline.gen and the gen key
+  beside it (gen.key.json: without it `bench build` sees gen as stale);
 - any repo re-makes its untracked top-level symlinks (bench-logs);
 - [wt.repos.<repo>] link = [...] and clone = [...] add more (globs too).
 A link points at the main entry's real path, absolute. A clone is one
@@ -64,6 +69,7 @@ only the folders this run made that are still empty. Removal stays with
 import argparse
 import glob
 import os
+import posixpath
 import re
 import shlex
 import shutil
@@ -77,7 +83,9 @@ from .host import CliError, Refusal
 NAME_RE = re.compile(r"[A-Za-z0-9_.-]+\Z")
 WT_KEYS = {"dir", "repos"}
 REPO_KEYS = {"path", "base", "link", "clone"}
-GAME_LINKS = ("third_party", ".venv*")
+GAME_LINKS = ("third_party", ".venv*", "bench-logs")
+# The generation key recomp writes beside gen/ (manifest.Game.gen_key).
+GEN_KEY = "gen.key.json"
 SCAN_DEPTH = 2
 
 
@@ -107,20 +115,30 @@ class Repo:
     def __init__(self, name, path, cfg):
         self.name, self.path, self.cfg = name, path, cfg
         self.game = os.path.isfile(os.path.join(path, "game.toml"))
+        self._manifest = None
+
+    def manifest(self):
+        if self._manifest is None:
+            path = os.path.join(self.path, "game.toml")
+            try:
+                with open(path, "rb") as f:
+                    self._manifest = tomllib.load(f)
+            except (OSError, tomllib.TOMLDecodeError) as e:
+                raise CliError("%s: %s" % (path, e)) from e
+        return self._manifest
 
     def rules(self):
         """(link patterns, clone patterns), paths from the repo root."""
         links, clones = [], []
         if self.game:
-            path = os.path.join(self.path, "game.toml")
-            try:
-                with open(path, "rb") as f:
-                    m = tomllib.load(f)
-            except (OSError, tomllib.TOMLDecodeError) as e:
-                raise CliError("%s: %s" % (path, e)) from e
+            m = self.manifest()
             data, pipe = m.get("data", {}), m.get("pipeline", {})
             links += [data.get("game_files", "game_files")] + list(GAME_LINKS)
-            clones += [pipe.get("out", "analysis")] + ([pipe["gen"]] if pipe.get("gen") else [])
+            clones.append(pipe.get("out", "analysis"))
+            gen = posixpath.normpath(pipe["gen"].replace("\\", "/")) if pipe.get("gen") else ""
+            if gen and gen != ".":
+                # The key goes with gen: a gen without it reads as stale.
+                clones += [gen, posixpath.join(posixpath.dirname(gen), GEN_KEY)]
         links += self.cfg.get("link", [])
         clones += self.cfg.get("clone", [])
         return links, clones
@@ -330,12 +348,15 @@ def entries(main, rel, kind, files, dirs, out):
 
 class RepoPlan:
     def __init__(self, repo, dst, branch, base, base_why, commit, reuse):
+        # branch None: a detached worktree at commit (--detach).
         self.repo, self.dst, self.branch = repo, dst, branch
         self.base, self.base_why, self.commit, self.reuse = base, base_why, commit, reuse
-        self.actions, self.skipped = [], []
+        self.actions, self.skipped, self.notes = [], [], []
 
     def command(self):
         c = ["git", "-C", self.repo.path, "worktree", "add"]
+        if self.branch is None:
+            return c + ["--detach", self.dst, self.commit]
         if self.reuse:
             return c + [self.dst, self.branch]
         return c + ["-b", self.branch, self.dst, self.base]
@@ -424,11 +445,16 @@ def plan(ws, a):
         )
     for v in a.base + a.branch:
         pick([v], None, ws.repos)
+    if a.detach and a.branch:
+        raise Refusal(
+            "--detach makes no branch; drop --branch %s" % " --branch ".join(a.branch),
+            "detach-branch",
+        )
     rnames = list(dict.fromkeys(a.repos))
     # Every branch name, per repo, before anything else: a bad one would
     # otherwise fail in `git worktree add` after the first repo is made.
     branches, bad = {}, []
-    for rname in rnames:
+    for rname in [] if a.detach else rnames:
         per, bare = pick(a.branch, rname, ws.repos)
         branches[rname] = per or bare or name
         if not branch_ok(ws.repos[rname].path, branches[rname]):
@@ -459,16 +485,16 @@ def plan(ws, a):
                     )
                 )
                 break
-        branch = branches[rname]
+        branch = branches.get(rname)
         held = worktrees(repo.path)
-        if branch in held:
+        if branch is not None and branch in held:
             refusals.append(
                 (
                     "branch-in-use",
                     "%s: branch %s is checked out in %s" % (rname, branch, held[branch]),
                 )
             )
-        reuse = resolve(repo.path, "refs/heads/" + branch)
+        reuse = resolve(repo.path, "refs/heads/" + branch) if branch is not None else None
         per, bare = pick(a.base, rname, ws.repos)
         conf, conf_why = ws.configured_base(repo)
         if per:
@@ -519,6 +545,16 @@ def plan(ws, a):
         for rel in clone_rels:
             entries(repo.path, rel, "clone", files, dirs, p.actions)
         p.actions, p.skipped = nest(p.actions)
+        if repo.game and "bench" in repo.manifest() and "bench-logs" not in link_rels:
+            p.notes.append(
+                "WARNING: %s: no bench-logs in the main checkout; runs from this worktree "
+                "would land in its own bench-logs/" % rname
+            )
+        if repo.game and ("bench-logs" in files or "bench-logs" in dirs):
+            p.notes.append(
+                "WARNING: %s: the base tracks bench-logs, so the worktree keeps the "
+                "branch's and not the main checkout's store" % rname
+            )
         clone_ok = can_clone(repo.path, ws.wt_dir)
         for act in p.actions:
             if act.kind == "clone":
@@ -560,7 +596,9 @@ def show(ws, name, plans, dry):
         % ("dry run: " if dry else "", os.path.join(ws.wt_dir, name), ws.root)
     )
     for p in plans:
-        if p.reuse:
+        if p.branch is None:
+            say("%s: detached at %s (%s, %s)" % (p.repo.name, p.base, p.base_why, p.commit[:10]))
+        elif p.reuse:
             say(
                 "%s: existing branch %s at %s (the base is not used)"
                 % (p.repo.name, p.branch, p.commit[:10])
@@ -583,6 +621,8 @@ def show(ws, name, plans, dry):
                 "  WARNING: skip %s %s: inside the %s of %s"
                 % (act.kind, act.dst, outer.kind, outer.dst)
             )
+        for note in p.notes:
+            say("  " + note)
 
 
 def clone(src, dst):
@@ -717,7 +757,10 @@ def make_parser(prog):
     ap = argparse.ArgumentParser(prog="%s wt" % prog, description="agent worktree sets")
     sub = ap.add_subparsers(dest="verb", metavar="verb")
     sub.required = True
-    n = sub.add_parser("new", description="make wt/NAME/<repo> for each REPO, on its own branch")
+    n = sub.add_parser(
+        "new",
+        description="make wt/NAME/<repo> for each REPO, on its own branch or detached (--detach)",
+    )
     n.add_argument("name", metavar="NAME")
     n.add_argument(
         "repos", metavar="REPO", nargs="+", help="a repo's path from the workspace (xbr wt repos)"
@@ -735,6 +778,11 @@ def make_parser(prog):
         default=[],
         metavar="[REPO=]BRANCH",
         help="the branch name (default NAME)",
+    )
+    n.add_argument(
+        "--detach",
+        action="store_true",
+        help="no branch: each worktree detached at its base (read-only bench and golden runs)",
     )
     n.add_argument("--add", action="store_true", help="add repos to an existing set")
     n.add_argument("--dry-run", action="store_true", help="check and print the plan; write nothing")

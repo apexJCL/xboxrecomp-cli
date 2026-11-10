@@ -511,3 +511,175 @@ def test_nested_rules_in_either_order(ws, capsys, table, warning):
         assert f.read() == "x"
     assert sorted(os.listdir(os.path.join(game, "data"))) == ["sub", "y"]
     assert sorted(os.listdir(os.path.join(game, "data", "sub"))) == ["x"]
+
+
+def test_gen_key_comes_with_gen(ws):
+    game = os.path.join(ws, "game")
+    write(os.path.join(game, "src", "gen.key.json"), '{"k": 1}')
+    with open(os.path.join(game, ".gitignore"), "a", encoding="utf-8") as f:
+        f.write("/src/gen.key.json\n")
+    git(game, "commit", "-q", "-am", "ignore the key")
+    assert run("new", "a", "game", "--workspace", ws) == 0
+    p = os.path.join(ws, "wt", "a", "game", "src", "gen.key.json")
+    assert os.path.isfile(p) and not os.path.islink(p)
+    with open(p, encoding="utf-8") as f:
+        assert f.read() == '{"k": 1}'
+    assert git(os.path.join(ws, "wt", "a", "game"), "status", "--porcelain") == ""
+
+
+def test_gen_key_at_the_repo_root(ws):
+    game = os.path.join(ws, "game")
+    write(os.path.join(game, "game.toml"), '[pipeline]\ngen = "gen"\n')
+    write(os.path.join(game, "gen", "x.c"), "x")
+    write(os.path.join(game, "gen.key.json"), "{}")
+    with open(os.path.join(game, ".gitignore"), "a", encoding="utf-8") as f:
+        f.write("/gen/\n/gen.key.json\n")
+    git(game, "commit", "-q", "-am", "gen at the root")
+    _links, clones = wt.Workspace(ws, None, {}).repos["game"].rules()
+    assert clones == ["analysis", "gen", "gen.key.json"]
+    assert run("new", "a", "game", "--workspace", ws) == 0
+    p = os.path.join(ws, "wt", "a", "game", "gen.key.json")
+    assert os.path.isfile(p) and not os.path.islink(p)
+
+
+def test_gen_rel_is_normalised(ws):
+    game = os.path.join(ws, "game")
+    write(os.path.join(game, "game.toml"), '[pipeline]\ngen = "./src/gen/"\n')
+    git(game, "commit", "-q", "-am", "dot gen")
+    _links, clones = wt.Workspace(ws, None, {}).repos["game"].rules()
+    assert clones == ["analysis", "src/gen", "src/gen.key.json"]
+
+
+def test_no_gen_key_in_main_clones_nothing(ws):
+    assert run("new", "a", "game", "--workspace", ws) == 0
+    assert not os.path.lexists(os.path.join(ws, "wt", "a", "game", "src", "gen.key.json"))
+
+
+def test_bench_logs_folder_is_linked_like_a_link(ws, capsys):
+    # A game whose main checkout keeps its runs in a real bench-logs/
+    # folder (no link to a shared store) gets a link to that folder.
+    game = os.path.join(ws, "game")
+    os.remove(os.path.join(game, "bench-logs"))
+    write(os.path.join(game, "bench-logs", "run", "r.txt"), "r")
+    assert run("new", "a", "game", "--workspace", ws) == 0
+    p = os.path.join(ws, "wt", "a", "game", "bench-logs")
+    assert os.path.islink(p) and os.readlink(p) == os.path.join(game, "bench-logs")
+    assert "WARNING" not in capsys.readouterr().out
+
+
+def test_bench_game_without_bench_logs_warns(ws, capsys):
+    game = os.path.join(ws, "game")
+    os.remove(os.path.join(game, "bench-logs"))
+    with open(os.path.join(game, "game.toml"), "a", encoding="utf-8") as f:
+        f.write('\n[bench]\nmain_branch = "main"\n')
+    git(game, "commit", "-q", "-am", "bench")
+    assert run("new", "a", "game", "--dry-run", "--workspace", ws) == 0
+    assert "game: no bench-logs in the main checkout" in capsys.readouterr().out
+
+
+def test_detach_makes_no_branch(ws, capsys):
+    game, tk = os.path.join(ws, "game"), os.path.join(ws, "tk")
+    before = {r: git(r, "branch", "--list") for r in (game, tk)}
+    assert run("new", "a", "game", "tk", "--detach", "--workspace", ws) == 0
+    out = capsys.readouterr().out
+    g, t = os.path.join(ws, "wt", "a", "game"), os.path.join(ws, "wt", "a", "tk")
+    assert head(g) == "HEAD" and head(t) == "HEAD"
+    assert git(g, "rev-parse", "HEAD") == git(game, "rev-parse", "main")
+    assert git(t, "rev-parse", "HEAD") == git(tk, "rev-parse", "port")
+    assert {r: git(r, "branch", "--list") for r in (game, tk)} == before
+    assert "game: detached at main (the main checkout's branch, " in out
+    assert "worktree add --detach %s " % g in out
+    assert os.readlink(os.path.join(g, "bench-logs")) == os.path.join(ws, "bench-logs")
+    # The remove lines still name each worktree, and they work.
+    for d in (g, t):
+        assert "worktree remove --force %s" % d in out
+    git(game, "worktree", "remove", "--force", g)
+    assert not os.path.exists(g)
+
+
+def test_detach_ignores_existing_branch_named_like_the_set(ws):
+    game = os.path.join(ws, "game")
+    git(game, "branch", "a")
+    write(os.path.join(game, "n"), "n")
+    git(game, "add", "n")
+    git(game, "commit", "-q", "-m", "n")
+    # Neither base-unused nor the branch's commit: the base's.
+    assert run("new", "a", "game", "--detach", "--base", "main", "--workspace", ws) == 0
+    g = os.path.join(ws, "wt", "a", "game")
+    assert git(g, "rev-parse", "HEAD") == git(game, "rev-parse", "main")
+
+
+def test_detach_refuses_branch(ws, capsys):
+    assert run("new", "a", "game", "--detach", "--branch", "x", "--workspace", ws) == 1
+    assert "refused: detach-branch" in capsys.readouterr().err
+    assert not os.path.exists(os.path.join(ws, "wt"))
+
+
+def test_bench_logs_folder_survives_worktree_removal(ws):
+    game = os.path.join(ws, "game")
+    os.remove(os.path.join(game, "bench-logs"))
+    write(os.path.join(game, "bench-logs", "run", "r.txt"), "r")
+    assert run("new", "a", "game", "--workspace", ws) == 0
+    g = os.path.join(ws, "wt", "a", "game")
+    write(os.path.join(g, "bench-logs", "new", "n.txt"), "n")
+    assert os.path.isfile(os.path.join(game, "bench-logs", "new", "n.txt"))
+    git(game, "worktree", "remove", "--force", g)
+    for rel in ("run/r.txt", "new/n.txt"):
+        assert os.path.isfile(os.path.join(game, "bench-logs", rel))
+
+
+def test_shared_bench_logs_survives_worktree_removal(ws):
+    assert run("new", "a", "game", "--workspace", ws) == 0
+    g = os.path.join(ws, "wt", "a", "game")
+    # One link straight to the store, not a chain through the main checkout.
+    assert os.readlink(os.path.join(g, "bench-logs")) == os.path.join(ws, "bench-logs")
+    write(os.path.join(g, "bench-logs", "s.txt"), "s")
+    git(os.path.join(ws, "game"), "worktree", "remove", "--force", g)
+    assert os.path.isfile(os.path.join(ws, "bench-logs", "s.txt"))
+
+
+def test_bench_game_with_bench_logs_is_quiet(ws, capsys):
+    game = os.path.join(ws, "game")
+    with open(os.path.join(game, "game.toml"), "a", encoding="utf-8") as f:
+        f.write('\n[bench]\nmain_branch = "main"\n')
+    git(game, "commit", "-q", "-am", "bench")
+    assert run("new", "a", "game", "--dry-run", "--workspace", ws) == 0
+    assert "WARNING" not in capsys.readouterr().out
+
+
+def test_tracked_bench_logs_warns(ws, capsys):
+    game = os.path.join(ws, "game")
+    os.remove(os.path.join(game, "bench-logs"))
+    write(os.path.join(game, ".gitignore"), "/game_files\n")
+    write(os.path.join(game, "bench-logs", "keep.txt"), "k")
+    git(game, "add", "-A")
+    git(game, "commit", "-q", "-m", "track bench-logs")
+    assert run("new", "a", "game", "--dry-run", "--workspace", ws) == 0
+    assert "game: the base tracks bench-logs" in capsys.readouterr().out
+
+
+def test_detach_bare_base_conflict(ws, capsys):
+    assert run("new", "a", "tk", "--detach", "--base", "main", "--workspace", ws) == 1
+    assert "refused: base-conflict" in capsys.readouterr().err
+    assert run("new", "a", "tk", "--detach", "--base", "tk=main", "--workspace", ws) == 0
+    t = os.path.join(ws, "wt", "a", "tk")
+    assert git(t, "rev-parse", "HEAD") == git(os.path.join(ws, "tk"), "rev-parse", "main")
+
+
+def test_detach_detached_main_needs_a_base(ws, capsys):
+    git(os.path.join(ws, "game"), "checkout", "-q", "--detach")
+    assert run("new", "a", "game", "--detach", "--workspace", ws) == 1
+    assert "refused: no-base" in capsys.readouterr().err
+    assert not os.path.exists(os.path.join(ws, "wt"))
+
+
+def test_detach_add(ws):
+    assert run("new", "a", "game", "--detach", "--workspace", ws) == 0
+    assert run("new", "a", "tk", "--detach", "--add", "--workspace", ws) == 0
+    assert head(os.path.join(ws, "wt", "a", "tk")) == "HEAD"
+
+
+def test_detach_dry_run_writes_nothing(ws, capsys):
+    assert run("new", "a", "game", "--detach", "--dry-run", "--workspace", ws) == 0
+    assert "worktree add --detach " in capsys.readouterr().out
+    assert not os.path.exists(os.path.join(ws, "wt"))

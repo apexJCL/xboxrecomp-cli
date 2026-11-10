@@ -34,6 +34,10 @@ a release by its tag in `game.toml`'s `[cli]` table.
   folder. `xbr wt repos`
   lists the repos found. Removal stays with `git worktree remove` and
   benchdb.
+- `xbr wt new --detach`: each worktree detached at its base's commit, with
+  no branch, for read-only bench and golden runs (before, they needed a
+  throwaway `--branch` that stayed behind). It refuses `--branch`
+  (`detach-branch`); the printed `git worktree remove` lines are the same.
 - `benchdb plan --slim`: only the bulk of the runs topics (`[clean.slim]`
   suffixes, default `.bmp .img .f32 .bgra .rec`, and `dump-*` dirs; at
   least 1 MiB, 7 days old). The topic's write-ups and small evidence stay;
@@ -147,6 +151,14 @@ a release by its tag in `game.toml`'s `[cli]` table.
   than 8%. With `font_margin` and no `font_gap` the fit is unchanged.
 
 ### Fixed
+- `xbr wt new` clones a game's gen key (`gen.key.json`, beside
+  `pipeline.gen`) with gen. Without it `bench build` in the worktree saw
+  gen as stale and wanted a regeneration.
+- `xbr wt new` links `bench-logs` in every game repo, also when the main
+  checkout keeps it as a real folder and not as a link to a
+  shared store. Before, only an untracked symlink was re-made,
+  so a worktree's runs landed in a folder of their own. A game with
+  `[bench]` and no `bench-logs` in its main checkout gets a warning.
 - The new-game `config.default.toml` now holds every key the toolkit
   reads at its default, as its header says: the number keys
   `render.ao_strength` (1.5), `render.ao_radius` (20.0) and

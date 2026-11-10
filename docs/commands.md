@@ -915,7 +915,8 @@ mygame`); the no-pipe way is a clone and `uv run xbr new ../mygame`.
 ### `xbr wt new NAME REPO...`
 
 An agent's worktree set: for each REPO, a worktree at
-`<wt root>/NAME/<repo>` on its own branch, with the untracked state the
+`<wt root>/NAME/<repo>` on its own branch (or detached at its base with
+`--detach`), with the untracked state the
 repo needs, linked or cloned from its main checkout. Runs without a game
 (`xbr wt ...`, or `mygame wt ...`). The workspace is the folder of
 `benchdb.toml` (`$BENCHDB_CONFIG`, else found walking up from the cwd) or
@@ -937,15 +938,27 @@ repo needs, linked or cloned from its main checkout. Runs without a game
   and no worktree holds is checked out as it is; an explicit `--base` for
   it refuses (`base-unused`), since the branch would not start there. A
   dirty main checkout does not matter: the branch starts from the base
-  ref.
+  ref. **`--detach`:** no branch; each worktree is `git worktree add
+  --detach` at its base's commit, for read-only bench and golden runs
+  that would otherwise leave empty branches behind. It refuses `--branch`
+  (`detach-branch`). The base comes from the same rules, but an existing
+  branch named NAME is not checked out and does not refuse `--base`
+  (`base-unused`): the worktree sits at the base's commit. The worktrees
+  are removed the same way.
 - **Links** (to the main entry's real path, absolute): a game repo's
-  (`game.toml` at its root) `data.game_files`, `third_party` and `.venv*`;
-  every repo's untracked top-level symlinks (`bench-logs -> ../bench-logs`
-  becomes a link to the workspace's `bench-logs`); `[wt.repos.<repo>] link`.
+  (`game.toml` at its root) `data.game_files`, `third_party`, `.venv*` and
+  `bench-logs`, the runs' store, whether the main checkout has it as a
+  link or a real folder (a game with `[bench]` and no `bench-logs` there
+  gets a warning: its runs would land inside the worktree, and so does a
+  base that tracks `bench-logs` itself); every repo's untracked top-level
+  symlinks (`bench-logs -> ../bench-logs` becomes a link to the
+  workspace's `bench-logs`); `[wt.repos.<repo>] link`.
   `.venv*` is linked only in game repos: a repo that installs itself
   would share a venv that runs the main checkout's source. A link git does
   not ignore is warned about (`git add -A` would commit it).
-- **Clones:** a game repo's `pipeline.out` and `pipeline.gen`, and
+- **Clones:** a game repo's `pipeline.out`, `pipeline.gen` and the gen key
+  beside it (`gen.key.json`; without it `bench build` sees gen as stale),
+  and
   `[wt.repos.<repo>] clone`; one `clonefile(2)` per entry, a folder in one
   call, where the filesystem has it (APFS: no space), else a plain copy.
   Symlinks inside a clone stay as they are; an entry that is itself a
@@ -966,7 +979,8 @@ the one NAME gives included, passes `git check-ref-format --branch`),
 `wt-in-repo` (the worktree's real path is inside a main checkout: a `[wt]
 dir` there, or a symlinked `wt/NAME`), `branch-in-use` (a worktree holds
 the branch, the main checkout included, named), `no-base` (no base, or one
-that is not a commit), `base-conflict`, `base-unused`, `low-disk`. If git
+that is not a commit), `base-conflict`, `base-unused`, `detach-branch`,
+`low-disk`. If git
 fails half way, the worktrees made stay and the `git worktree remove` line
 for each is printed; only the folders this run made that are still empty
 are removed, so no empty `wt/NAME` is left, and any it keeps are named.
