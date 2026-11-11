@@ -186,6 +186,10 @@ func helpWizard(t *testing.T, a fyne.App) *Wizard {
 	t.Helper()
 	w := New(a, sampleOptions(t))
 	inline(w)
+	// The report reads the logs' lines, not their panes: a pending pane
+	// flush would run on a timer goroutine and race the test.
+	w.buildLog.after = func(time.Duration, func()) {}
+	w.checksLog.after = func(time.Duration, func()) {}
 	w.scrub = newScrubber("/home/tester", []string{"tester"}, "rig", false)
 	var opened []string
 	w.openLink = func(u string) { opened = append(opened, u) }
@@ -293,21 +297,21 @@ func TestHelpWhileBuilding(t *testing.T) {
 		}
 	}()
 	_, body := w.helpReport(nil)
-	w.helpDialog(nil)
+	w.helpPage(nil)
 	<-done
 	if !strings.Contains(body, "Building: 1:3") || !strings.Contains(body, "recomp ... 1:30") {
 		t.Errorf("building:\n%s", body)
 	}
 }
 
-func TestHelpDialog(t *testing.T) {
+func TestHelpPage(t *testing.T) {
 	isolate(t)
 	a := test.NewApp()
 	defer a.Quit()
 	w := helpWizard(t, a)
 	var opened []string
 	w.openLink = func(u string) { opened = append(opened, u) }
-	d, body := w.helpDialog(nil)
+	body := w.helpPage(nil)
 	_, report := w.helpReport(nil)
 	got := shown(body)
 	for _, want := range []string{helpIntro, helpCopyStep, report, helpPrivacy, copyReportText, saveReportText,
@@ -355,21 +359,24 @@ func TestHelpDialog(t *testing.T) {
 	if a.Clipboard().Content() != "" {
 		t.Errorf("a full link copied too")
 	}
-	// A second report replaces the first.
-	d2, _ := w.helpDialog(nil)
-	if w.helpD != d2 || d2 == d {
-		t.Error("the newest report is not the one kept")
+	// A second report replaces the first on the page.
+	w.showHelpFor(nil, nil)
+	first := w.helpBody
+	w.showHelpFor(nil, nil)
+	if w.helpBody == first || len(w.helpView.Objects) != 1 || w.helpView.Objects[0] != w.helpBody {
+		t.Error("the newest report is not the one shown")
 	}
+	w.closeHelp()
 
 	// A private game has no game card; with no GitHub repo at all, the
 	// page says to send the report.
 	w.opt.Cfg.Private = true
-	_, body = w.helpDialog(nil)
+	body = w.helpPage(nil)
 	if cards := linkCards(body); len(cards) != 1 || cards[0].title != helpBuildCard || !cards[0].suggested {
 		t.Errorf("private: %+v", cards)
 	}
 	w.opt.Cfg.CLI.URL = "https://example.org/cli"
-	_, body = w.helpDialog(nil)
+	body = w.helpPage(nil)
 	if len(linkCards(body)) != 0 || !strings.Contains(shown(body), helpNowhere) {
 		t.Errorf("no repo:\n%s", shown(body))
 	}
@@ -389,7 +396,7 @@ func TestHelpTooLong(t *testing.T) {
 	for i := range 60 {
 		w.checksLog.Append(fmt.Sprintf("error: line %d %s", i, strings.Repeat("x", 250)))
 	}
-	_, body := w.helpDialog(nil)
+	body := w.helpPage(nil)
 	_, report := w.helpReport(nil)
 	if got := shown(body); !strings.Contains(got, helpTooLong) || !strings.Contains(got, helpPostNoteCopy) || strings.Contains(got, helpPostNote) {
 		t.Fatalf("warning and note:\n%s", got)
@@ -430,7 +437,7 @@ func TestHelpTooLongOneCard(t *testing.T) {
 		t.Fatal("no report fits one link only")
 	}
 	_, report := w.helpReport(nil)
-	_, body := w.helpDialog(nil)
+	body := w.helpPage(nil)
 	if !strings.Contains(shown(body), helpTooLong) {
 		t.Fatalf("no warning")
 	}
@@ -453,14 +460,32 @@ func TestHelpRefreshAtBuildEnd(t *testing.T) {
 	w := helpWizard(t, a)
 	w.building, w.buildStart = true, time.Now().Add(-190*time.Second)
 	w.buildLog.Append("  recomp ... 3:10")
-	w.helpDialog(nil)
+	w.render(pBuild)
+	w.showHelpFor(nil, nil)
 	if !strings.Contains(shown(w.helpBody), "Building: 3:1") {
 		t.Fatalf("not building:\n%s", shown(w.helpBody))
 	}
-	old := w.helpD
+	// Save tapped now, its dialog answered after the build ended, writes
+	// the remade report.
+	var answer func(string)
+	w.pickSave = func(_, _ string, set func(string)) { answer = set }
+	test.Tap(buttonOf(t, w.helpBody, saveReportText))
+	old := w.helpBody
 	w.buildEnded(nil, &buildFailure{Step: "package", Cmd: "./x package", Err: errors.New("bundle incomplete")})
-	if w.helpD == nil || w.helpD == old {
+	if !w.helpOpen || w.helpBody == old {
 		t.Fatal("the report was not remade")
+	}
+	saved := filepath.Join(t.TempDir(), "report.txt")
+	answer(saved)
+	if b, err := os.ReadFile(saved); err != nil || !strings.Contains(string(b), "Stopped at: package") {
+		t.Errorf("saved the old report: %v\n%s", err, b)
+	}
+	if !strings.Contains(shown(w.helpBody), saved) {
+		t.Error("the remade report does not say it saved")
+	}
+	// Done showed under the report, which stays over it.
+	if w.cur != pDone || w.title.Text != helpTitle || w.body.Visible() || !w.helpView.Visible() {
+		t.Errorf("the page under the report showed through: page %d, title %q", w.cur, w.title.Text)
 	}
 	got := shown(w.helpBody)
 	if !strings.Contains(got, "Stopped at: package") || strings.Contains(got, "Building:") {
@@ -470,11 +495,15 @@ func TestHelpRefreshAtBuildEnd(t *testing.T) {
 	if !strings.Contains(a.Clipboard().Content(), "Command: ./x package") {
 		t.Errorf("copied %q", a.Clipboard().Content())
 	}
+	// Back lands on Done, the page the build ended on.
+	test.Tap(buttonOf(t, w.helpNav, backText))
+	if w.helpOpen || w.cur != pDone || w.title.Text == helpTitle || !w.body.Visible() {
+		t.Errorf("Back went to page %d, %q", w.cur, w.title.Text)
+	}
 	// No report open, none opened.
-	w.helpD.Hide()
 	w.building = true
 	w.buildEnded(nil, errCanceled)
-	if w.helpD != nil {
+	if w.helpOpen {
 		t.Error("a report opened by itself")
 	}
 }
@@ -485,24 +514,95 @@ func TestHelpEntries(t *testing.T) {
 	a := test.NewApp()
 	defer a.Quit()
 	w := helpWizard(t, a)
-	box := w.errorBody(errors.New("boom"))
+	w.win.Resize(fyne.NewSize(frameWidth, frameHeight))
+	// The error box steps aside for the report and comes back with its
+	// Back.
+	d, box := w.errorDialog(errors.New("boom"))
+	d.Show()
 	test.Tap(buttonOf(t, box, helpButton))
-	if w.helpD == nil {
-		t.Fatal("the error box's Get help opened nothing")
+	if !w.helpOpen || w.helpErr == nil || w.win.Canvas().Overlays().Top() != nil {
+		t.Fatal("the error box's Get help opened no page")
 	}
-	w.helpD.Hide()
+	if w.title.Text != helpTitlePlain {
+		t.Errorf("an error box's report is headed %q", w.title.Text)
+	}
+	if got := shown(w.helpBody); !strings.Contains(got, "boom") {
+		t.Errorf("the report has not the box's error:\n%s", got)
+	}
+	// A second box raised from inside the report: its Get help remakes
+	// the report for it, and Back shows both, the second on top.
+	d2, box2 := w.errorDialog(errors.New("second"))
+	d2.Show()
+	test.Tap(buttonOf(t, box2, helpButton))
+	if !w.helpOpen || !strings.Contains(shown(w.helpBody), "second") || w.win.Canvas().Overlays().Top() != nil {
+		t.Fatal("the second box's Get help did not remake the report")
+	}
+	w.closeHelp()
+	if w.helpOpen || len(w.win.Canvas().Overlays().List()) != 2 {
+		t.Fatalf("Back brought %d boxes back", len(w.win.Canvas().Overlays().List()))
+	}
+	d2.Hide()
+	d.Hide()
 	w.checksErr = errors.New("stopped")
 	n := w.readyNotice()
 	if n == nil {
 		t.Fatal("no stopped card")
 	}
 	test.Tap(buttonOf(t, n, helpButton))
-	if w.helpD == nil {
+	if !w.helpOpen {
 		t.Fatal("the stopped card's Get help opened nothing")
 	}
+	w.closeHelp()
 	test.Tap(w.help)
-	if w.helpD == nil {
+	if !w.helpOpen {
 		t.Fatal("the header's Get help opened nothing")
+	}
+}
+
+// The report is a page over the page it was opened on: the frame's
+// heading, stepper and foot are its own, and Back gives the page back as
+// it was, Get help disabled meanwhile.
+func TestHelpPageBack(t *testing.T) {
+	isolate(t)
+	a := test.NewApp()
+	defer a.Quit()
+	w := helpWizard(t, a)
+	w.setPath(model.PathFresh)
+	// A focused entry stops taking keys under the report.
+	w.render(pDump)
+	w.win.Canvas().Focus(w.dumpEntry)
+	if w.win.Canvas().Focused() == nil {
+		t.Fatal("no focus to lose")
+	}
+	test.Tap(w.help)
+	if f := w.win.Canvas().Focused(); f != nil {
+		t.Errorf("%T keeps the focus under the report", f)
+	}
+	w.closeHelp()
+	w.render(pTarget)
+	test.Tap(w.help)
+	// No build yet: the plain heading.
+	if !w.helpOpen || w.title.Text != helpTitlePlain || w.stepRow.Visible() || w.body.Visible() ||
+		!w.helpView.Visible() || w.navRow.Visible() || !w.helpNav.Visible() || !w.help.Disabled() {
+		t.Fatalf("the report is not a page: title %q", w.title.Text)
+	}
+	test.Tap(buttonOf(t, w.helpNav, backText))
+	if w.helpOpen || w.cur != pTarget || w.title.Text != titleTarget || !w.stepRow.Visible() ||
+		!w.body.Visible() || w.helpView.Visible() || !w.navRow.Visible() || w.helpNav.Visible() || w.help.Disabled() {
+		t.Errorf("Back gave page %d, %q", w.cur, w.title.Text)
+	}
+	// While the build runs, the report covers its page and Back returns
+	// to it, the build going on.
+	w.prog = &runner.Progress{}
+	w.building, w.buildStart = true, time.Now()
+	w.render(pBuild)
+	test.Tap(w.help)
+	if w.cur != pBuild || !w.helpOpen || w.title.Text != helpTitle {
+		t.Fatalf("no report over the build: %q", w.title.Text)
+	}
+	w.closeHelp()
+	if w.cur != pBuild || !w.building || !w.cancelBtn.Visible() {
+		t.Errorf("Back left the build: page %d", w.cur)
 	}
 }
 
@@ -514,4 +614,100 @@ func linkCards(o fyne.CanvasObject) []*linkCard {
 		}
 	})
 	return cards
+}
+
+// The suggested repo follows what went wrong: the game's for a build
+// that stopped compiling or linking, or one that was made; the CLI's for
+// everything before; with one repo, that one.
+func TestHelpSuggested(t *testing.T) {
+	isolate(t)
+	a := test.NewApp()
+	defer a.Quit()
+	w := helpWizard(t, a)
+	suggested := func() (game bool, n int) {
+		t.Helper()
+		for _, l := range w.helpLinks(nil) {
+			if l.suggested {
+				game, n = l.game, n+1
+				if !strings.HasSuffix(l.sub, helpSuggested) {
+					t.Errorf("%s: no %q", l.title, helpSuggested)
+				}
+			}
+		}
+		return game, n
+	}
+	// stopped is a failure in the CLI's stage and step, as progress prints them.
+	stopped := func(stage, label string) error {
+		return &buildFailure{Stage: stage, Label: label, Step: stage + ": " + label, Cmd: "./x package", Err: errors.New("exit status 1")}
+	}
+	for _, c := range []struct {
+		name     string
+		building bool
+		err      error
+		welcome  bool // the report opened on Welcome, not Done
+		results  []targetResult
+		game     bool
+	}{
+		{name: "no build"},
+		{name: "building", building: true},
+		{name: "a bare error", err: errors.New("no python")},
+		{name: "import", err: stopped("import", "check the game files")},
+		{name: "setup", err: stopped("setup", "setup: toolkit")},
+		{name: "analyze", err: stopped("generate", "disasm")},
+		{name: "recomp", err: stopped("generate", "recomp")},
+		// The build stage before its compile step: the icon, the title
+		// check, the host refusals.
+		{name: "icon", err: stopped("build", "")},
+		{name: "package", err: stopped("package", "stage the files")},
+		{name: "compile", err: stopped("build", "build windows (build-win)"), game: true},
+		{name: "a build step outside the build stage", err: stopped("", "build windows (build-win)")},
+		{name: "canceled", err: errCanceled},
+		{name: "made", results: []targetResult{{Target: "macos", Bundle: "/out/x.app"}}, game: true},
+		{name: "made, back on Welcome", welcome: true, results: []targetResult{{Target: "macos", Bundle: "/out/x.app"}}},
+		{name: "one of two made", err: stopped("generate", "recomp"),
+			results: []targetResult{{Target: "macos", Bundle: "/out/x.app"}, {Target: "windows", Err: stopped("generate", "recomp")}}},
+	} {
+		w.building, w.buildErr, w.results, w.cur = c.building, c.err, c.results, pDone
+		if c.welcome {
+			w.cur = pWelcome
+		}
+		if game, n := suggested(); n != 1 || game != c.game {
+			t.Errorf("%s: %d suggested, the game's %v", c.name, n, game)
+		}
+	}
+	// An error box's report is the CLI's, whatever the build did.
+	w.cur, w.buildErr, w.results = pDone, nil, []targetResult{{Target: "macos", Bundle: "/out/x.app"}}
+	if links := w.helpLinks(errors.New("boom")); links[0].suggested || !links[1].suggested {
+		t.Error("an error box's report suggests the game")
+	}
+	// A failure made from a bare error takes the stage the progress was in.
+	w.results, w.prog = nil, &runner.Progress{Stage: "build", Label: "build macos (build-mac)"}
+	w.buildErr = errors.New("exit status 2")
+	if game, _ := suggested(); !game {
+		t.Error("a bare error in the compile is not the game's")
+	}
+	w.prog = &runner.Progress{Stage: "build"}
+	if game, _ := suggested(); game {
+		t.Error("a bare error before the compile step is the game's")
+	}
+	// Getting ready stopping is the CLI's.
+	w.buildErr, w.checksErr = nil, errors.New("clone failed")
+	w.cur = pTarget
+	if game, n := suggested(); n != 1 || game {
+		t.Error("getting ready: the CLI's is not suggested")
+	}
+	w.checksErr = nil
+	// A private game's only card is the CLI's, suggested even for the
+	// compile; with only the game's repo on GitHub, the game's is.
+	w.buildErr = stopped("build", "build windows (build-win)")
+	w.opt.Cfg.Private = true
+	if game, n := suggested(); n != 1 || game {
+		t.Error("private: the CLI's is not suggested")
+	}
+	w.opt.Cfg.Private = false
+	w.opt.Cfg.CLI.URL = "https://example.org/cli"
+	w.buildErr = nil
+	if links := w.helpLinks(nil); len(links) != 1 || !links[0].game || !links[0].suggested {
+		t.Errorf("game only: %+v", links)
+	}
 }

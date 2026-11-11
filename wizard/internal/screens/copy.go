@@ -160,6 +160,7 @@ const (
 // helps, in the CLI's words (the tech consts below).
 const (
 	helpTitle        = "Get help with this build"
+	helpTitlePlain   = "Get help"
 	helpIntro        = "Whoever helps you needs the technical side. This report has all of it, so you don't have to know what it means."
 	helpCopyStep     = "Copy the report"
 	helpPrivacy      = "No game files. Your home folder is shortened to ~ and your user and computer names are replaced. Read it before you post: nothing is sent until you do."
@@ -170,8 +171,8 @@ const (
 	helpSaved        = "Saved to %s."
 	helpNotSaved     = "The report could not be saved there. Pick another folder."
 	helpPostStep     = "Post it where it helps"
-	helpGameCard     = "The game misbehaves"
-	helpBuildCard    = "The build or this wizard"
+	helpGameCard     = "Compiling or playing the game"
+	helpBuildCard    = "Downloads, translating or this wizard"
 	helpOnGitHub     = "%s, on GitHub"
 	helpSuggested    = " · suggested"
 	helpPostNote     = "Opens the browser with the report filled in. Share the report or the log, never the finished game or your game files."

@@ -126,10 +126,9 @@ func under(o fyne.CanvasObject) fyne.CanvasObject {
 	return container.New(layout.NewCustomPaddedLayout(0, 0, indent, 0), o)
 }
 
-// freshButton moves the player on to Fresh: a moving-on button (D2).
+// freshButton moves the player on to Fresh: the page's call to act (D6).
 func freshButton(w *Wizard) fyne.CanvasObject {
-	_, obj := primaryButton(freshInstead, nil, w.toFresh)
-	return obj
+	return highButton(freshInstead, nil, w.toFresh)
 }
 
 // --- what the device has now (D2)
@@ -448,7 +447,7 @@ func (w *Wizard) fillBase() {
 		items = append(items, hintText(hasStatus))
 	}
 	if w.baseAsked && len(rows) == 0 && !w.checking {
-		// Fresh is the way on: the moving-on button.
+		// Fresh is the way on: the page's call to act.
 		items = append(items, container.NewHBox(freshButton(w)))
 	} else {
 		fresh := widget.NewButton(freshInstead, w.toFresh)

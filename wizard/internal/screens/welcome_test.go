@@ -9,6 +9,7 @@ import (
 
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/container"
+	"fyne.io/fyne/v2/driver/software"
 	"fyne.io/fyne/v2/test"
 	"fyne.io/fyne/v2/theme"
 
@@ -272,13 +273,13 @@ func TestErrorBox(t *testing.T) {
 	if w.win.Canvas().Overlays().Top() == nil {
 		t.Fatal("no box")
 	}
-	if box := shown(w.errorBody(errors.New("exec: xdg-open: not found"))); !strings.Contains(box, errorText) ||
+	if box := shown(w.errorBody(errors.New("exec: xdg-open: not found"), nil)); !strings.Contains(box, errorText) ||
 		strings.Contains(box, "xdg-open") || !strings.Contains(box, copyErrorText) {
 		t.Errorf("a raw error's box:\n%s", box)
 	}
 	// A player's sentence, even wrapped, is shown as it is, over the
 	// same log helper.
-	if box := shown(w.errorBody(fmt.Errorf("install: %w", playerError(installNoScript)))); !strings.Contains(box, installNoScript) ||
+	if box := shown(w.errorBody(fmt.Errorf("install: %w", playerError(installNoScript)), nil)); !strings.Contains(box, installNoScript) ||
 		strings.Contains(box, errorText) || !strings.Contains(box, copyLogPathText) {
 		t.Errorf("a plain error's box:\n%s", box)
 	}
@@ -289,5 +290,59 @@ func TestErrorBox(t *testing.T) {
 	help := w.errorHelp(nil, w.logFile())
 	if page := shown(help); strings.Contains(page, copyErrorText) || !strings.Contains(page, copyLogPathText) {
 		t.Errorf("with no error:\n%s", page)
+	}
+}
+
+// The tip's words read on its box in both themes, whichever theme it was
+// opened under: its colours were once set when it opened, and a switch
+// then left white words on a white box.
+func TestTipContrast(t *testing.T) {
+	isolate(t)
+	a := test.NewApp()
+	defer a.Quit()
+	w := New(a, sampleOptions(t))
+	w.win.Resize(fyne.NewSize(frameWidth, frameHeight))
+	w.render(pWelcome)
+	var items []*tipItem
+	walkTree(w.pages[pWelcome].obj, func(o fyne.CanvasObject) {
+		if v, ok := o.(*tipItem); ok {
+			items = append(items, v)
+		}
+	})
+	//lint:ignore SA1019 the deprecated fixed variants are right for fixed-variant images
+	light, dark := theme.LightTheme(), theme.DarkTheme()
+	for _, c := range []struct {
+		name       string
+		open, draw fyne.Theme
+	}{
+		{"light", light, light}, {"dark", dark, dark},
+		{"opened light, drawn dark", light, dark}, {"opened dark, drawn light", dark, light},
+	} {
+		a.Settings().SetTheme(Theme(c.open))
+		w.tips.hide(nil)
+		items[0].Tapped(nil)
+		img := software.RenderCanvas(w.win.Canvas(), Theme(c.draw))
+		th := Theme(c.draw)
+		fill := th.Color(theme.ColorNameOverlayBackground, a.Settings().ThemeVariant())
+		if fill == th.Color(colorCard, a.Settings().ThemeVariant()) {
+			t.Errorf("%s: the box has the card's fill", c.name)
+		}
+		b := w.tips.bubble
+		at := fyne.CurrentApp().Driver().AbsolutePositionForObject(b)
+		scale := float32(img.Bounds().Dx()) / w.win.Canvas().Size().Width
+		x0, y0 := int((at.X+8)*scale), int((at.Y+4)*scale)
+		x1, y1 := int((at.X+b.Size().Width-8)*scale), int((at.Y+b.Size().Height-4)*scale)
+		if got := img.At(x0, y0); contrast(got, fill) > 1.05 {
+			t.Errorf("%s: the box is %v, not the overlay %v", c.name, got, fill)
+		}
+		best := 1.0
+		for y := y0; y < y1; y++ {
+			for x := x0; x < x1; x++ {
+				best = max(best, contrast(img.At(x, y), fill))
+			}
+		}
+		if best < 7 {
+			t.Errorf("%s: the words reach %.2f:1 on the box", c.name, best)
+		}
 	}
 }

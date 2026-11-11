@@ -71,6 +71,11 @@ func (w *Wizard) bottom() fyne.CanvasObject {
 	w.cancelBtn.Hide()
 	right := container.NewStack(w.nextObj, w.cancelBtn)
 	nav := container.NewBorder(nil, nil, w.back, right, container.NewCenter(newOutlineButton(w.credits)))
+	// The help report's foot is its Back alone, to the page it covers
+	// (the feedback's D1): a build under it keeps its Cancel there.
+	helpBack := widget.NewButtonWithIcon(backText, theme.NavigateBackIcon(), w.closeHelp)
+	w.navRow, w.helpNav = nav, container.NewBorder(nil, nil, helpBack, nil)
+	w.helpNav.Hide()
 	f := footerText
 	if w.opt.Cfg.Release.Dev {
 		f = footerDev
@@ -79,7 +84,7 @@ func (w *Wizard) bottom() fyne.CanvasObject {
 	w.footer.Truncation = fyne.TextTruncateEllipsis
 	w.footer.SetText(fmt.Sprintf(f, w.opt.Version))
 	pad := theme.Padding()
-	return container.NewVBox(rule(), container.New(layout.NewCustomPaddedLayout(8, 0, 16, 16), nav),
+	return container.NewVBox(rule(), container.New(layout.NewCustomPaddedLayout(8, 0, 16, 16), container.NewStack(nav, w.helpNav)),
 		container.New(layout.NewCustomPaddedLayout(-2*pad, 0, 0, 16), w.footer))
 }
 

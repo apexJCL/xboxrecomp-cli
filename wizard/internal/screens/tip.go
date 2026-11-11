@@ -29,7 +29,6 @@ type tipLayer struct {
 	layer   *fyne.Container // no layout: the bubble sits where show puts it
 	bubble  *tipTap
 	catcher *tipTap // under the bubble while a tap holds it open
-	bg      *canvas.Rectangle
 	text    *widget.RichText
 	seg     *widget.TextSegment
 	owner   *tipItem
@@ -37,12 +36,14 @@ type tipLayer struct {
 }
 
 func newTipLayer() *tipLayer {
-	l := &tipLayer{bg: canvas.NewRectangle(nil), seg: &widget.TextSegment{Style: widget.RichTextStyleParagraph}}
-	l.bg.CornerRadius = theme.InputRadiusSize()
-	l.bg.StrokeWidth = 1
+	// The ink named, not left to the style: the bubble's fill is the
+	// theme's overlay, and the two must come from the same theme.
+	style := widget.RichTextStyleParagraph
+	style.ColorName = theme.ColorNameForeground
+	l := &tipLayer{seg: &widget.TextSegment{Style: style}}
 	l.text = widget.NewRichText(l.seg)
 	l.text.Wrapping = fyne.TextWrapWord
-	l.bubble = newTipTap(container.NewStack(l.bg, l.text), func() { l.hide(nil) })
+	l.bubble = newTipTap(newTipBubble(l.text), func() { l.hide(nil) })
 	l.bubble.Hide()
 	// A touch screen has no pointer to leave with: a tap anywhere closes
 	// the tip it opened, and does only that, as a pop-up would.
@@ -73,13 +74,63 @@ func newTipTap(obj fyne.CanvasObject, tapped func()) *tipTap {
 func (t *tipTap) CreateRenderer() fyne.WidgetRenderer { return widget.NewSimpleRenderer(t.obj) }
 func (t *tipTap) Tapped(*fyne.PointEvent)             { t.tapped() }
 
+// tipBubble is the tip's box: the theme's overlay under the theme's ink,
+// both read again on every refresh. Colours set once when the tip
+// opened kept the theme of that moment, while the text follows the
+// theme it is drawn in: in dark mode the tip showed white words on a
+// white box.
+type tipBubble struct {
+	widget.BaseWidget
+	text fyne.CanvasObject
+}
+
+func newTipBubble(text fyne.CanvasObject) *tipBubble {
+	b := &tipBubble{text: text}
+	b.ExtendBaseWidget(b)
+	return b
+}
+
+func (b *tipBubble) CreateRenderer() fyne.WidgetRenderer {
+	bg := canvas.NewRectangle(color.Transparent)
+	bg.CornerRadius = theme.InputRadiusSize()
+	bg.StrokeWidth = 1
+	r := &tipBubbleRenderer{b: b, bg: bg}
+	r.Refresh()
+	return r
+}
+
+type tipBubbleRenderer struct {
+	b  *tipBubble
+	bg *canvas.Rectangle
+}
+
+// colors are the box's fill and rim in the theme the bubble is drawn in.
+func (r *tipBubbleRenderer) colors() (fill, rim color.Color) {
+	th, v := r.b.Theme(), fyne.CurrentApp().Settings().ThemeVariant()
+	return th.Color(theme.ColorNameOverlayBackground, v), th.Color(theme.ColorNameInputBorder, v)
+}
+
+func (r *tipBubbleRenderer) Layout(size fyne.Size) {
+	r.bg.Resize(size)
+	r.b.text.Resize(size)
+}
+
+func (r *tipBubbleRenderer) MinSize() fyne.Size { return r.b.text.MinSize() }
+
+func (r *tipBubbleRenderer) Refresh() {
+	r.bg.FillColor, r.bg.StrokeColor = r.colors()
+	r.bg.Refresh()
+	r.b.text.Refresh()
+}
+
+func (r *tipBubbleRenderer) Objects() []fyne.CanvasObject { return []fyne.CanvasObject{r.bg, r.b.text} }
+func (r *tipBubbleRenderer) Destroy()                     {}
+
 // show puts t's sentence under t, or above it when the window ends
 // first, inside the window either way.
 func (l *tipLayer) show(t *tipItem, byTap bool) {
 	l.owner, l.byTap = t, byTap
 	l.seg.Text = t.tip
-	l.bg.FillColor = theme.Color(theme.ColorNameOverlayBackground)
-	l.bg.StrokeColor = theme.Color(theme.ColorNameInputBorder)
 	pad := theme.Padding()
 	area := l.layer.Size()
 	width := min(tipWidth, area.Width-2*pad)

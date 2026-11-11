@@ -966,18 +966,21 @@ func TestScreenshots(t *testing.T) {
 	w.buildStart, w.buildEnd = time.Unix(0, 0), time.Unix(412, 0)
 	helpShots := func(name string) {
 		t.Helper()
-		d, body := w.helpDialog(nil)
-		d.Show()
-		o := w.win.Canvas().Overlays().Top()
-		if o == nil {
-			t.Fatalf("%s: no dialog", name)
-		}
-		c.Overlays().Add(o)
+		w.showHelpFor(nil, nil)
 		shot(name)
-		body.(*container.Scroll).ScrollToBottom()
-		shot(name + "-end")
-		c.Overlays().Remove(o)
-		d.Hide()
+		// The whole page in a taller frame, not scrolled: the software
+		// painter clips a scroll inside a scroll to the inner one only,
+		// so a scrolled shot would draw the report box over the heading.
+		s := w.helpBody.(*container.Scroll)
+		c.Content().Refresh()
+		if extra := s.Content.MinSize().Height - s.Size().Height; extra > 0 {
+			c.Resize(fyne.NewSize(frameWidth, frameHeight+extra))
+			shot(name + "-end")
+			c.Resize(fyne.NewSize(frameWidth, frameHeight))
+		} else {
+			shot(name + "-end")
+		}
+		w.closeHelp()
 	}
 	helpShots("help-report-failed")
 	w.buildErr = errCanceled
@@ -1638,7 +1641,7 @@ func TestDoneFailure(t *testing.T) {
 		t.Errorf("the Done page keeps the old help card:\n%s", joined)
 	}
 	test.Tap(buttonOf(t, w.doneBox, helpCardButton))
-	if w.helpD == nil {
+	if !w.helpOpen {
 		t.Fatal("Make a help report opened nothing")
 	}
 	_, body := w.helpReport(nil)

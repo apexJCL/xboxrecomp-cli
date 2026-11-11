@@ -38,9 +38,10 @@ const (
 	colorNoticeRim fyne.ThemeColorName = "wizNoticeRim" // and its ring
 	colorPre       fyne.ThemeColorName = "wizPre"       // what the build said
 	colorRule      fyne.ThemeColorName = "wizRule"      // header and footer rules
-	// colorMoveOn is the moving-on button's fill (Start, Next, Build,
-	// Install now, Try again): the user's second blue, darker than the
-	// primary every other control keeps (2026-11-10).
+	// colorMoveOn is the footer's Next button's fill, under every label
+	// it takes (Start, Next, Build, Quit): the user's second blue, darker
+	// than the primary every other control and link keeps (2026-11-10,
+	// D6).
 	colorMoveOn      fyne.ThemeColorName = "wizMoveOn"
 	colorMoveOnHover fyne.ThemeColorName = "wizMoveOnHover"
 )
@@ -68,19 +69,21 @@ func rgba(v uint32, a uint8) color.NRGBA {
 // darkTokens and lightTokens are the design system's tokens.json by
 // name; a name in neither is the base theme's.
 var darkTokens = map[fyne.ThemeColorName]color.NRGBA{
-	theme.ColorNameBackground:        rgb(0x171718),
-	theme.ColorNameForeground:        rgb(0xf0efec),
-	theme.ColorNamePlaceHolder:       rgb(0xc3c2b7),
-	theme.ColorNameHyperlink:         rgb(0x86b6ef),
-	theme.ColorNamePrimary:           rgb(0x296ff6),
-	theme.ColorNameButton:            rgb(0x28292e),
-	theme.ColorNameInputBackground:   rgb(0x202023),
-	theme.ColorNameInputBorder:       rgb(0x39393a),
-	theme.ColorNameSeparator:         rgba(0xffffff, 0x1a),
-	theme.ColorNameSuccess:           rgb(0x43f436),
-	theme.ColorNameWarning:           rgb(0xff9800),
-	theme.ColorNameError:             rgb(0xf44336),
-	theme.ColorNameOverlayBackground: rgb(0x202023),
+	theme.ColorNameBackground:      rgb(0x171718),
+	theme.ColorNameForeground:      rgb(0xf0efec),
+	theme.ColorNamePlaceHolder:     rgb(0xc3c2b7),
+	theme.ColorNameHyperlink:       rgb(0x86b6ef),
+	theme.ColorNamePrimary:         rgb(0x296ff6),
+	theme.ColorNameButton:          rgb(0x28292e),
+	theme.ColorNameInputBackground: rgb(0x202023),
+	theme.ColorNameInputBorder:     rgb(0x39393a),
+	theme.ColorNameSeparator:       rgba(0xffffff, 0x1a),
+	theme.ColorNameSuccess:         rgb(0x43f436),
+	theme.ColorNameWarning:         rgb(0xff9800),
+	theme.ColorNameError:           rgb(0xf44336),
+	// A step above the card, so a tip over a card reads by more than
+	// its rim; the dialogs share it.
+	theme.ColorNameOverlayBackground: rgb(0x2a2a2e),
 	theme.ColorNameMenuBackground:    rgb(0x202023),
 	colorCard:                        rgb(0x202023),
 	colorChoice:                      rgb(0x1d1d20),
@@ -105,38 +108,42 @@ var darkTokens = map[fyne.ThemeColorName]color.NRGBA{
 }
 
 var lightTokens = map[fyne.ThemeColorName]color.NRGBA{
-	theme.ColorNameBackground:      rgb(0xffffff),
-	theme.ColorNameForeground:      rgb(0x0b0b0b),
-	theme.ColorNamePlaceHolder:     rgb(0x52514e),
-	theme.ColorNameHyperlink:       rgb(0x1c5cab),
-	theme.ColorNamePrimary:         rgb(0x296ff6),
-	theme.ColorNameButton:          rgb(0xececea),
-	theme.ColorNameInputBackground: rgb(0xf4f4f2),
-	theme.ColorNameInputBorder:     rgb(0xd6d6d2),
-	theme.ColorNameSeparator:       rgba(0x0b0b0b, 0x1c),
-	theme.ColorNameSuccess:         rgb(0x1b7a30),
-	theme.ColorNameWarning:         rgb(0x9a5600),
-	theme.ColorNameError:           rgb(0xc62828),
-	colorCard:                      rgb(0xf6f6f4),
-	colorChoice:                    rgb(0xf9f9f7),
-	colorDrop:                      rgb(0xf7f7f5),
-	colorRing:                      rgba(0x0b0b0b, 0x1c),
-	colorTile:                      rgb(0x1e4d6b),
-	colorTileOff:                   rgb(0xdcdcd8),
-	colorOKFill:                    rgb(0xe3f1e6),
-	colorOKInk:                     rgb(0x0d5e1c),
-	colorWarnFill:                  rgb(0xfbecd6),
-	colorWarnInk:                   rgb(0x7a4500),
-	colorBadFill:                   rgb(0xfbe1df),
-	colorBadInk:                    rgb(0x8c1d1b),
-	colorRunTint:                   rgba(0x296ff6, 0x14),
-	colorFailTint:                  rgba(0xf44336, 0x12),
-	colorNotice:                    rgba(0x9a5600, 0x2a),
-	colorNoticeRim:                 rgba(0x9a5600, 0x59),
-	colorPre:                       rgb(0xf1f1ef),
-	colorRule:                      rgba(0x0b0b0b, 0x14),
-	colorMoveOn:                    rgb(0x1c5cab),
-	colorMoveOnHover:               rgb(0x2367bd),
+	theme.ColorNameBackground: rgb(0xffffff),
+	// The tip's box and the menus, named as dark's are: Fyne's own
+	// would follow its theme, not this one.
+	theme.ColorNameOverlayBackground: rgb(0xffffff),
+	theme.ColorNameMenuBackground:    rgb(0xffffff),
+	theme.ColorNameForeground:        rgb(0x0b0b0b),
+	theme.ColorNamePlaceHolder:       rgb(0x52514e),
+	theme.ColorNameHyperlink:         rgb(0x296ff6), // 4.47:1 on white, D6
+	theme.ColorNamePrimary:           rgb(0x296ff6),
+	theme.ColorNameButton:            rgb(0xececea),
+	theme.ColorNameInputBackground:   rgb(0xf4f4f2),
+	theme.ColorNameInputBorder:       rgb(0xd6d6d2),
+	theme.ColorNameSeparator:         rgba(0x0b0b0b, 0x1c),
+	theme.ColorNameSuccess:           rgb(0x1b7a30),
+	theme.ColorNameWarning:           rgb(0x9a5600),
+	theme.ColorNameError:             rgb(0xc62828),
+	colorCard:                        rgb(0xf6f6f4),
+	colorChoice:                      rgb(0xf9f9f7),
+	colorDrop:                        rgb(0xf7f7f5),
+	colorRing:                        rgba(0x0b0b0b, 0x1c),
+	colorTile:                        rgb(0x1e4d6b),
+	colorTileOff:                     rgb(0xdcdcd8),
+	colorOKFill:                      rgb(0xe3f1e6),
+	colorOKInk:                       rgb(0x0d5e1c),
+	colorWarnFill:                    rgb(0xfbecd6),
+	colorWarnInk:                     rgb(0x7a4500),
+	colorBadFill:                     rgb(0xfbe1df),
+	colorBadInk:                      rgb(0x8c1d1b),
+	colorRunTint:                     rgba(0x296ff6, 0x14),
+	colorFailTint:                    rgba(0xf44336, 0x12),
+	colorNotice:                      rgba(0x9a5600, 0x2a),
+	colorNoticeRim:                   rgba(0x9a5600, 0x59),
+	colorPre:                         rgb(0xf1f1ef),
+	colorRule:                        rgba(0x0b0b0b, 0x14),
+	colorMoveOn:                      rgb(0x1c5cab),
+	colorMoveOnHover:                 rgb(0x2367bd),
 }
 
 func (p palette) Color(n fyne.ThemeColorName, v fyne.ThemeVariant) color.Color {

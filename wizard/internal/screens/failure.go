@@ -18,12 +18,14 @@ var errNoBundle = errors.New("the build named no bundle")
 
 // buildFailure is a build that stopped on its own: where (Step, in the
 // player's words), which command, how it ended and the build log's last
-// lines.
+// lines. Stage and Label are the CLI's stage and step it stopped in, as
+// printed ("" before the plan named one): the report suggests a repo by them.
 type buildFailure struct {
-	Step, Cmd string
-	Err       error
-	Tail      []string
-	Log       string // the failed run's full log, "" before it had one
+	Step, Cmd    string
+	Stage, Label string
+	Err          error
+	Tail         []string
+	Log          string // the failed run's full log, "" before it had one
 }
 
 // Error leads with the command when there is one: a failure the Done page

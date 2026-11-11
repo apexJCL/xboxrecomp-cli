@@ -35,11 +35,14 @@ filled up to the current one, with "Step n of m" for a reader who cannot
 see the fills) and the page's heading. At the foot are Back, the credits
 button and the moving-on button (Start, Next, Build, Quit), which Cancel
 replaces while the build runs, with the wizard's version under it. The
-theme follows the system's light or dark setting. The moving-on button
-is the darker blue (#1c5cab); every other control keeps the primary
-(#296ff6). Cards, pills and the state colours keep at least 4.5:1
-contrast on both grounds. The developers' `--patch-from` starts on
-Update with that build chosen.
+theme follows the system's light or dark setting. Only the footer's
+Next button, under each label it takes (Start on Welcome, Next, Build on
+Summary, Quit on Done), is the darker blue (#1c5cab). Every other control and link
+keeps the primary (#296ff6), including Try again, Install now, Apply on
+this computer and Make a Fresh build instead. Cards, pills and the state
+colours keep at least 4.5:1 contrast on both grounds. Light link text is
+the exception: #296ff6 on white is 4.47:1. The developers' `--patch-from`
+starts on Update with that build chosen.
 
 There is no Checks page any more: getting ready (the tools, the game's
 source code, then `<game> doctor --json`) starts when the player leaves
@@ -56,7 +59,10 @@ thing needs you", or "Getting ready stopped".
    what it needs, sends nothing), each with its own icon and an info
    glyph; the sentence behind each opens in a tip when the pointer is
    over it or the statement is tapped (a second tap closes a tapped one,
-   for a touch screen such as the Steam Deck). The path is two cards in
+   for a touch screen such as the Steam Deck). The tip's box and words
+   take the theme's overlay and text colours each time it is drawn, so
+   they follow a light or dark switch; the dark overlay is a step above
+   the cards, so a tip over one reads by its fill. The path is two cards in
    a row, each with a radio, an icon, its name and what it makes: one
    chosen at a time, framed in the theme's primary colour; none until the
    player picks or the settings remember one), and the line under them
@@ -279,8 +285,13 @@ thing needs you", or "Getting ready stopped".
    finished: the dump, the tools, a finished `gen/` and every compiled
    object; the HUD pack and the staging are redone, and an interrupted
    recomp starts over.
-8. **Done**: Back reads "Start over" and goes to the path's first step,
-   keeping the answers. Per platform made, a card: its glyph and "Your
+8. **Done**: Back reads "Start over" and goes back to Welcome with every
+   answer at its default (no path, the host's platform, no game files,
+   the options' defaults, Automatic jobs), and the saved path, platforms
+   and jobs forgotten; the folders, the update check's choice and
+   getting ready's tools stay. A wizard opened with `--patch-from` keeps
+   it, so Start over lands on the Update path with that build chosen
+   again. Per platform made, a card: its glyph and "Your
    build is ready.", the bundle, "Open the folder", and its install step
    ("Install now" on the host's own target: the Windows setup program,
    the `.dmg`, or `install.sh` in a terminal). An update (a bundle named
@@ -401,8 +412,16 @@ sentence in the box instead, over the same log path and buttons.
 ### Get help
 
 Get help (the header, the stopped getting-ready card, the error box, and
-the Failed page's "Make a help report") opens the help report over the
-page, a running build included. The report is one text, built from what
+the Failed page's "Make a help report") opens the help report as a page of
+its own, "Get help with this build" on Building and Done or after a build stopped
+("Get help" for an error box or any other page), in
+the frame: no stepper, Get help disabled, the keyboard focus dropped,
+and Back alone in the foot. Back returns to the page it covered
+as that page is now: a build keeps running under the report, and Back
+lands on Building, or on Done when the build ended meanwhile. Opened from
+the error box, the box steps aside and comes back with Back; a second
+box raised from inside the report remakes it for its error, and Back
+shows both, the newer on top. The report is one text, built from what
 the wizard already holds, asking the CLI nothing: the wizard, release,
 CLI and toolkit pins; the computer (OS, arch, memory and what was free at
 the check, cores); the path, platforms and the options that differ from
@@ -416,12 +435,21 @@ Windows' 8.3 short name) becomes `~`, the folder after any other
 (three characters or more) become `<user>` and `<computer>`, e-mail
 addresses `<email>` and 32 or more hex digits `<hash>`; it holds no file
 of the game. The privacy line asks the player to read it before posting.
-A report open when a build ends is remade with how it ended.
+A report open when a build ends is remade with how it ended, and Save
+as a file… writes the report as it is when its dialog answers.
 
 Under the report are Copy report, Save as a file… and Open the log
 folder, then a card per GitHub repo in the game's wizard config: the
-game's (`release.repo`, not for a private game) and the CLI's (`cli.url`,
-suggested). A card opens the browser on that repo's new issue with the
+game's (`release.repo`, not for a private game), "Compiling or playing
+the game", and the CLI's (`cli.url`), "Downloads, translating or this
+wizard". One is marked suggested by what went wrong: the game's when the
+build stopped in its compile and link (the `build` stage's
+`build <target> (<dir>)` step), or on Done over a build that was made,
+since the next trouble is then the game itself. The CLI's is marked for
+getting ready, the game files' check, `import`, `setup`, `generate`
+(analyze, recomp), the `build` stage before its compile (the icon, the
+dump's title check, the host refusals), `package`, a cancel, a running
+build, an error box and any other page. With one repo, that one. A card opens the browser on that repo's new issue with the
 title and the report filled in; the wizard itself posts and sends
 nothing. A link longer than 8000 bytes (2000 on Windows, whose shell cuts
 long links) carries a one-line body instead: the page says so first, and

@@ -114,19 +114,30 @@ type Wizard struct {
 	// show: they follow the window's size.
 	stopD    dialog.Dialog
 	creditsD dialog.Dialog
-	// helpD is the help report while it shows, with the error box's
-	// error it was for and its content; pickSave its Save dialog and
-	// scrub what takes the player out of it (the tests replace both).
-	helpD    dialog.Dialog
-	helpErr  error
-	helpBody fyne.CanvasObject
-	pickSave func(title, name string, set func(string))
-	scrub    *scrubber
-	st       *model.State
-	setDir   string
-	settings hostinfo.Settings
-	firstRun bool
-	root     string
+	// helpOpen is the help report's page showing over the page in
+	// w.cur, with the error box's error it was for, its content, its
+	// text and status line as now (Save writes and speaks to those) and
+	// what its Back runs after, in order (each error box that opened it,
+	// a second one raised from inside the report on top). helpView holds
+	// it in the body's place and helpNav its Back in the foot's; navRow
+	// is the foot it covers. pickSave is its Save dialog and scrub what
+	// takes the player out of it (the tests replace both).
+	helpOpen  bool
+	helpErr   error
+	helpBody  fyne.CanvasObject
+	helpText  string
+	helpSay   func(string)
+	helpBacks []func()
+	helpView  *fyne.Container
+	helpNav   fyne.CanvasObject
+	navRow    fyne.CanvasObject
+	pickSave  func(title, name string, set func(string))
+	scrub     *scrubber
+	st        *model.State
+	setDir    string
+	settings  hostinfo.Settings
+	firstRun  bool
+	root      string
 	// out is the output folder; outDefault that it is DefaultOut's, so a
 	// new build folder or a moved wizard moves it too.
 	out        string
@@ -401,6 +412,8 @@ func New(a fyne.App, opt Options) *Wizard {
 	}
 	w.win = a.NewWindow(opt.Cfg.Game.Name + " build wizard")
 	w.body = container.NewStack()
+	w.helpView = container.NewStack()
+	w.helpView.Hide()
 	w.back = widget.NewButton(backText, w.onBack)
 	w.next, w.nextObj = primaryButton(nextText, nil, w.onNext)
 	w.tips = newTipLayer()
@@ -411,7 +424,8 @@ func New(a fyne.App, opt Options) *Wizard {
 	}
 	// The column never narrower than the boards' minimum: a smaller window
 	// clips its edge rather than squeezing the cards (D4).
-	body := container.New(&minWidth{frameMinWidth}, container.New(layout.NewCustomPaddedLayout(14, 10, 22, 22), w.body))
+	body := container.New(&minWidth{frameMinWidth}, container.New(layout.NewCustomPaddedLayout(14, 10, 22, 22),
+		container.NewStack(w.body, w.helpView)))
 	page := container.NewBorder(w.header(), w.bottom(), nil, nil, body)
 	// A tip sits where its item was: a resize moves the item, so it goes.
 	resized := func(s fyne.Size) { w.tips.hide(nil); w.fitDialogs(s) }
@@ -419,7 +433,7 @@ func New(a fyne.App, opt Options) *Wizard {
 	w.win.Resize(fyne.NewSize(frameWidth, frameHeight))
 	// Fyne drops on the window, not on a widget: Your game takes them.
 	w.win.SetOnDropped(func(_ fyne.Position, items []fyne.URI) {
-		if w.cur == pDump {
+		if w.cur == pDump && !w.helpOpen {
 			w.dumpZone.dropped(items)
 		}
 	})
@@ -513,19 +527,33 @@ func (w *Wizard) openPath(p string) {
 // the words go to the log (the user's 2026-10-19 decision).
 func (w *Wizard) errorBox(err error) {
 	w.Logf("error: %v", err)
-	dialog.ShowCustom(errorTitle, closeText, w.errorBody(err), w.win)
+	d, _ := w.errorDialog(err)
+	d.Show()
+}
+
+// errorDialog is errorBox's box, not yet shown, and its content.
+func (w *Wizard) errorDialog(err error) (_ dialog.Dialog, body fyne.CanvasObject) {
+	var d dialog.Dialog
+	body = w.errorBody(err, func() {
+		// The report is a page: the box steps aside for it and comes
+		// back with its Back.
+		d.Hide()
+		w.showHelpFor(err, d.Show)
+	})
+	d = dialog.NewCustom(errorTitle, closeText, body, w.win)
+	return d, body
 }
 
 // errorBody is the box's sentence over the log's path and buttons, and
-// Get help, whose report holds the box's error (the p3 D6).
-func (w *Wizard) errorBody(err error) fyne.CanvasObject {
+// Get help, whose report holds the box's error (the p3 D6); help opens it.
+func (w *Wizard) errorBody(err error, help func()) fyne.CanvasObject {
 	text := errorText
 	var pe playerError
 	if errors.As(err, &pe) {
 		text = string(pe)
 	}
-	help := widget.NewButtonWithIcon(helpButton, theme.HelpIcon(), func() { w.showHelpFor(err) })
-	return container.NewVBox(para(text), w.errorHelp(err, w.logFile()), container.NewHBox(help))
+	return container.NewVBox(para(text), w.errorHelp(err, w.logFile()),
+		container.NewHBox(widget.NewButtonWithIcon(helpButton, theme.HelpIcon(), help)))
 }
 
 // logFile is the wizard's own log, where Logf writes.
@@ -584,6 +612,11 @@ func (w *Wizard) render(i int) {
 	w.body.Objects = []fyne.CanvasObject{p.obj}
 	w.body.Refresh()
 	w.refreshNav()
+	// The report stays over a page that changes under it (the build
+	// ending shows Done).
+	if w.helpOpen {
+		w.helpChrome()
+	}
 }
 
 func (w *Wizard) show(i int) {
@@ -624,8 +657,8 @@ func (w *Wizard) refreshNav() {
 		w.cancelBtn.Hide()
 		w.nextObj.Show()
 	}
-	// Done's Back is Start over (D10): the first step again, the folders
-	// and the game's path kept.
+	// Done's Back is Start over: Welcome again, every answer at its
+	// default (the feedback's D4).
 	back := backText
 	if w.cur == pDone {
 		back = startOverText
@@ -650,12 +683,40 @@ func (w *Wizard) onBack() {
 		w.move(-1)
 		return
 	}
-	for _, p := range w.order() {
-		if _, step := stepNames[p]; step {
-			w.show(p)
-			return
-		}
+	w.startOver()
+}
+
+// startOver is Done's Start over (the feedback's D4, which replaces the
+// p1 D10's kept answers): Welcome again with every answer at its
+// default, as a first run would have them, the saved ones forgotten so
+// the next run does not bring them back. What is not an answer stays:
+// the folders, the update check's choice and getting ready's tools.
+func (w *Wizard) startOver() {
+	*w.st = *model.New(w.opt.Cfg, hostinfo.NativeTarget())
+	if w.opt.PatchFrom != "" {
+		// The update the wizard was opened for is the run's, not an answer.
+		w.st.PatchFrom, w.st.Path = w.opt.PatchFrom, model.PathUpdate
 	}
+	w.settings.Path, w.settings.Targets, w.settings.Jobs = "", nil, 0
+	w.saveSettings()
+	// What each page found for the old answers: the run counters drop
+	// any answer still on its way.
+	w.dumpEntry.SetText("")
+	w.dumpRun++
+	w.dumpPath, w.dumpErr, w.dumpPlan, w.dumpAsked, w.xbeAsked = "", nil, nil, false, ""
+	w.dumpNote.SetText("")
+	w.dumpNote.Hide()
+	w.baseRun++
+	w.basePlan, w.baseAsked, w.baseFile, w.baseTarget = nil, false, "", ""
+	w.changesRun++
+	w.changesPlan, w.changesAsked = nil, false
+	w.planRun++
+	w.plan, w.plans = nil, nil
+	w.texRun++
+	w.buildErr, w.results, w.prog = nil, nil, nil
+	w.buildStart, w.buildEnd = time.Time{}, time.Time{}
+	w.syncPath()
+	w.show(pWelcome)
 }
 
 func (w *Wizard) onNext() {
@@ -1854,9 +1915,6 @@ func (w *Wizard) fitDialogs(win fyne.Size) {
 	if w.creditsD != nil {
 		w.creditsD.Resize(creditsSize(win))
 	}
-	if w.helpD != nil {
-		w.helpD.Resize(helpSize(win))
-	}
 }
 
 // sizeWatch fills the window under its content and reports each new
@@ -2189,7 +2247,7 @@ func withClean(s []string, on bool) []string {
 // failure is the build stopping in cmd: where, in the player's words, and
 // the log's last lines.
 func (w *Wizard) failure(cmd string, err error) *buildFailure {
-	return &buildFailure{Step: failedStep(w.prog), Cmd: cmd, Err: err, Tail: w.buildLog.Tail(tailLines), Log: w.prog.Log}
+	return &buildFailure{Step: failedStep(w.prog), Stage: w.prog.Stage, Label: failedLabel(w.prog), Cmd: cmd, Err: err, Tail: w.buildLog.Tail(tailLines), Log: w.prog.Log}
 }
 
 // failedStep is where the build stopped: the CLI's FAILED line, else the
@@ -2206,6 +2264,15 @@ func failedStep(p *runner.Progress) string {
 		return p.Stage
 	}
 	return buildPrepare
+}
+
+// failedLabel is the CLI's step the build stopped in: its FAILED line,
+// else the running step, "" between steps.
+func failedLabel(p *runner.Progress) string {
+	if p.Failed != "" {
+		return p.Failed
+	}
+	return p.Label
 }
 
 // logBuildEnd is the build's entry in wizard.log: each platform's
@@ -2275,7 +2342,7 @@ func (w *Wizard) fillDone() {
 	// Back to review and Try again (D10): the answers kept, or the same
 	// build again.
 	review := widget.NewButtonWithIcon(backToReview, theme.NavigateBackIcon(), func() { w.show(pSummary) })
-	_, again := primaryButton(tryAgainText, theme.ViewRefreshIcon(), func() { w.show(pBuild) })
+	again := highButton(tryAgainText, theme.ViewRefreshIcon(), func() { w.show(pBuild) })
 	retry := []fyne.CanvasObject{review, again}
 	results := w.doneResults()
 	var made []targetResult
@@ -2315,7 +2382,7 @@ func (w *Wizard) fillDone() {
 		row := []fyne.CanvasObject{widget.NewButtonWithIcon(openBundleFolder, theme.FolderOpenIcon(),
 			func() { w.openPath(filepath.Dir(bundle)) })}
 		if target == hostinfo.NativeTarget() {
-			_, install := primaryButton(installNowText, theme.DownloadIcon(), func() { w.installNow(target, bundle) })
+			install := highButton(installNowText, theme.DownloadIcon(), func() { w.installNow(target, bundle) })
 			row = append(row, install)
 		}
 		rows = append(rows, container.NewHBox(row...))
@@ -2407,7 +2474,7 @@ func (w *Wizard) updateDone(target, bundle string) []fyne.CanvasObject {
 	var row []fyne.CanvasObject
 	// Another computer's build, even of this platform, refuses it.
 	if target == hostinfo.NativeTarget() && w.baseIsInstall() {
-		_, apply := primaryButton(doneApplyHere, theme.DownloadIcon(), func() { w.installNow(target, bundle) })
+		apply := highButton(doneApplyHere, theme.DownloadIcon(), func() { w.installNow(target, bundle) })
 		row = append(row, apply)
 	}
 	row = append(row, widget.NewButtonWithIcon(openBundleFolder, theme.FolderOpenIcon(),

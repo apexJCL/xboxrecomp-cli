@@ -7,6 +7,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -16,6 +17,7 @@ import (
 	"fyne.io/fyne/v2/theme"
 	"fyne.io/fyne/v2/widget"
 
+	"wizard/internal/gamecfg"
 	"wizard/internal/hostinfo"
 	"wizard/internal/model"
 	"wizard/internal/runner"
@@ -75,6 +77,30 @@ func TestPaletteBlues(t *testing.T) {
 	}
 	if c := (moveOnTheme{}).Color(theme.ColorNamePrimary, theme.VariantLight); c != rgb(0x1c5cab) {
 		t.Errorf("moving-on %v", c)
+	}
+	if c := Theme(light).Color(theme.ColorNameHyperlink, theme.VariantLight); c != rgb(0x296ff6) {
+		t.Errorf("light link %v", c)
+	}
+	// The darker blue is Next's alone (D6): Start and Build are its
+	// labels, and no other button takes primaryButton.
+	files, _ := filepath.Glob("*.go")
+	var uses []string
+	for _, f := range files {
+		if strings.HasSuffix(f, "_test.go") {
+			continue
+		}
+		b, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, l := range strings.Split(string(b), "\n") {
+			if strings.Contains(l, "primaryButton(") && !strings.HasPrefix(l, "func ") && !strings.HasPrefix(strings.TrimSpace(l), "//") {
+				uses = append(uses, f+": "+strings.TrimSpace(l))
+			}
+		}
+	}
+	if len(uses) != 1 || !strings.Contains(uses[0], "w.next, w.nextObj = primaryButton(nextText") {
+		t.Errorf("primaryButton beyond Next: %q", uses)
 	}
 }
 
@@ -141,8 +167,8 @@ func TestFixFirstNeed(t *testing.T) {
 	}
 }
 
-// Review's Change goes to the step; Start over on Done goes back to the
-// first step, not Welcome.
+// Review's Change goes to the step; Start over on Done goes back to
+// Welcome with every answer at its default, the saved ones forgotten.
 func TestChangeAndStartOver(t *testing.T) {
 	isolate(t)
 	a := test.NewApp()
@@ -162,10 +188,54 @@ func TestChangeAndStartOver(t *testing.T) {
 	if w.back.Text != startOverText {
 		t.Errorf("back reads %q", w.back.Text)
 	}
+	// Answers on every step: the path, the game files, the platforms,
+	// an option and the jobs.
+	w.dumpEntry.SetText("/games/blinx2")
+	w.dumpPath, w.xbeAsked = "/games/blinx2", "/games/blinx2"
+	w.st.Dump = "/games/blinx2"
+	w.st.SetTargets(w.opt.Cfg.Targets)
+	w.settings.Targets = w.opt.Cfg.Targets
+	o := w.opt.Cfg.Options[0]
+	if err := w.st.Set(o.Key, otherValue(t, o)); err != nil {
+		t.Fatal(err)
+	}
+	w.st.Jobs, w.settings.Jobs = 4, 4
+	w.st.Clean = true
+	w.saveSettings()
 	w.onBack()
-	if w.cur != pDump {
+	if w.cur != pWelcome {
 		t.Errorf("Start over went to %d", w.cur)
 	}
+	if fresh := model.New(w.opt.Cfg, hostinfo.NativeTarget()); !reflect.DeepEqual(*w.st, *fresh) {
+		t.Errorf("answers kept:\n%+v\nwant\n%+v", *w.st, *fresh)
+	}
+	if w.dumpEntry.Text != "" || w.dumpPath != "" || w.xbeAsked != "" {
+		t.Errorf("the game files kept: %q %q %q", w.dumpEntry.Text, w.dumpPath, w.xbeAsked)
+	}
+	if s := hostinfo.LoadSettings(w.setDir); s.Path != "" || len(s.Targets) != 0 || s.Jobs != 0 {
+		t.Errorf("saved answers kept: %+v", s)
+	}
+	for p, tile := range w.pathTiles {
+		if tile.on {
+			t.Errorf("path %s still chosen", p)
+		}
+	}
+	// The next run opens on the defaults too.
+	if w2 := New(a, sampleOptions(t)); w2.st.Path != "" || w2.st.Jobs != 0 {
+		t.Errorf("the next run kept path %q, jobs %d", w2.st.Path, w2.st.Jobs)
+	}
+}
+
+// otherValue is a value of o that is not its default.
+func otherValue(t *testing.T, o gamecfg.Option) string {
+	t.Helper()
+	for _, v := range o.Choices() {
+		if v != o.DefaultValue() {
+			return v
+		}
+	}
+	t.Fatalf("option %s has one value", o.Key)
+	return ""
 }
 
 // readyWizard is a wizard whose getting ready waits for the test: each

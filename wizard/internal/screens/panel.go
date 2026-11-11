@@ -315,12 +315,22 @@ func (m *minWidth) MinSize(objs []fyne.CanvasObject) fyne.Size {
 	return out
 }
 
-// primaryButton is a moving-on button (D2): the darker blue the user
-// chose for the button that takes the player on, every other control
-// keeping the primary. The button itself is returned for its handlers;
-// obj is what goes in the layout.
+// primaryButton is the footer's moving-on button, Next under whatever
+// label its page gives it (Start, Build, Quit): the darker blue the user
+// chose for Next and Start only (D6), every other control keeping the
+// primary.
+// The button itself is returned for its handlers; obj is what goes in
+// the layout.
 func primaryButton(label string, icon fyne.Resource, tapped func()) (b *widget.Button, obj fyne.CanvasObject) {
 	b = widget.NewButtonWithIcon(label, icon, tapped)
 	b.Importance = widget.HighImportance
 	return b, container.NewThemeOverride(b, moveOnTheme{})
+}
+
+// highButton is a page's own call to act (Try again, Install now): the
+// primary blue, not the footer's (D6).
+func highButton(label string, icon fyne.Resource, tapped func()) *widget.Button {
+	b := widget.NewButtonWithIcon(label, icon, tapped)
+	b.Importance = widget.HighImportance
+	return b
 }

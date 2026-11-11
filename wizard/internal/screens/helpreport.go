@@ -300,7 +300,7 @@ func (w *Wizard) lastFailure() *buildFailure {
 	if !errors.As(w.buildErr, &f) {
 		f = &buildFailure{Step: buildPrepare, Err: w.buildErr, Tail: w.buildLog.Tail(tailLines)}
 		if w.prog != nil {
-			f.Step = failedStep(w.prog)
+			f.Step, f.Stage, f.Label = failedStep(w.prog), w.prog.Stage, failedLabel(w.prog)
 		}
 	}
 	return f
@@ -410,64 +410,143 @@ func (w *Wizard) pathLine() string {
 	return fmt.Sprintf(techPath, path, targets, list)
 }
 
-// helpSize is the report's size in a window this big: the page's, less
-// a margin.
-func helpSize(win fyne.Size) fyne.Size {
-	return fyne.NewSize(max(min(680, win.Width-48), 0), max(min(600, win.Height-48), 0))
-}
-
 // showHelp is Get help: the report of where the wizard is.
-func (w *Wizard) showHelp() { w.showHelpFor(nil) }
+func (w *Wizard) showHelp() { w.showHelpFor(nil, nil) }
 
-// refreshHelp reopens an open report on the state as it is now: a build
+// refreshHelp remakes an open report on the state as it is now: a build
 // that ended under it would leave its copy, save and links on the
 // building report, without the failure they are for.
 func (w *Wizard) refreshHelp() {
-	if w.helpD != nil {
-		w.showHelpFor(w.helpErr)
+	if w.helpOpen {
+		w.helpPage(w.helpErr)
 	}
 }
 
-// showHelpFor opens the report over the page (the p3 D1), err an error
-// box's error; a report already open closes first, so the newest one
-// shows.
-func (w *Wizard) showHelpFor(err error) {
-	d, _ := w.helpDialog(err)
-	d.Show()
+// showHelpFor opens the report as a page of its own (the feedback's D1),
+// err an error box's error. The page it covers is left as it is, a
+// running build included, and Back returns to it; back runs then too
+// (the error box shows again). A report already open is remade for the
+// newer error, and Back then shows every box that opened it, the newest
+// on top.
+func (w *Wizard) showHelpFor(err error, back func()) {
+	if back != nil {
+		w.helpBacks = append(w.helpBacks, back)
+	}
+	w.helpOpen = true
+	w.helpPage(err)
+	w.helpChrome()
+}
+
+// helpChrome is the frame around the report: its heading in the
+// page's place, no stepper, and Back alone in the foot. render calls it
+// again, so a page change under the report (the build ending) does not
+// show through.
+func (w *Wizard) helpChrome() {
+	w.tips.hide(nil)
+	w.body.Hide()
+	w.helpView.Show()
+	w.navRow.Hide()
+	w.helpNav.Show()
+	w.help.Disable()
+	// A focused entry under the report would still take the keys.
+	w.win.Canvas().Unfocus()
+	w.title.SetText(w.helpHeading())
+	w.title.SizeName = sizeHeading
+	w.title.Refresh()
+	w.stepRow.Hide()
+}
+
+// closeHelp is the report's Back: the page it covered as it is now, then
+// whatever opened it (the error box) again.
+func (w *Wizard) closeHelp() {
+	if !w.helpOpen {
+		return
+	}
+	backs := w.helpBacks
+	w.helpOpen, w.helpBacks, w.helpErr, w.helpBody, w.helpText, w.helpSay = false, nil, nil, nil, "", nil
+	w.helpView.Objects = nil
+	w.helpView.Hide()
+	w.helpNav.Hide()
+	w.navRow.Show()
+	w.body.Show()
+	w.help.Enable()
+	w.render(w.cur)
+	for _, back := range backs {
+		back()
+	}
+}
+
+// helpHeading is the report page's heading: about the build when the
+// report is (a build running, stopped or canceled, or the build's own
+// pages), plain for an error box's or another page's.
+func (w *Wizard) helpHeading() string {
+	if w.helpErr == nil && (w.building || w.buildErr != nil || w.cur == pBuild || w.cur == pDone) {
+		return helpTitle
+	}
+	return helpTitlePlain
 }
 
 // helpLink is one place to post: the card's words and its issue page.
 type helpLink struct {
 	title, sub, base string
+	game             bool // the game's repo, not the CLI's
 	suggested        bool
 }
 
 // helpLinks are the config's GitHub repos (the p3 D4): the game's
-// unless it is private, the CLI's, which the board suggests; the one
-// card when there is one.
-func (w *Wizard) helpLinks() []helpLink {
+// unless it is private, then the CLI's. The suggested one follows what
+// went wrong (the feedback's D2): the game's for a build that stopped
+// compiling or linking, or a build that was made, whose next trouble is
+// the game itself; the CLI's for everything before, getting ready,
+// the game files' check, translating and packaging. With one repo,
+// that one. err is the error box's, as for helpReport.
+func (w *Wizard) helpLinks(err error) []helpLink {
 	c := w.opt.Cfg
 	var links []helpLink
 	if base, name, ok := issuesBase(c.Release.Repo); ok && !c.Private {
-		links = append(links, helpLink{title: helpGameCard, sub: fmt.Sprintf(helpOnGitHub, name), base: base})
+		links = append(links, helpLink{title: helpGameCard, sub: fmt.Sprintf(helpOnGitHub, name), base: base, game: true})
 	}
 	if base, name, ok := issuesBase(c.CLI.URL); ok && !slices.ContainsFunc(links, func(l helpLink) bool { return l.base == base }) {
 		links = append(links, helpLink{title: helpBuildCard, sub: fmt.Sprintf(helpOnGitHub, name), base: base})
 	}
-	if len(links) > 0 {
-		links[len(links)-1].suggested = true
-		links[len(links)-1].sub += helpSuggested
+	pick := len(links) - 1
+	if game := w.gameTrouble(err); len(links) > 1 {
+		pick = slices.IndexFunc(links, func(l helpLink) bool { return l.game == game })
+	}
+	if pick >= 0 {
+		links[pick].suggested = true
+		links[pick].sub += helpSuggested
 	}
 	return links
 }
 
-// helpDialog is the report (the board's HelpReport): 1 Copy the report,
-// its text, the privacy line and its buttons; 2 Post it where it helps,
-// a card per repo. body is the dialog's content, for the tests.
-func (w *Wizard) helpDialog(err error) (_ dialog.Dialog, body fyne.CanvasObject) {
-	if w.helpD != nil {
-		w.helpD.Hide()
+// gameTrouble says the report is the game's to answer, deciding in
+// helpReport's order: the build stopped in its compile or link, or Done
+// shows what it made. Anything else, an error box, a running or stopped
+// build, getting ready or a page with no build on it, is the CLI's.
+func (w *Wizard) gameTrouble(err error) bool {
+	if err != nil || w.building || errors.Is(w.buildErr, errCanceled) {
+		return false
 	}
+	if f := w.lastFailure(); f != nil {
+		return compileFailure(f)
+	}
+	return w.cur == pDone && w.buildErr == nil &&
+		slices.ContainsFunc(w.doneResults(), func(r targetResult) bool { return r.Err == nil && r.Bundle != "" })
+}
+
+// compileFailure says f stopped in the compile and link: the CLI's build
+// stage marks itself before the icon, the dump's title check and its
+// refusals, which are the CLI's, and only the compile runs as a
+// "build <target> (<dir>)" step (package/__init__.py, compile_stage).
+func compileFailure(f *buildFailure) bool {
+	return f.Stage == "build" && strings.HasPrefix(f.Label, "build ")
+}
+
+// helpPage fills the report's page (the board's HelpReport): 1 Copy the
+// report, its text, the privacy line and its buttons; 2 Post it where it
+// helps, a card per repo. body is the page's scroll, for the tests.
+func (w *Wizard) helpPage(err error) (body fyne.CanvasObject) {
 	title, report := w.helpReport(err)
 	logDir := w.logFile()
 	if f := w.lastFailure(); f != nil {
@@ -488,6 +567,7 @@ func (w *Wizard) helpDialog(err error) (_ dialog.Dialog, body fyne.CanvasObject)
 	// moving on.
 	copyBtn.Importance = widget.HighImportance
 	save := widget.NewButtonWithIcon(saveReportText, theme.DocumentSaveIcon(), func() { w.saveReport(report, say) })
+	w.helpText, w.helpSay = report, say
 	logs := widget.NewButtonWithIcon(openLogFolder, theme.FolderOpenIcon(), func() { w.openFolder(logDir) })
 	logs.Importance = widget.LowImportance
 	text := mono(report)
@@ -498,7 +578,7 @@ func (w *Wizard) helpDialog(err error) (_ dialog.Dialog, body fyne.CanvasObject)
 		container.NewBorder(nil, nil, container.NewVBox(layout.NewSpacer(), shield, layout.NewSpacer()), nil,
 			smallText(helpPrivacy, "")),
 		container.NewHBox(copyBtn, save, logs), status, helpStep(2, helpPostStep)}
-	links := w.helpLinks()
+	links := w.helpLinks(err)
 	if len(links) == 0 {
 		items = append(items, para(helpNowhere))
 	} else {
@@ -535,15 +615,10 @@ func (w *Wizard) helpDialog(err error) (_ dialog.Dialog, body fyne.CanvasObject)
 		items = append(items, container.NewGridWithColumns(len(cards), cards...), hintText(note))
 	}
 	body = container.NewVScroll(container.NewVBox(items...))
-	d := dialog.NewCustom(helpTitle, closeText, body, w.win)
-	d.SetOnClosed(func() {
-		if w.helpD == d {
-			w.helpD, w.helpBody = nil, nil
-		}
-	})
-	w.helpD, w.helpErr, w.helpBody = d, err, body
-	w.fitDialogs(w.win.Canvas().Size())
-	return d, body
+	w.helpErr, w.helpBody = err, body
+	w.helpView.Objects = []fyne.CanvasObject{body}
+	w.helpView.Refresh()
+	return body
 }
 
 // helpCard is the Failed page's card (the board's): the help glyph,
@@ -566,11 +641,17 @@ func helpStep(n int, text string) fyne.CanvasObject {
 }
 
 // saveReport is Save as a file…: the system's save dialog, then the
-// report written where the player chose.
+// report written where the player chose. The dialog waits off the UI
+// goroutine with the report open over a running build, so the file gets
+// the report as it is when written (remade if the build ended), not as
+// it was when Save was tapped.
 func (w *Wizard) saveReport(report string, say func(string)) {
 	w.pickSave(saveReportTitle, w.opt.Cfg.Game.Slug+"-help-report.txt", func(p string) {
 		if p == "" {
 			return
+		}
+		if w.helpOpen {
+			report, say = w.helpText, w.helpSay
 		}
 		if err := os.WriteFile(p, []byte(report), 0o644); err != nil {
 			w.Logf("save the help report: %v", err)
