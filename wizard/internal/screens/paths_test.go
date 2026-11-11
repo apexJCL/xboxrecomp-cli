@@ -35,6 +35,8 @@ func shown(o fyne.CanvasObject) string {
 			b.WriteString(strings.Join(v.Options, "\n") + "\n")
 		case *choiceCard:
 			b.WriteString(v.title + "\n" + v.sub + "\n")
+		case *linkCard:
+			b.WriteString(v.title + "\n" + v.sub + "\n")
 		case *tipItem:
 			b.WriteString(v.lead + "\n")
 		}

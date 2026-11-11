@@ -39,8 +39,6 @@ const (
 	chipNeeds   = "One thing needs you"
 	chipStopped = "Getting ready stopped"
 	helpButton  = "Get help"
-	helpTitle   = "Get help"
-	helpText    = "The wizard writes down everything it does. Whoever helps you can read it: copy the log's path, or open its folder, and send the file."
 	// The stepper's names, one per step of the chosen path.
 	stepYourGame  = "Your game"
 	stepPlatforms = "Platforms"
@@ -155,6 +153,72 @@ const (
 	errorSeeLog     = "The log says what went wrong. Send it, or the error, to whoever helps you:"
 	copyErrorText   = "Copy error"
 	copyLogPathText = "Copy log path"
+)
+
+// The help report (helpreport.go): what it is, its two steps, and the
+// Done page's card that opens it. The report's own lines are for whoever
+// helps, in the CLI's words (the tech consts below).
+const (
+	helpTitle        = "Get help with this build"
+	helpIntro        = "Whoever helps you needs the technical side. This report has all of it, so you don't have to know what it means."
+	helpCopyStep     = "Copy the report"
+	helpPrivacy      = "No game files. Your home folder is shortened to ~ and your user and computer names are replaced. Read it before you post: nothing is sent until you do."
+	copyReportText   = "Copy report"
+	saveReportText   = "Save as a file…"
+	saveReportTitle  = "Save the help report"
+	helpCopied       = "Copied. Paste it wherever you ask for help."
+	helpSaved        = "Saved to %s."
+	helpNotSaved     = "The report could not be saved there. Pick another folder."
+	helpPostStep     = "Post it where it helps"
+	helpGameCard     = "The game misbehaves"
+	helpBuildCard    = "The build or this wizard"
+	helpOnGitHub     = "%s, on GitHub"
+	helpSuggested    = " · suggested"
+	helpPostNote     = "Opens the browser with the report filled in. Share the report or the log, never the finished game or your game files."
+	helpPostNoteCopy = "Opens the browser; paste the report there. Share the report or the log, never the finished game or your game files."
+	helpTooLong      = "This report is too long to fill in for you: choosing a page below copies it, and you paste it into the page that opens."
+	helpPasteNow     = "The report is copied: paste it into the page that opened."
+	helpNowhere      = "This game has no public page for reports: copy or save the report and send it to whoever helps you."
+	// The issue's body when the report is on the clipboard instead.
+	issuePaste = "The report is on the clipboard: paste it here."
+	// The Failed page's card (the board's): it opens the report.
+	helpCardTitle  = "Stuck? Send a help report"
+	helpCardSub    = "One report holds what went wrong and where. Never your game files."
+	helpCardButton = "Make a help report"
+)
+
+// The report's lines and the issue's title: for whoever helps, so the
+// CLI's words are kept.
+const (
+	techReportHead  = "### %s build wizard report"
+	techComputer    = "Computer: %s"
+	techMemory      = "%s memory (%s free)"
+	techMemoryTotal = "%s memory"
+	techCores       = "%d cores"
+	techPath        = "Path: %s · platforms: %s · options: %s"
+	techFresh       = "Fresh build"
+	techUpdate      = "Update build"
+	techNoPath      = "not chosen yet"
+	techNone        = "none"
+	techDefaults    = "defaults"
+	techClean       = "clean"
+	techJobs        = "jobs=%d"
+	techDownloads   = "Downloads checked: %d"
+	techStopped     = "Stopped at: %s"
+	techExit        = "exit status %d"
+	techAfter       = "%s in"
+	techCommand     = "Command: %s"
+	techLog         = "Log: %s"
+	techCanceled    = "Stopped at: the player stopped the build"
+	techReady       = "Stopped at: getting ready · %v"
+	techError       = "Error: %v"
+	techBuilding    = "Building: %s in"
+	techPage        = "Page: %s"
+	techLast        = "Last lines:"
+	techTitleBuild  = "%s: the build stopped at %s"
+	techTitleReady  = "%s: getting ready stopped"
+	techTitleError  = "%s: wizard error"
+	techTitleHelp   = "%s: build wizard help"
 )
 
 func newerTitle(tag string) string { return "A newer wizard is available: " + tag }
@@ -435,8 +499,6 @@ const (
 	donePlatformNot   = "%s: not built. It shares the work that failed, so it would fail the same way."
 	donePlatformAbort = "%s: not built. You stopped the build."
 	doneSaid          = "What the build said:"
-	doneExit          = "(exit status %d)"
-	doneLogs          = "The full logs are in %s."
 	doneCanceled      = "You stopped the build."
 	openLogFolder     = "Open the log folder"
 	doneRetry         = "Try again runs the build again and reuses most of what already finished."

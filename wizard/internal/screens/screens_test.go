@@ -959,6 +959,27 @@ func TestScreenshots(t *testing.T) {
 	w.fillDone()
 	w.render(pDone)
 	shot("done-failed")
+	// The help report over the failed build: the build folder reads as
+	// the home folder, so the shot shows the scrubbing.
+	w.scrub = newScrubber(opt.Root, nil, "", true)
+	w.openLink = func(string) {}
+	w.buildStart, w.buildEnd = time.Unix(0, 0), time.Unix(412, 0)
+	helpShots := func(name string) {
+		t.Helper()
+		d, body := w.helpDialog(nil)
+		d.Show()
+		o := w.win.Canvas().Overlays().Top()
+		if o == nil {
+			t.Fatalf("%s: no dialog", name)
+		}
+		c.Overlays().Add(o)
+		shot(name)
+		body.(*container.Scroll).ScrollToBottom()
+		shot(name + "-end")
+		c.Overlays().Remove(o)
+		d.Hide()
+	}
+	helpShots("help-report-failed")
 	w.buildErr = errCanceled
 	w.fillDone()
 	w.render(pDone)
@@ -1098,6 +1119,22 @@ func TestScreenshots(t *testing.T) {
 		w.basePlan, w.st.PatchFrom = keep, from
 	}
 	w.results = nil
+
+	// Get help on a page with nothing wrong, then a report too long for
+	// the link: a traceback of long lines.
+	w.buildErr = nil
+	w.render(pWelcome)
+	helpShots("help-report-welcome")
+	tb := []string{tracebackTop}
+	for i := range 40 {
+		tb = append(tb, fmt.Sprintf("  File %q, line %d, in step_%d %s", filepath.Join(src, "package", "lib.py"), i, i, strings.Repeat("·", 120)))
+	}
+	w.buildErr = &buildFailure{Step: "package", Cmd: "./" + opt.Cfg.Game.Slug + " package " + w.st.Target, Err: errors.New("exit status 1"),
+		Tail: append(tb, "RuntimeError: the bundle is incomplete")}
+	w.fillDone()
+	w.render(pDone)
+	helpShots("help-report-too-long")
+	w.buildErr = nil
 }
 
 // The state colours read as text on both backgrounds (WCAG AA, 4.5:1),
@@ -1587,25 +1624,35 @@ func TestDoneFailure(t *testing.T) {
 	}
 	joined := strings.Join(all, "\n")
 	for _, want := range []string{fmt.Sprintf(failedHeading, "generate: recomp"), doneSaid,
-		fmt.Sprintf(doneLogs, filepath.Join("/r", "build-logs")), openLogFolder, tryAgainText, backToReview} {
+		helpCardTitle, helpCardSub, helpCardButton, tryAgainText, backToReview} {
 		if !slices.Contains(all, want) {
 			t.Errorf("no %q in:\n%s", want, joined)
 		}
 	}
-	if _, ok := err.(*exec.ExitError); ok && !slices.Contains(all, fmt.Sprintf(doneExit, 3)) {
-		t.Errorf("no exit status in:\n%s", joined)
-	}
 	if !slices.ContainsFunc(sel, func(s string) bool { return strings.Contains(s, "error: the disk is full") }) {
 		t.Errorf("the excerpt is not in a selectable label: %q", sel)
 	}
-	// The copy buttons sit with Open the log folder.
-	test.Tap(buttonOf(t, w.doneBox, copyLogPathText))
-	if got := a.Clipboard().Content(); got != filepath.Join("/r", "build-logs") {
-		t.Errorf("Copy log path copied %q", got)
+	// The exit status, the command and the log moved into the report,
+	// which the card opens.
+	if slices.Contains(all, copyLogPathText) {
+		t.Errorf("the Done page keeps the old help card:\n%s", joined)
 	}
-	test.Tap(buttonOf(t, w.doneBox, copyErrorText))
-	if got := a.Clipboard().Content(); got != f.Error() {
-		t.Errorf("Copy error copied %q, not %q", got, f.Error())
+	test.Tap(buttonOf(t, w.doneBox, helpCardButton))
+	if w.helpD == nil {
+		t.Fatal("Make a help report opened nothing")
+	}
+	_, body := w.helpReport(nil)
+	for _, want := range []string{fmt.Sprintf(techStopped, "generate: recomp"), "Command: ./blinx2 package",
+		fmt.Sprintf(techLog, filepath.Join("/r", "build-logs", "x.log")), "error: the disk is full"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("no %q in the report:\n%s", want, body)
+		}
+	}
+	if _, ok := err.(*exec.ExitError); ok && !strings.Contains(body, fmt.Sprintf(techExit, 3)) {
+		t.Errorf("no exit status in the report:\n%s", body)
+	}
+	if got := w.failedLogDir(w.lastFailure()); got != filepath.Join("/r", "build-logs") {
+		t.Errorf("the log folder is %q", got)
 	}
 	w.logBuildEnd(nil, f)
 	b, rerr := os.ReadFile(filepath.Join(w.setDir, "wizard.log"))

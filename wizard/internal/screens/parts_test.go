@@ -644,8 +644,8 @@ echo "bundle: /out/Game-1-$tgt"
 	}
 	w.buildErr, w.results = err, res
 	w.fillDone()
-	if got := shown(w.doneBox); !strings.Contains(got, fmt.Sprintf(doneLogs, "/logs/windows")) {
-		t.Errorf("the Done page lacks the Windows log folder:\n%s", got)
+	if got := w.failedLogDir(w.lastFailure()); got != "/logs/windows" {
+		t.Errorf("the help report's log folder is %q, not the Windows one", got)
 	}
 
 	// Rebuild everything cleans once a session: the first platform's run

@@ -6,7 +6,6 @@ import (
 
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/container"
-	"fyne.io/fyne/v2/dialog"
 	"fyne.io/fyne/v2/layout"
 	"fyne.io/fyne/v2/theme"
 	"fyne.io/fyne/v2/widget"
@@ -149,9 +148,3 @@ func (w *Wizard) showChip() {
 
 // wantedTargets are the platforms the player ticked, or the one chosen.
 func (w *Wizard) wantedTargets() []string { return w.st.Builds() }
-
-// showHelp is Get help: where the log is, and its buttons, so a player
-// can send it to whoever helps them.
-func (w *Wizard) showHelp() {
-	dialog.ShowCustom(helpTitle, closeText, container.NewVBox(para(helpText), w.errorHelp(nil, w.logFile())), w.win)
-}

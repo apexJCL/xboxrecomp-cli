@@ -301,9 +301,9 @@ thing needs you", or "Getting ready stopped".
    or not built), then the made ones, then the failure. When the build fails: a
    red line naming the part it stopped at, the checklist as it ended with the failed row open
    on what it said (its last lines, from the Python traceback when there
-   is one, in a box that can be selected and copied), the exit status,
-   a help card with where the full logs are and Copy error, Copy log
-   path and Open the log folder, then "Back to review" and "Try again"
+   is one, in a box that can be selected and copied), the "Stuck? Send
+   a help report" card, whose Make a help report opens the help report
+   (below), then "Back to review" and "Try again"
    ("Try again runs the build again and reuses most of what already
    finished."); the same goes to `wizard.log` in
    the settings folder. When `package` refused an update the plan
@@ -388,16 +388,46 @@ in its controller settings.
 `wizard.log` is in the wizard's settings folder (`%APPDATA%\<game>-wizard`,
 `~/Library/Application Support/<game>-wizard` or `~/.config/<game>-wizard`),
 and the build's own logs are in `src/build-logs/` under the build folder;
-a failed build names the log, with buttons to copy the error and the
-log's path and to open the log folder. Any other failure (a folder that
+a failed build's help report names the log and opens its folder. Any
+other failure (a folder that
 would not open, a setting that would not save) opens a box that says
-something went wrong and where `wizard.log` is, with the same buttons; the
-error's own words go to the log and to Copy error. An error the wizard
+something went wrong and where `wizard.log` is, with Copy error, Copy log
+path, Open the log folder and Get help; the error's own words go to the
+log and to Copy error. An error the wizard
 wrote for the player (a dump folder with no `default.xbe`, too little
 space for the bundle, an output folder inside the dump) shows its own
-sentence in the box instead, over the same log path and buttons. Report a game
-problem on the game's repository, and a wizard or command line problem at
-[apexJCL/xboxrecomp-cli/issues](https://github.com/apexJCL/xboxrecomp-cli/issues).
+sentence in the box instead, over the same log path and buttons.
+
+### Get help
+
+Get help (the header, the stopped getting-ready card, the error box, and
+the Failed page's "Make a help report") opens the help report over the
+page, a running build included. The report is one text, built from what
+the wizard already holds, asking the CLI nothing: the wizard, release,
+CLI and toolkit pins; the computer (OS, arch, memory and what was free at
+the check, cores); the path, platforms and the options that differ from
+their defaults; how many downloads were checked; where it stopped (the
+part, the platform, the exit status, the time in, the command and the
+log, or getting ready's error, or the error box's), and the last lines in
+a fenced block. Before it is shown, the home folder in the spellings
+logs print it (either slash, doubled backslashes, MSYS's `/c/…`,
+Windows' 8.3 short name) becomes `~`, the folder after any other
+`Users` or `home` becomes `<user>`, the user, full and computer names
+(three characters or more) become `<user>` and `<computer>`, e-mail
+addresses `<email>` and 32 or more hex digits `<hash>`; it holds no file
+of the game. The privacy line asks the player to read it before posting.
+A report open when a build ends is remade with how it ended.
+
+Under the report are Copy report, Save as a file… and Open the log
+folder, then a card per GitHub repo in the game's wizard config: the
+game's (`release.repo`, not for a private game) and the CLI's (`cli.url`,
+suggested). A card opens the browser on that repo's new issue with the
+title and the report filled in; the wizard itself posts and sends
+nothing. A link longer than 8000 bytes (2000 on Windows, whose shell cuts
+long links) carries a one-line body instead: the page says so first, and
+every card then copies the report before the browser opens, for
+pasting, with a note to paste it. Save as a file… waits for the system's
+dialog off the window's loop, so a running build keeps drawing.
 Attach the log, never the bundle or your game files. The messages and
 their fixes: [troubleshooting.md](troubleshooting.md).
 

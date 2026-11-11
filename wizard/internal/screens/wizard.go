@@ -114,6 +114,14 @@ type Wizard struct {
 	// show: they follow the window's size.
 	stopD    dialog.Dialog
 	creditsD dialog.Dialog
+	// helpD is the help report while it shows, with the error box's
+	// error it was for and its content; pickSave its Save dialog and
+	// scrub what takes the player out of it (the tests replace both).
+	helpD    dialog.Dialog
+	helpErr  error
+	helpBody fyne.CanvasObject
+	pickSave func(title, name string, set func(string))
+	scrub    *scrubber
 	st       *model.State
 	setDir   string
 	settings hostinfo.Settings
@@ -353,6 +361,8 @@ func New(a fyne.App, opt Options) *Wizard {
 	}
 	w.free, w.sameVolume = hostinfo.Free, hostinfo.SameVolume
 	w.openLink = w.openURL
+	w.pickSave = w.pickFile
+	w.scrub = hostScrubber()
 	w.async = func(f func()) { go f() }
 	w.fontCheck = w.askFont
 	w.previewStart, w.previewQuit = startPreview, quitPreview
@@ -506,14 +516,16 @@ func (w *Wizard) errorBox(err error) {
 	dialog.ShowCustom(errorTitle, closeText, w.errorBody(err), w.win)
 }
 
-// errorBody is the box's sentence over the log's path and buttons.
+// errorBody is the box's sentence over the log's path and buttons, and
+// Get help, whose report holds the box's error (the p3 D6).
 func (w *Wizard) errorBody(err error) fyne.CanvasObject {
 	text := errorText
 	var pe playerError
 	if errors.As(err, &pe) {
 		text = string(pe)
 	}
-	return container.NewVBox(para(text), w.errorHelp(err, w.logFile()))
+	help := widget.NewButtonWithIcon(helpButton, theme.HelpIcon(), func() { w.showHelpFor(err) })
+	return container.NewVBox(para(text), w.errorHelp(err, w.logFile()), container.NewHBox(help))
 }
 
 // logFile is the wizard's own log, where Logf writes.
@@ -1842,6 +1854,9 @@ func (w *Wizard) fitDialogs(win fyne.Size) {
 	if w.creditsD != nil {
 		w.creditsD.Resize(creditsSize(win))
 	}
+	if w.helpD != nil {
+		w.helpD.Resize(helpSize(win))
+	}
 }
 
 // sizeWatch fills the window under its content and reports each new
@@ -1968,17 +1983,22 @@ func (w *Wizard) startBuild() {
 		results, err := w.runSteps(seed, steps, targets)
 		close(done)
 		w.logBuildEnd(results, err)
-		fyne.Do(func() {
-			w.building = false
-			w.buildErr, w.results = err, results
-			w.buildEnd = time.Now()
-			w.bar.StopPulse()
-			w.flushParts()
-			w.cancelBtn.Disable()
-			w.fillDone()
-			w.show(pDone)
-		})
+		fyne.Do(func() { w.buildEnded(results, err) })
 	}()
+}
+
+// buildEnded is the build's end on the UI goroutine: Done, and an open
+// help report remade with how it ended.
+func (w *Wizard) buildEnded(results []targetResult, err error) {
+	w.building = false
+	w.buildErr, w.results = err, results
+	w.buildEnd = time.Now()
+	w.bar.StopPulse()
+	w.flushParts()
+	w.cancelBtn.Disable()
+	w.fillDone()
+	w.show(pDone)
+	w.refreshHelp()
 }
 
 // tickClock moves the clocks every second until done is closed: the CLI's
@@ -2320,8 +2340,9 @@ func (w *Wizard) fillDone() {
 		items, _ = w.doneChecklist(items)
 		items = append(items, container.NewHBox(retry...), para(doneRetry))
 	default:
-		if !errors.As(w.buildErr, &f) {
-			f = &buildFailure{Step: failedStep(w.prog), Err: w.buildErr, Tail: w.buildLog.Tail(tailLines)}
+		if f = w.lastFailure(); f == nil {
+			// No error and nothing made: the bare fact, as the build left it.
+			f = &buildFailure{Step: buildPrepare, Tail: w.buildLog.Tail(tailLines)}
 		}
 		stopped := heading(fmt.Sprintf(failedHeading, f.Step), sizeCardTitle)
 		stopped.Segments[0].(*widget.TextSegment).Style.ColorName = theme.ColorNameError
@@ -2333,34 +2354,9 @@ func (w *Wizard) fillDone() {
 		if ex := failureExcerpt(f.Tail); len(ex) > 0 && !said {
 			items = append(items, bold(doneSaid), mono(strings.Join(ex, "\n")))
 		}
-		// The help card: what to send whoever helps, and its buttons.
-		var help []fyne.CanvasObject
-		var ee *exec.ExitError
-		if errors.As(f.Err, &ee) {
-			q := newQuiet("", fyne.TextAlignLeading, fyne.TextStyle{})
-			q.SetText(fmt.Sprintf(doneExit, ee.ExitCode()))
-			help = append(help, q)
-		}
-		// The failed platform's log, not the last platform's.
-		logDir := ""
-		if f.Log != "" {
-			logDir = filepath.Dir(f.Log)
-		} else if w.prog.Log != "" {
-			logDir = filepath.Dir(w.prog.Log)
-		} else if w.env != nil {
-			logDir = filepath.Join(w.env.Game, "build-logs")
-		}
-		if logDir != "" {
-			help = append(help, para(fmt.Sprintf(doneLogs, logDir)))
-		} else {
-			// Stopped before the build had its log: the wizard's own has
-			// the error.
-			logDir = w.logFile()
-			help = append(help, para(errorSeeLog), mono(logDir))
-		}
-		help = append(help, container.NewHBox(w.logButtons(f, logDir)...))
-		items = append(items, card(append([]fyne.CanvasObject{heading(helpTitle, sizeCardTitle)}, help...)...),
-			container.NewHBox(retry...), para(doneRetry))
+		// The board's help card: the report holds the exit status, the
+		// command, the logs' folder and the lines to send.
+		items = append(items, w.helpCard(), container.NewHBox(retry...), para(doneRetry))
 		if refusedCode(f.Tail) == runner.WhyDisk {
 			// Not a verdict on the build: Retry once space is free.
 			items = append(items, para(doneDisk))
