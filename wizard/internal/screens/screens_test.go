@@ -1016,10 +1016,88 @@ func TestScreenshots(t *testing.T) {
 	shot("done-multi-partial")
 	w.results = nil
 
+	// The Update path (the p2 design): Device while getting ready runs,
+	// its builds, a platform this computer cannot build, Changes, Review
+	// and the update's Done.
 	w.st.Path = model.PathUpdate
-	w.fillTargets()
-	w.render(pTarget)
-	shot("platform-update")
+	w.st.Target = "steamos"
+	need := false
+	w.planAsk = func(_ runner.Runner, args []string) (*runner.Plan, error) {
+		p := basesPlan()
+		if slices.Contains(args, "--patch-from") {
+			b := p.Bases[0]
+			p.Output = &runner.PlanOutput{Kind: "patch", Base: &b, PatchSize: 190_000_000}
+			p.Import.Needed = need
+		}
+		return p, nil
+	}
+	w.checking = true
+	w.readyWhat = readyTools
+	w.baseBar.SetValue(2.0 / 4)
+	w.render(pBase)
+	w.enterBase()
+	shot("device-waiting")
+	w.checking = false
+	w.doctor = ready
+	w.showChecks(nil)
+	w.showChip()
+	w.render(pBase)
+	w.enterBase()
+	shot("device")
+	w.chooseBase(w.baseRows()[0])
+	w.fillBase()
+	shot("device-chosen")
+	w.doctor = blocked
+	w.showChecks(nil)
+	w.showChip()
+	w.render(pBase)
+	w.enterBase()
+	shot("device-blocked")
+	w.doctor = ready
+	w.showChecks(nil)
+	w.showChip()
+	w.st.Target = "steamos"
+	w.render(pBase)
+	w.enterBase()
+	w.chooseBase(w.baseRows()[0])
+
+	w.render(pChanges)
+	w.askChanges()
+	shot("changes")
+	test.Tap(buttonOf(t, w.pages[pChanges].obj, changesClear))
+	shot("changes-clear")
+	test.Tap(buttonOf(t, w.pages[pChanges].obj, changesUnclear))
+	need = true
+	w.askChanges()
+	shot("changes-needs-game")
+	w.render(pSummary)
+	w.fillSummary()
+	shot("review-update")
+	need = false
+	w.askChanges()
+
+	for _, tg := range []string{"steamos", "macos", "windows"} {
+		w.st.Target = tg
+		b := basesPlan().Bases[0]
+		w.plan = &runner.Plan{Output: &runner.PlanOutput{Kind: "patch", Base: &b, PatchSize: 180_000_000}}
+		bundle := filepath.Join(src, "dist", "Game-1.1-"+tg+"-patch-from-20261016.1200")
+		w.prog = &runner.Progress{Bundle: bundle}
+		w.results = []targetResult{{Target: tg, Bundle: bundle}}
+		w.buildErr = nil
+		// This computer's own platform: the update is for its install,
+		// so it can be applied here.
+		keep, from := w.basePlan, w.st.PatchFrom
+		if tg == hostinfo.NativeTarget() {
+			inst := filepath.Join("~", "Applications", "Game.app")
+			w.basePlan = &runner.Plan{Output: &runner.PlanOutput{Installed: &runner.PlanBase{Version: b.Version, Path: inst}}}
+			w.st.PatchFrom = inst
+		}
+		w.fillDone()
+		w.render(pDone)
+		shot("done-update-" + tg)
+		w.basePlan, w.st.PatchFrom = keep, from
+	}
+	w.results = nil
 }
 
 // The state colours read as text on both backgrounds (WCAG AA, 4.5:1),
@@ -1095,8 +1173,8 @@ func TestPlatformIcons(t *testing.T) {
 	// Every platform has its card; the ones this computer cannot build
 	// are quiet and take no taps.
 	ok := w.okTargets()
-	if len(w.targetChecks) != len(w.opt.Cfg.Targets) || len(w.targetRadios) != 0 {
-		t.Fatalf("%d cards, %d radios for %d platforms", len(w.targetChecks), len(w.targetRadios), len(w.opt.Cfg.Targets))
+	if len(w.targetChecks) != len(w.opt.Cfg.Targets) {
+		t.Fatalf("%d cards for %d platforms", len(w.targetChecks), len(w.opt.Cfg.Targets))
 	}
 	for tg, c := range w.targetChecks {
 		if c.Disabled() == slices.Contains(ok, tg) {
@@ -1123,22 +1201,19 @@ func TestPlatformIcons(t *testing.T) {
 	if !w.pages[pTarget].ready() {
 		t.Error("Next is off with a platform ticked")
 	}
-	// An update changes one computer's build: one choice.
-	w.st.Path = model.PathUpdate
+	// An update changes one computer's build: Device's switch picks it.
 	w.st.SetTargets([]string{"windows", "steamos"})
-	w.fillTargets()
-	if len(w.targetRadios) != 3 || len(w.targetChecks) != 0 {
-		t.Fatalf("update: %d radios, %d boxes", len(w.targetRadios), len(w.targetChecks))
-	}
-	test.Tap(w.targetRadios["macos"])
-	if w.st.Target != "macos" || w.targetRadios["steamos"].on || w.targetRadios["windows"].on || !w.targetRadios["macos"].on {
-		t.Errorf("target %q, steamos %v, windows %v", w.st.Target, w.targetRadios["steamos"].on, w.targetRadios["windows"].on)
+	w.setPath(model.PathUpdate)
+	w.fillBase()
+	test.Tap(w.platformSeg.buttons["macos"])
+	if w.st.Target != "macos" || w.platformSeg.selected != "macos" {
+		t.Errorf("target %q, switch on %q", w.st.Target, w.platformSeg.selected)
 	}
 	if !slices.Equal(w.st.Builds(), []string{"macos"}) {
 		t.Errorf("update builds %q", w.st.Builds())
 	}
 	// Back to a fresh build: the ticks from before Update are still there.
-	w.st.Path = model.PathFresh
+	w.setPath(model.PathFresh)
 	w.fillTargets()
 	if !slices.Equal(w.st.Builds(), []string{"windows", "steamos"}) || !w.targetChecks["windows"].on || !w.targetChecks["steamos"].on || w.targetChecks["macos"].on {
 		t.Errorf("fresh again: builds %q", w.st.Builds())

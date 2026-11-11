@@ -93,22 +93,17 @@ func targetSub(t string) string {
 	return targetCopy
 }
 
-// fillTargets offers the game's platforms: a check card each on Fresh,
-// so one run makes several installers, and radio cards on Update, whose
-// base is one platform's build. A choice this computer cannot build is
-// dropped.
+// fillTargets offers the game's platforms on Fresh: a check card each,
+// so one run makes several installers. A choice this computer cannot
+// build is dropped. Update has no Platforms page: Device picks its one
+// platform.
 func (w *Wizard) fillTargets() {
 	ok := w.okTargets()
 	if w.doctor != nil {
 		w.keepTargets(ok)
 	}
-	w.targetRadios = map[string]*choiceCard{}
 	w.targetChecks = map[string]*choiceCard{}
-	intro := targetIntro
-	if w.st.Update() {
-		intro = targetIntroUpdate
-	}
-	items := []fyne.CanvasObject{para(intro)}
+	items := []fyne.CanvasObject{para(targetIntro)}
 	if n := w.readyNotice(); n != nil {
 		items = append(items, n)
 	}
@@ -161,7 +156,7 @@ func (w *Wizard) keepTargets(ok []string) {
 		}
 		return
 	}
-	// The fresh ticks, kept through a visit to Update's one choice.
+	// The fresh ticks, kept through a visit to Update's Device switch.
 	chosen := w.st.Targets
 	if len(chosen) == 0 {
 		chosen = []string{w.st.Target}
@@ -178,24 +173,11 @@ func (w *Wizard) keepTargets(ok []string) {
 	w.st.SetTargets(keep)
 }
 
-// targetCard is a platform's card: a check on Fresh, where the last
-// ticked one stays (a build makes at least one platform), and a radio on
-// Update.
+// targetCard is a platform's check card, where the last ticked one stays
+// (a build makes at least one platform).
 func (w *Wizard) targetCard(t string) *choiceCard {
 	var c *choiceCard
 	icon := theme.NewPrimaryThemedResource(platformIcon(t))
-	if w.st.Update() {
-		c = newChoiceCard(icon, model.TargetLabels[t], targetSub(t), false, func() {
-			w.st.Target = t
-			for other, r := range w.targetRadios {
-				r.setOn(other == t)
-			}
-			w.refreshNav()
-		})
-		c.setOn(t == w.st.Target)
-		w.targetRadios[t] = c
-		return c
-	}
 	c = newChoiceCard(icon, model.TargetLabels[t], targetSub(t), true, func() {
 		on := !c.on
 		ts := slices.DeleteFunc(slices.Clone(w.st.Targets), func(x string) bool { return x == t })

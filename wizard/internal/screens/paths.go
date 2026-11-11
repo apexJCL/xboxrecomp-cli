@@ -28,12 +28,14 @@ import (
 // tweaks (D3, D9); a build that cannot be updated offers Fresh (D7).
 
 // order is the chosen path's pages. An unchosen path shows Fresh's, as
-// it builds.
+// it builds. Update has no Platforms page: an update is for one device,
+// which the Device page picks with its platform switch (the p2 design's
+// D1).
 func (w *Wizard) order() []int {
 	if !w.st.Update() {
 		return []int{pWelcome, pDump, pTarget, pOptions, pSummary, pBuild, pDone}
 	}
-	o := []int{pWelcome, pTarget, pBase, pChanges}
+	o := []int{pWelcome, pBase, pChanges}
 	if w.st.NeedDisc {
 		o = append(o, pDump)
 	}
@@ -143,24 +145,40 @@ type baseRow struct {
 
 func (w *Wizard) basePage() *page {
 	w.baseBox = container.NewVBox()
-	return &page{title: titleHas, obj: container.NewVScroll(w.baseBox), enter: w.askBases,
-		ready: func() bool { return w.st.PatchFrom != "" }}
+	w.baseBar = newThinBar(0)
+	return &page{title: titleHas, obj: container.NewVScroll(w.baseBox), enter: w.enterBase,
+		ready: func() bool { return w.st.PatchFrom != "" && w.baseBuildable() }}
+}
+
+// baseBuildable says getting ready let this platform through: it has
+// ended without an error, and its report (when there is one) can build
+// the platform. The builds come from the CLI it fetches (D3).
+func (w *Wizard) baseBuildable() bool {
+	if w.checking || w.checksErr != nil {
+		return false
+	}
+	return w.doctor == nil || slices.Contains(w.okTargets(), w.st.Target)
+}
+
+// enterBase is the Device page: while getting ready runs it waits with
+// its progress; once it has ended the platform is one this computer can
+// build and the builds are asked (D3).
+func (w *Wizard) enterBase() {
+	if w.checking {
+		w.fillBase()
+		return
+	}
+	if w.doctor != nil {
+		w.keepTargets(w.okTargets())
+	}
+	w.askBases()
 }
 
 // askBases asks the CLI for the builds made here and this computer's
 // install, off the UI thread; an answer a newer ask overtook is dropped.
 func (w *Wizard) askBases() {
-	if w.baseTarget != w.st.Target {
-		// Another platform's build cannot take this one's update.
-		if w.baseTarget != "" {
-			w.st.PatchFrom, w.baseFile, w.st.BaseHas = "", "", nil
-			w.resetChanges()
-		}
-		w.baseTarget = w.st.Target
-	}
-	w.baseRun++
+	w.dropBases()
 	run := w.baseRun
-	w.basePlan, w.baseAsked = nil, false
 	w.fillBase()
 	if w.env == nil {
 		w.baseAsked = true
@@ -338,14 +356,39 @@ func (w *Wizard) installed() *runner.PlanBase {
 	return w.basePlan.Output.Installed
 }
 
+// baseIsInstall is whether the update is for this computer's own
+// install: only then can it be applied here.
+func (w *Wizard) baseIsInstall() bool {
+	b := w.installed()
+	return b != nil && b.Path != "" && w.st.PatchFrom == b.Path && w.native()
+}
+
 func (w *Wizard) chooseBase(r baseRow) {
 	w.st.PatchFrom, w.baseFile = r.arg, ""
 	w.st.BaseHas = baseHas(r.base.Tweaks)
 	w.resetChanges()
 }
 
+// dropBases forgets the build list, and the choice when the platform
+// changed: another platform's build cannot take this one's update. The
+// run counter drops a list still on its way.
+func (w *Wizard) dropBases() {
+	if w.baseTarget != w.st.Target {
+		if w.baseTarget != "" {
+			w.st.PatchFrom, w.baseFile, w.st.BaseHas = "", "", nil
+			w.resetChanges()
+		}
+		w.baseTarget = w.st.Target
+	}
+	w.baseRun++
+	w.basePlan, w.baseAsked = nil, false
+}
+
 // resetChanges drops what the Changes page knew of the last build picked.
+// An answer still on its way is for that build: the run counter drops it,
+// or it would set the old build's tweaks as the new one's.
 func (w *Wizard) resetChanges() {
+	w.changesRun++
 	w.st.NeedDisc, w.changesPlan = false, nil
 	if !w.hasPack() {
 		w.st.Clear = false
@@ -354,11 +397,27 @@ func (w *Wizard) resetChanges() {
 
 func (w *Wizard) fillBase() {
 	dev := targetDevice[w.st.Target]
-	items := []fyne.CanvasObject{para(fmt.Sprintf(hasIntro, dev))}
+	items := []fyne.CanvasObject{para(hasIntro)}
+	if len(w.opt.Cfg.Targets) > 1 {
+		items = append(items, container.NewHBox(w.platformSwitch()))
+	}
+	if n := w.readyNotice(); n != nil {
+		items = append(items, n)
+	}
 	rows := w.baseRows()
 	switch {
+	case w.checking:
+		// The builds come from the CLI getting ready fetches: its
+		// download in sight, as on Your game's card.
+		what := w.readyWhat
+		if what == "" {
+			what = readyTools
+		}
+		items = append(items, container.NewVBox(stateLine(stateLater, fmt.Sprintf(hasWaiting, what)), w.baseBar))
+	case w.checksErr != nil:
+		// The notice above says why and offers Check again.
 	case !w.baseAsked:
-		items = append(items, para(hasAsking))
+		items = append(items, stateLine(stateLater, hasAsking))
 	case w.basePlan == nil:
 		items = append(items, para(hasNoPlan))
 	case len(rows) == 0:
@@ -367,55 +426,93 @@ func (w *Wizard) fillBase() {
 	if w.baseAsked {
 		w.preselect(rows)
 	}
-	w.baseRadios = nil
+	w.baseCards = nil
 	for _, r := range rows {
-		items = append(items, w.baseRadio(r.label, r.arg, r.usable, func() { w.chooseBase(r) }),
-			under(hintText(r.detail)))
-	}
-	file := w.baseRadio(hasFile, w.baseFile, w.baseFile != "", nil)
-	if w.baseFile != "" {
-		file = w.baseRadio(fmt.Sprintf(hasFileChosen, w.baseFile), w.baseFile, true, func() { w.chooseFile(w.baseFile) })
+		icon := theme.FileApplicationIcon()
+		if r.base == w.installed() {
+			icon = theme.ComputerIcon()
+		}
+		items = append(items, w.baseCard(icon, r.label, r.detail, r.arg, r.usable, func() { w.chooseBase(r) }))
 	}
 	where := fmt.Sprintf(manifestWhere[w.st.Target], strings.TrimRight(w.opt.Cfg.Data[w.st.Target], `/\`), w.opt.Cfg.Game.App)
-	items = append(items, file, container.NewHBox(widget.NewButton(changeText, w.pickManifest)),
-		hintText(fmt.Sprintf(hasFileWhere, where, dev)))
+	file := hasFile
+	if w.baseFile != "" {
+		file = fmt.Sprintf(hasFileChosen, w.baseFile)
+	}
+	// The file card always opens the dialog: a file picked is turned on,
+	// and picked again to change it.
+	fc := w.baseCard(theme.FolderOpenIcon(), file, fmt.Sprintf(hasFileWhere, where, dev), w.baseFile, true, nil)
+	fc.tapped = w.pickManifest
+	items = append(items, fc)
 	if w.st.Target == "steamos" && !w.native() {
 		items = append(items, hintText(hasStatus))
 	}
-	if w.baseAsked && len(rows) == 0 {
+	if w.baseAsked && len(rows) == 0 && !w.checking {
+		// Fresh is the way on: the moving-on button.
 		items = append(items, container.NewHBox(freshButton(w)))
+	} else {
+		fresh := widget.NewButton(freshInstead, w.toFresh)
+		fresh.Importance = widget.LowImportance
+		items = append(items, container.NewHBox(fresh))
+	}
+	if w.checksErr != nil || w.doctor != nil && w.fixFirst() != nil {
+		items = append(items, w.checkedAccordion())
 	}
 	w.baseBox.Objects = items
 	w.baseBox.Refresh()
 	w.refreshNav()
 }
 
-// baseRadio is one candidate as a single-choice group, so each carries
-// its detail under it; choosing one clears the others. An unusable one
-// is shown disabled, with its reason under it.
-func (w *Wizard) baseRadio(label, arg string, usable bool, choose func()) *widget.RadioGroup {
-	r := widget.NewRadioGroup([]string{label}, nil)
-	r.Required = true
-	if arg != "" && arg == w.st.PatchFrom {
-		r.SetSelected(label)
+// platformSwitch is the Device page's platform: one segment per platform
+// the game has, the ones getting ready says this computer cannot build
+// disabled. A switch asks the builds again; the choice made on another
+// platform goes with the old list.
+func (w *Wizard) platformSwitch() fyne.CanvasObject {
+	ts := w.opt.Cfg.Targets
+	labels := make([]string, len(ts))
+	icons := make([]fyne.Resource, len(ts))
+	for i, t := range ts {
+		labels[i], icons[i] = platformName[t], platformIcon(t)
 	}
-	r.OnChanged = func(s string) {
-		if s == "" || choose == nil {
+	w.platformSeg = newSegmented(ts, labels, icons, func(t string) {
+		w.st.Target = t
+		if w.checking {
+			// The CLI is being fetched in the build folder: getting
+			// ready's end asks the builds.
+			w.dropBases()
+			w.fillBase()
 			return
 		}
+		w.askBases()
+	})
+	w.platformSeg.setSelected(w.st.Target)
+	if w.doctor != nil {
+		ok := w.okTargets()
+		for _, t := range ts {
+			w.platformSeg.setDisabled(t, !slices.Contains(ok, t))
+		}
+	}
+	return w.platformSeg.obj
+}
+
+// baseCard is one candidate as a radio card, its update ID, tweaks and
+// size (or why it cannot take the update) on the sub-line; choosing one
+// turns the others off. An unusable one is disabled.
+func (w *Wizard) baseCard(icon fyne.Resource, label, detail, arg string, usable bool, choose func()) *choiceCard {
+	var c *choiceCard
+	c = newChoiceCard(theme.NewPrimaryThemedResource(icon), label, detail, false, func() {
 		choose()
-		for _, o := range w.baseRadios {
-			if o != r {
-				o.SetSelected("")
-			}
+		for _, o := range w.baseCards {
+			o.setOn(o == c)
 		}
 		w.refreshNav()
-	}
+	})
+	c.setOn(arg != "" && arg == w.st.PatchFrom)
 	if !usable {
-		r.Disable()
+		c.Disable()
 	}
-	w.baseRadios = append(w.baseRadios, r)
-	return r
+	w.baseCards = append(w.baseCards, c)
+	return c
 }
 
 func (w *Wizard) chooseFile(p string) {
@@ -523,14 +620,22 @@ func (w *Wizard) changesBase() *runner.PlanBase {
 
 func (w *Wizard) fillChanges() {
 	b := w.changesBase()
-	var items []fyne.CanvasObject
+	items := []fyne.CanvasObject{para(changesIntro)}
 	if b != nil {
-		now := hasNoTweaks
+		// The device's build as the board's pills: its version, its tweak.
+		now, kind := hasNoTweaks, pillQuiet
 		if key, h := basePack(b.Tweaks); h != nil {
-			now = fmt.Sprintf("%s (%dx, %d entries)", tweakTexts[key].name, h.Scale, h.Entries)
+			now, kind = fmt.Sprintf("%s %d×", tweakTexts[key].name, h.Scale), pillNeutral
 		}
-		items = append(items, para(fmt.Sprintf(changesNow, now)))
+		// A wrapping label in a row has no width of its own: this one
+		// keeps its line.
+		lead := smallText(changesNow, "")
+		lead.Wrapping = fyne.TextWrapOff
+		pills := container.NewHBox(container.NewCenter(lead),
+			container.NewCenter(badge(pillQuiet, verText(b.Version))), container.NewCenter(badge(kind, now)))
+		items = append(items, pills)
 	}
+	var tweaks []fyne.CanvasObject
 	for _, o := range w.opt.Cfg.Options {
 		t, ok := model.Tweaks[o.Flag]
 		tt, words := tweakTexts[t.Plan]
@@ -577,57 +682,75 @@ func (w *Wizard) fillChanges() {
 				}
 			}
 			ctl = sel
-			items = append(items, widget.NewLabel(o.Label), sel)
+			tweaks = append(tweaks, widget.NewLabel(o.Label), sel)
 		} else {
 			c := widget.NewCheck(o.Label, nil)
 			c.SetChecked(w.st.Value(o.Key) == "true" && !w.st.Clear)
 			c.OnChanged = func(on bool) { set(fmt.Sprint(on)) }
 			ctl = c
-			items = append(items, c)
+			tweaks = append(tweaks, c)
 		}
 		if w.st.Clear {
 			ctl.Disable()
 		}
 		show()
-		items = append(items, under(hint))
+		tweaks = append(tweaks, under(hint))
 	}
 	if key, _ := w.baseKind(); key != "" {
-		clear := widget.NewCheck(changesClear, nil)
-		clear.SetChecked(w.st.Clear)
-		clear.OnChanged = func(on bool) {
-			w.st.Clear = on
-			// A new tweak replaces the old one anyway: Clear stands alone.
-			for _, o := range w.opt.Cfg.Options {
-				if _, ok := model.Tweaks[o.Flag]; ok && on {
-					off := "false"
-					if o.Kind == "choice" {
-						off = model.Off
-					}
-					w.st.Set(o.Key, off)
-				}
-			}
-			w.fillChanges()
-			w.askChanges()
+		// Clear as the board's quiet button: a toggle, its words saying
+		// what the next tap does.
+		label := changesClear
+		if w.st.Clear {
+			label = changesUnclear
 		}
-		items = append(items, clear, under(hintText(tweakTexts[key].clear)))
+		clear := widget.NewButton(label, func() { w.setClear(!w.st.Clear) })
+		clear.Importance = widget.LowImportance
+		row := container.NewBorder(nil, nil, nil, clear, container.NewVBox(layout.NewSpacer(), para(changesShipped), layout.NewSpacer()))
+		if len(tweaks) > 0 {
+			tweaks = append(tweaks, widget.NewSeparator())
+		}
+		tweaks = append(tweaks, row)
+		if w.st.Clear {
+			tweaks = append(tweaks, hintText(tweakTexts[key].clear))
+		}
 	}
-	if p := ConfigPath(w.opt.Cfg, w.hereTarget()); p != "" && w.opt.Cfg.ReadsConfig() {
-		items = append(items, para(fmt.Sprintf(changesConfig, p)))
-		if note := w.overrideNote(w.changesPlan); note != "" {
-			items = append(items, para(note))
-		}
+	if len(tweaks) > 0 {
+		items = append(items, card(tweaks...))
 	}
 	switch {
 	case !w.changesAsked:
-		items = append(items, para(changesAsking))
+		items = append(items, stateLine(stateLater, changesAsking))
 	case w.st.NeedDisc:
-		items = append(items, para(changesDisc))
+		items = append(items, stateLine(stateWarn, changesDisc))
 	default:
-		items = append(items, hintText(changesNoDisc))
+		items = append(items, stateLine(stateOK, changesNoDisc))
+	}
+	if p := ConfigPath(w.opt.Cfg, w.hereTarget()); p != "" && w.opt.Cfg.ReadsConfig() {
+		items = append(items, stateLine(stateLater, fmt.Sprintf(changesConfig, p)))
+		if note := w.overrideNote(w.changesPlan); note != "" {
+			items = append(items, stateLine(stateWarn, note))
+		}
 	}
 	w.changesBox.Objects = items
 	w.changesBox.Refresh()
 	w.refreshNav()
+}
+
+// setClear is Clear previous tweaks on or off. On, it stands alone: a new
+// tweak would replace the old one anyway, so the tweaks go off with it.
+func (w *Wizard) setClear(on bool) {
+	w.st.Clear = on
+	for _, o := range w.opt.Cfg.Options {
+		if _, ok := model.Tweaks[o.Flag]; ok && on {
+			off := "false"
+			if o.Kind == "choice" {
+				off = model.Off
+			}
+			w.st.Set(o.Key, off)
+		}
+	}
+	w.fillChanges()
+	w.askChanges()
 }
 
 // overrideNote is D8's line: on this computer, the config.toml line the
@@ -664,28 +787,41 @@ func (w *Wizard) baseKind() (string, bool) {
 
 // --- the Summary's update lines
 
-// updateLines are the Summary's lines for an update: the build it is
-// for, what it keeps and changes, its size, and when the plan says no
-// update can be made, the reason and the way to Fresh (D7).
+// updateDevice is Review's Device row on Update: the platform and the
+// build the update is for, or the file picked from the device.
+func (w *Wizard) updateDevice() string {
+	name := platformName[w.st.Target]
+	if b := w.changesBase(); b != nil {
+		return fmt.Sprintf(summaryUpdates, name, verText(b.Version), b.ID)
+	}
+	if w.baseFile != "" {
+		return fmt.Sprintf(summaryUpdFile, name, w.baseFile)
+	}
+	return name
+}
+
+// updateChanges is Review's Changes row: what the update keeps and
+// changes of the device's tweaks.
+func (w *Wizard) updateChanges() string {
+	keeps, changes := w.tweakChanges()
+	var lines []string
+	if keeps != "" {
+		lines = append(lines, fmt.Sprintf(summaryKeeps, keeps))
+	}
+	if changes != "" {
+		lines = append(lines, fmt.Sprintf(summaryChanges, changes))
+	}
+	if len(lines) == 0 {
+		return summaryNothing
+	}
+	return strings.Join(lines, "\n")
+}
+
+// updateLines are the plan's lines under Review's rows on Update: its
+// size, the game files it removes, and when the plan says no update can
+// be made, the reason and the way to Fresh (D7).
 func (w *Wizard) updateLines(p *runner.Plan) []fyne.CanvasObject {
 	var items []fyne.CanvasObject
-	if b := w.changesBase(); b != nil {
-		items = append(items, para(fmt.Sprintf(summaryUpdates, verText(b.Version), b.ID)))
-	} else if w.baseFile != "" {
-		items = append(items, para(fmt.Sprintf(hasFileChosen, w.baseFile)))
-	}
-	keeps, changes := w.tweakChanges()
-	switch {
-	case keeps == "" && changes == "":
-		items = append(items, para(summaryNothing))
-	default:
-		if keeps != "" {
-			items = append(items, para(fmt.Sprintf(summaryKeeps, keeps)))
-		}
-		if changes != "" {
-			items = append(items, para(fmt.Sprintf(summaryChanges, changes)))
-		}
-	}
 	if p != nil && p.Output != nil {
 		o := p.Output
 		switch o.Kind {

@@ -165,7 +165,7 @@ func TestE2E(t *testing.T) {
 	w.setPath(model.PathUpdate)
 	e2eBase(t, w, keep.ID)
 	w.show(pChanges)
-	checkOf(t, w.pages[pChanges].obj, changesClear).SetChecked(true)
+	test.Tap(buttonOf(t, w.pages[pChanges].obj, changesClear))
 	w.show(pSummary)
 	clear := e2eBuild(t, w, "update-clear", keep.ID)
 	runs = append(runs, clear)
@@ -224,13 +224,13 @@ func e2eBase(t *testing.T, w *Wizard, id string) {
 	w.st.PatchFrom = ""
 	w.show(pBase)
 	// Rows of one version share a label (a rebuild of the same commits),
-	// so the radio is found by its row, the order fillBase made them in.
+	// so the card is found by its row, the order fillBase made them in.
 	for i, r := range w.baseRows() {
 		if r.base != nil && r.base.ID == id {
 			if !r.usable {
 				t.Fatalf("build %s cannot take the update: %s", id, r.detail)
 			}
-			w.baseRadios[i].SetSelected(r.label)
+			test.Tap(w.baseCards[i])
 			if w.st.PatchFrom != r.arg {
 				t.Fatalf("picked %q, base %q", r.arg, w.st.PatchFrom)
 			}

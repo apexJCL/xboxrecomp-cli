@@ -147,6 +147,9 @@ const (
 	pillWarn
 	pillBad
 	pillAccent
+	// pillNeutral is the boards' grey pill with the text's own ink: a
+	// fact (the device's tweak, a step's number), not a state.
+	pillNeutral
 )
 
 func (k pill) colors() (fill, ink fyne.ThemeColorName) {
@@ -161,6 +164,8 @@ func (k pill) colors() (fill, ink fyne.ThemeColorName) {
 		return theme.ColorNamePrimary, theme.ColorNameForegroundOnPrimary
 	case pillBusy:
 		return colorRunTint, theme.ColorNameForeground
+	case pillNeutral:
+		return theme.ColorNameButton, theme.ColorNameForeground
 	}
 	return theme.ColorNameButton, theme.ColorNamePlaceHolder
 }

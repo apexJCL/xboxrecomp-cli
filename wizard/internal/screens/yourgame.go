@@ -197,8 +197,11 @@ func (w *Wizard) dumpToolsReady() {
 func (w *Wizard) showReadyWhat(what string) {
 	if what != "" && what != w.readyWhat {
 		w.readyWhat = what
-		if w.cur == pDump {
+		switch w.cur {
+		case pDump:
 			w.fillDumpCard()
+		case pBase:
+			w.fillBase()
 		}
 	}
 }

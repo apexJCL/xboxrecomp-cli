@@ -46,7 +46,7 @@ const (
 	stepPlatforms = "Platforms"
 	stepOptions   = "Options"
 	stepReview    = "Review"
-	stepDevice    = "On the device"
+	stepDevice    = "Device"
 	stepChanges   = "Changes"
 )
 
@@ -293,7 +293,6 @@ const (
 	titleTarget = "Platforms"
 	targetIntro = "Which computers is the game for? This one is already ticked. Tick more to make an installer for each in one run: the shared work is done once. A build for another computer of yours is copied there and installed the same way."
 	// An update patches one platform's build.
-	targetIntroUpdate = "Which computer is the update for? An update is for one computer at a time: it changes that computer's build."
 	// A platform card's sub-line and status (D7).
 	targetHere      = "This computer"
 	targetCopy      = "Copy it over after the build"
@@ -491,14 +490,15 @@ const (
 	pathFreshSub   = "A complete installer"
 	pathUpdateSub  = "A small update for a build you have"
 
-	titleHas        = "What does the device have now?"
-	hasIntro        = "An update only works on the build it was made for. Pick the one %s has now."
+	titleHas        = "Which build is on the device?"
+	hasIntro        = "An update only works on the build it was made for."
+	hasWaiting      = "Waiting for %s to finish downloading; then the wizard lists the builds made here."
 	hasAsking       = "Looking for the builds made here…"
 	hasNoPlan       = "The builds made here could not be listed. Pick a file from the device, or make a Fresh build."
 	hasNone         = "No build for %s was made in this build folder yet. Pick a file from the device, or make a Fresh build."
-	hasInstalled    = "This computer's install: %s"
+	hasInstalled    = "This computer's install · %s"
 	hasBuild        = "%s, made %s"
-	hasFile         = "A file from the device…"
+	hasFile         = "Not listed? Pick a file from the device…"
 	hasFileChosen   = "From the device: %s"
 	hasFileWhere    = "The file is manifest.json, at %s on %s. Copy it here and pick it."
 	hasStatus       = "On the Steam Deck or Linux PC, run ./install.sh status in the game's folder: it shows the update ID."
@@ -519,8 +519,11 @@ const (
 	cannotSame      = "Nothing changed since that build."
 	cannotKeep      = "The device's tweaks cannot be made again the same here. Tick the box to make them new, or clear them."
 	cannotOther     = "An update cannot be made for that build."
-	titleChanges    = "Changes"
-	changesNow      = "On the device now: %s"
+	titleChanges    = "What should the update change?"
+	changesIntro    = "The new version's code always comes along. Tweaks are up to you."
+	changesNow      = "On the device now:"
+	changesShipped  = "Want the device back to how the game shipped?"
+	changesUnclear  = "Keep previous tweaks"
 	changesAsking   = "Checking what the update needs…"
 	changesClear    = "Clear previous tweaks"
 	changesDisc     = "The game files in the build folder are missing or changed: the next page asks for your game."
@@ -531,7 +534,12 @@ const (
 	summaryAsking   = "Checking what the build will make…"
 	summaryRebuild  = "Rebuild everything"
 	rebuildHint     = "Slower. Only for when a build misbehaves: your game files and the translated code stay."
-	summaryUpdates  = "Updates: %s (update ID %s)"
+	summaryUpdates  = "%s · %s, update ID %s"
+	summaryUpdFile  = "%s · from the device: %s"
+	reviewDevice    = "Device"
+	reviewChanges   = "Changes"
+	reviewYourGame  = "Your game"
+	reviewUpdate    = "Finished update"
 	summaryFresh    = "Makes: the full installer%s"
 	summaryFreshFor = "Makes: the full installer for %s%s"
 	summaryModData  = "Your game's data is modded (%s); its code is the one this port was made from."
@@ -547,6 +555,11 @@ const (
 	summaryRemove1  = "Removes 1 game file from that build."
 	doneWrongBuild  = "If the device has another version, the update refuses and changes nothing. Make a Fresh build then."
 	failedFresh     = "This update cannot be made for that build. A Fresh build makes the complete installer."
+	doneUpdateTitle = "The update is ready"
+	doneUpdateFor   = "For %s with update ID %s"
+	doneUpdateSize  = " · about %s"
+	doneUpdatePut   = "Put it on the device"
+	doneApplyHere   = "Apply on this computer"
 
 	// Another release or unknown game files: a Summary line, then the
 	// same question as modded code before the build.
@@ -607,4 +620,15 @@ var applyPatchText = map[string]string{
 	"windows": "Copy the folder to the Windows PC and double-click apply.exe in it: it updates the installed version.",
 	"macos":   "Open the .dmg and double-click apply.command: it updates the app in Applications.",
 	"steamos": "Copy the .tar to the Steam Deck or Linux PC, unpack it and run ./install.sh in a terminal: it updates the installed version.",
+}
+
+// updateSteps are the update Done page's numbered steps (docs/bundle.md),
+// in Markdown for the program's name in bold.
+var updateSteps = map[string][]string{
+	"windows": {"Copy the update folder to the Windows PC.",
+		"Double-click **apply.exe** in it. It updates the installed version."},
+	"macos": {"Copy the .dmg to the Mac.",
+		"Open it and double-click **apply.command**. It updates the app in Applications."},
+	"steamos": {"Copy the .tar to the Steam Deck or Linux PC and unpack it.",
+		"Run **./install.sh** in a terminal in its folder. It updates the installed version."},
 }

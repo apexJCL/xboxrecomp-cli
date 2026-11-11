@@ -24,8 +24,8 @@ The wizard has two paths, chosen on Welcome and kept for the next run:
   Platforms, Options and Review, between Welcome and Building and Done.
 - **Update build**: a small update for a device that already has a
   build made with the wizard (`package --patch-from`). Its steps are
-  Platforms, On the device, Changes, Your game only when the build
-  folder lacks the game files, and Review.
+  Device (which picks the platform too), Changes, Your game only when
+  the build folder lacks the game files, and Review.
 
 The window opens at 780 by 640 and lays the page out no narrower than
 720 (a smaller window scrolls). Every page shares one frame: at the top
@@ -129,10 +129,10 @@ thing needs you", or "Getting ready stopped".
    and SteamOS share one, macOS has its own), which would fail the same
    way, and lets the others run. A failure in a prerequisite, before the
    plan line (the toolkit fetch, a refused config or seed), in import,
-   setup or generate, or a `refused: disk` stops the rest. On
-   an update it is one choice: a patch is from one platform's bundle.
+   setup or generate, or a `refused: disk` stops the rest.
    The ticked platforms are saved as `targets` (a list; a single string
-   reads as one).
+   reads as one). Update has no Platforms page: Device picks its one
+   platform.
 5. **Options**: one card, a row per option, and "Reset to recommended"
    beside the intro, which puts every option back to its default. One
    control per `[[wizard.option]]`: a checkbox for a
@@ -172,15 +172,26 @@ thing needs you", or "Getting ready stopped".
    a note under the HUD option says so. Summary and Build name the preset
    and the config's sha256 ("the game's defaults" with no config), and
    the build's checklist shows the textures stage with its estimate.
-   *What does the device have now?* (Update only) lists, from
+   *Device* (Update only, "Which build is on the device?") opens with a
+   segmented switch of the platforms: the chosen one filled in the
+   primary, and, once getting ready's report is in, the ones this
+   computer cannot build disabled and the choice moved to one it can.
+   Getting ready's notice ("One thing first" or "Getting ready stopped",
+   with its buttons) sits under it. While getting ready runs, the page
+   says what it waits for ("Waiting for the build tools to finish
+   downloading; …") with the download's bar, and Next waits; its end
+   asks the builds. A switch drops the build chosen and asks again
+   (while getting ready runs it only drops it: the end asks), and a list for an earlier platform that comes late is dropped. The page
+   lists, from
    `package T --full --plan --json`, this computer's install when the
    target is the host's own platform (the plan's `output.installed`,
    with its folder as the `--patch-from`), the bundles this folder made
    for the target (version and date; the `--patch-from` is the record's
-   sha256 prefix), and "A file from the device…", a `manifest.json`
-   picked with the system's file dialog (where each platform keeps it
-   is said under it; on SteamOS `./install.sh status` shows the update
-   ID too). Each row shows its update ID (the first 8 hex of the
+   sha256 prefix), each a radio card, and "Not listed? Pick a file from
+   the device…", a card that opens the system's file dialog for a
+   `manifest.json` (where each platform keeps it is its sub-line; a
+   picked file becomes its title; on SteamOS `./install.sh status`
+   shows the update ID too). Each card shows its update ID (the first 8 hex of the
    manifest's sha256, which the appliers print), its tweaks ("Sharper
    HUD, 4x" or "no tweaks") and the update's size. A build that cannot
    take the update is shown disabled with the plan's reason in plain
@@ -189,19 +200,27 @@ thing needs you", or "Getting ready stopped".
    files, the update would remove game files). A build that is this
    version already stays pickable: its update can still change a tweak,
    and the Summary's plan says when nothing changed. The host's own
-   install, or the one bundle made here, is chosen for the player. With nothing listed,
+   install, or the one bundle made here, is chosen for the player.
    "Make a Fresh build instead" goes to the Fresh path, keeping the
-   target and the folders.
+   target and the folders: a quiet link under the cards, or the
+   moving-on button when nothing is listed once getting ready ended.
 
-   *Changes* (Update only) shows what the chosen build has, and the
+   *Changes* (Update only, "What should the update change?") shows what
+   the chosen build has as pills ("On the device now:", its version and
+   its tweak or "no tweaks"), and in one card the
    options that are tweaks (`--hud-pack`, `--texture-preset`): ticked,
    or a preset chosen, makes a new one; unticked or off keeps the
    build's (`--keep-hud-pack`, `--keep-texture-pack`) or leaves none.
-   "Clear previous tweaks", shown only when the build has one, passes
-   the clear flag of the build's pack (`--clear-hud-pack`,
+   Under a rule in the card, "Want the device back to how the game
+   shipped?" with a quiet "Clear previous tweaks" button (shown only
+   when the build has one; it reads "Keep previous tweaks" while on),
+   which passes the clear flag of the build's pack (`--clear-hud-pack`,
    `--clear-texture-pack`) and unticks the others. The page asks the plan
    without the disc on every change: its `import.needed` decides
-   whether the Dump page follows (a failed ask asks for the disc). A
+   whether Your game follows (a failed ask asks for the disc), and an
+   answer a later ask overtook is dropped. The status is a line: a
+   green one when the game is not needed, an amber one when the next
+   page asks for it. A
    picked file's tweaks come from that plan's `output.base`, and the
    plan is asked again with the flags they call for. The page names the
    device's `config.toml`, which an update never changes; on the host's
@@ -224,7 +243,11 @@ thing needs you", or "Getting ready stopped".
    so the sum can be low, and each run's own disk check still refuses
    before it writes. On Update the build it updates (version
    and update ID), what it keeps and changes, the update's size, and how many game
-   files it removes when it removes any. When the plan's output is `none` (the update cannot be made), the
+   files it removes when it removes any: the list's rows on Update are
+   Device (platform, version and update ID, or the file), Changes
+   (Keeps / Changes), Your game only when the update needs it, and
+   Finished update (the output folder), each with its Change, and the
+   size and removals sit under the list. When the plan's output is `none` (the update cannot be made), the
    Summary says why, Build waits, and "Make a Fresh build instead" is
    offered. "Rebuild everything" passes `--clean` and asks the plan
    again. Under "Technical details", the wizard, release, CLI and
@@ -261,10 +284,15 @@ thing needs you", or "Getting ready stopped".
    build is ready.", the bundle, "Open the folder", and its install step
    ("Install now" on the host's own target: the Windows setup program,
    the `.dmg`, or `install.sh` in a terminal). An update (a bundle named
-   `-patch-from-`) gets its own step: `apply.exe` in the folder on
-   Windows, `apply.command` in the `.dmg` on a Mac, `./install.sh` in the
-   unpacked folder on SteamOS ([bundle.md](bundle.md)), and a line that
-   the update refuses another build and changes nothing. Under it, the
+   `-patch-from-`) gets its own page, "The update is ready": a green
+   check with the device, the update ID and the size from Review's plan,
+   then a "Put it on the device" card of numbered steps per platform
+   (copy the folder and double-click `apply.exe` on Windows; copy the
+   `.dmg` and double-click `apply.command` in it on a Mac; unpack the
+   `.tar` and run `./install.sh` on SteamOS; [bundle.md](bundle.md)),
+   the bundle, "Apply on this computer" when the update is for this
+   computer's own install, and "Open the folder", and a line that the update refuses another build
+   and changes nothing. Under it, the
    build folder's size and "Free space", which asks first and then runs
    `clean --bundles --build`: the compiled program and the kept bundles
    go, the game files, the translated code and the output folder stay,

@@ -207,7 +207,6 @@ type Wizard struct {
 
 	// target, options, summary
 	targetBox    *fyne.Container
-	targetRadios map[string]*choiceCard // Update: one platform
 	targetChecks map[string]*choiceCard // Fresh: any of them
 	optionsNote  *quietText
 	optionsSync  []func()
@@ -267,7 +266,9 @@ type Wizard struct {
 	basePlan     *runner.Plan
 	baseAsked    bool
 	baseRun      int
-	baseRadios   []*widget.RadioGroup
+	baseCards    []*choiceCard // in the rows' order, the file's last
+	baseBar      *thinBar      // getting ready's progress, as dumpBar
+	platformSeg  *segmented
 	baseFile     string
 	baseTarget   string
 	changesBox   *fyne.Container
@@ -1015,12 +1016,17 @@ func (w *Wizard) runChecks() {
 	w.checksLog.Clear()
 	w.checksBar.SetValue(0)
 	w.dumpBar.SetValue(0)
+	w.baseBar.SetValue(0)
 	w.setRows(checkRows(w.opt.Cfg, nil, nil, nil, false))
 	w.showChip()
 	w.fillDumpCard()
-	// Platforms' notice (Check again) goes while the run is under way.
-	if w.cur == pTarget {
+	// Platforms' and Device's notice (Check again) goes while the run is
+	// under way.
+	switch w.cur {
+	case pTarget:
 		w.fillTargets()
+	case pBase:
+		w.fillBase()
 	}
 	w.refreshNav()
 	w.readyGo(func() {
@@ -1044,6 +1050,7 @@ func (w *Wizard) runChecks() {
 				v := float64(done) / float64(total+1)
 				w.checksBar.SetValue(v)
 				w.dumpBar.SetValue(v)
+				w.baseBar.SetValue(v)
 			})
 		}
 		env, d, err := w.getReady(root, log, step)
@@ -1071,8 +1078,12 @@ func (w *Wizard) runChecks() {
 			w.showChecks(err)
 			w.showChip()
 			w.dumpToolsReady()
-			if w.cur == pTarget {
+			switch w.cur {
+			case pTarget:
 				w.fillTargets()
+			case pBase:
+				// The builds come from the CLI just fetched (the p2 D3).
+				w.enterBase()
 			}
 			w.refreshNav()
 		})
@@ -1660,6 +1671,18 @@ func (w *Wizard) fillSummary() {
 		{reviewFor, targetNames(w.st.Builds()), w.changeTo(pTarget)},
 		{reviewSettings, settings, w.changeTo(pOptions)},
 		{reviewFinished, w.out, w.pickOut},
+	}
+	if w.st.Update() {
+		// The update's own rows (the p2 D6): the game only when the build
+		// folder lacks its files, as the path passes it then.
+		rows = []defRow{
+			{reviewDevice, w.updateDevice(), w.changeTo(pBase)},
+			{reviewChanges, w.updateChanges(), w.changeTo(pChanges)},
+		}
+		if w.st.NeedDisc {
+			rows = append(rows, defRow{reviewYourGame, game, w.changeTo(pDump)})
+		}
+		rows = append(rows, defRow{reviewUpdate, w.out, w.pickOut})
 	}
 	var data []fyne.CanvasObject
 	if ts := w.st.Builds(); len(ts) > 1 {
@@ -2253,6 +2276,12 @@ func (w *Wizard) fillDone() {
 		}
 	}
 	for _, r := range made {
+		if w.st.Update() && isPatch(r.Bundle) && len(results) == 1 {
+			// The update board (the p2 D7): one device, one update.
+			w.pages[pDone].title = doneUpdateTitle
+			items = append(items, w.updateDone(r.Target, r.Bundle)...)
+			continue
+		}
 		head := doneReady
 		if len(results) > 1 {
 			head = fmt.Sprintf(doneReadyFor, platformName[r.Target])
@@ -2346,6 +2375,53 @@ func (w *Wizard) fillDone() {
 	if w.cur == pDone {
 		w.title.SetText(w.pages[pDone].title)
 	}
+}
+
+// updateDone is the Done page of an update made: the device and the
+// update ID, the steps that put it on the device, Apply on this computer
+// for this computer's own platform, and the line that another version
+// refuses it.
+func (w *Wizard) updateDone(target, bundle string) []fyne.CanvasObject {
+	id := ""
+	if b := w.changesBase(); b != nil {
+		id = b.ID
+	}
+	var size int64
+	if p := w.plan; p != nil && p.Output != nil {
+		if p.Output.Base != nil && p.Output.Base.ID != "" {
+			id = p.Output.Base.ID
+		}
+		size = p.Output.PatchSize
+	}
+	sub := fmt.Sprintf(doneUpdateFor, targetDevice[target], id)
+	if size > 0 {
+		sub += fmt.Sprintf(doneUpdateSize, sizeText(size))
+	}
+	ok := widget.NewIcon(theme.NewSuccessThemedResource(theme.ConfirmIcon()))
+	top := container.NewBorder(nil, nil, container.NewGridWrap(fyne.NewSquareSize(44), ok), nil,
+		container.NewVBox(layout.NewSpacer(), para(sub), layout.NewSpacer()))
+	steps := []fyne.CanvasObject{heading(doneUpdatePut, sizeCardTitle)}
+	for i, s := range updateSteps[target] {
+		text := widget.NewRichTextFromMarkdown(s)
+		text.Wrapping = fyne.TextWrapWord
+		steps = append(steps, container.NewBorder(nil, nil,
+			container.NewVBox(layout.NewSpacer(), badge(pillNeutral, fmt.Sprint(i+1)), layout.NewSpacer()), nil, text))
+	}
+	steps = append(steps, mono(bundle))
+	var row []fyne.CanvasObject
+	// Another computer's build, even of this platform, refuses it.
+	if target == hostinfo.NativeTarget() && w.baseIsInstall() {
+		_, apply := primaryButton(doneApplyHere, theme.DownloadIcon(), func() { w.installNow(target, bundle) })
+		row = append(row, apply)
+	}
+	row = append(row, widget.NewButtonWithIcon(openBundleFolder, theme.FolderOpenIcon(),
+		func() { w.openPath(filepath.Dir(bundle)) }))
+	steps = append(steps, container.NewHBox(row...))
+	items := []fyne.CanvasObject{top, card(steps...), stateLine(stateLater, doneWrongBuild)}
+	if note := w.overrideNote(w.plan); note != "" {
+		items = append(items, stateLine(stateWarn, note))
+	}
+	return append(items, hintText(fmt.Sprintf(doneData, w.opt.Cfg.Data[target])))
 }
 
 // platformEnd is one platform's line on the Done page.
