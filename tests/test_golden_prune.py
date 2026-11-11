@@ -14,6 +14,7 @@ import shutil
 import subprocess
 import sys
 
+import pytest
 from test_golden import H, W, flat, make_golden, metal_log, ref_png, setup_run, with_rect, write_bmp
 
 from xboxrecomp_cli import golden as G
@@ -249,13 +250,14 @@ def test_golden_ship_seeds(tmp_path, monkeypatch):
     from types import SimpleNamespace
 
     (tmp_path / "fx" / "hdd" / "UDATA").mkdir(parents=True)
-    calls = []
+    calls, env = [], {}
     monkeypatch.setattr(bg, "rsync", lambda *a: calls.append(a) or 0)
     cfg = SimpleNamespace(
         game=SimpleNamespace(root=str(tmp_path), game_files=str(tmp_path / "game_files")),
         base="~/g-bench/skates",
         host="deck",
         windows=False,
+        get=lambda k, d="": env.get(k, d),
     )
     b = SimpleNamespace(cfg=cfg, step=lambda m: None)
     rows = [
@@ -274,9 +276,17 @@ def test_golden_ship_seeds(tmp_path, monkeypatch):
         str(tmp_path / "fx" / "hdd") + "/",
         "deck:" + dst + "/",
     )
-    assert "--rsync-path=mkdir -p ~/g-bench/skates/golden-seeds/fx && rsync" in calls[0]
+    # The rsync server takes the run lock for the transfer: no locked run
+    # copies the seed while it changes, and two controllers never mix.
+    locked = "--rsync-path=mkdir -p ~/g-bench/skates/golden-seeds/fx && %srsync" % bg.LOCKED_RSYNC
+    assert locked in calls[0]
     # The fixture is read-only; the host's copy must stay deletable.
     assert "--chmod=Du+w,Fu+w" in calls[0]
+    # BENCH_LOCK_HELD=1: the caller holds it, so the rsync must not wait on it.
+    env["BENCH_LOCK_HELD"] = "1"
+    bg.ship_seeds(b, rows[:1])
+    assert "--rsync-path=mkdir -p ~/g-bench/skates/golden-seeds/fx && rsync" in calls[1]
+    del env["BENCH_LOCK_HELD"], calls[1:]
     # A seed that is missing or not a safe path is refused before any rsync:
     # with --delete, "" or ".." would empty the base or what is above it.
     (tmp_path / "game_files" / "UDATA").mkdir(parents=True)
@@ -297,13 +307,14 @@ def test_golden_ship_pad_scripts(tmp_path, monkeypatch):
 
     (tmp_path / "fx").mkdir()
     (tmp_path / "fx" / "route.pad").write_text("f10:a\n")
-    calls = []
+    calls, env = [], {}
     monkeypatch.setattr(bg, "rsync", lambda *a: calls.append(a) or 0)
     cfg = SimpleNamespace(
         game=SimpleNamespace(root=str(tmp_path), game_files=str(tmp_path / "game_files")),
         base="~/g-bench/skates",
         host="deck",
         windows=False,
+        get=lambda k, d="": env.get(k, d),
     )
     b = SimpleNamespace(cfg=cfg, step=lambda m: None)
     rows = [
@@ -321,7 +332,10 @@ def test_golden_ship_pad_scripts(tmp_path, monkeypatch):
         "e\t60\t0\tRECOMP_DEBUG=fb_dump_at=60,pad_script=@seed:%s,pad_record=r.pad" % dst,
     ]
     assert len(calls) == 1 and calls[0][-2:] == (str(tmp_path / "fx" / "route.pad"), "deck:" + dst)
-    assert "--rsync-path=mkdir -p ~/g-bench/skates/golden-seeds/fx && rsync" in calls[0]
+    # The rsync server takes the run lock for the transfer: no locked run
+    # copies the seed while it changes, and two controllers never mix.
+    locked = "--rsync-path=mkdir -p ~/g-bench/skates/golden-seeds/fx && %srsync" % bg.LOCKED_RSYNC
+    assert locked in calls[0]
     for pad in ("fx/gone.pad", "../x.pad", "fx"):
         try:
             bg.ship_seeds(b, ["d\t1\t0\tRECOMP_PAD_SCRIPT=@" + pad])
@@ -341,14 +355,24 @@ def test_golden_ship_seeds_to_a_windows_host(tmp_path, monkeypatch):
     (tmp_path / "fx" / "hdd" / "UDATA").mkdir(parents=True)
     (tmp_path / "fx" / "route.pad").write_text("f10:a\n")
     monkeypatch.setattr(bg, "rsync", lambda *a: 1 / 0)
-    sent = []
+    sent, env = [], {}
     rc = [0]
-    host = SimpleNamespace(send_seed=lambda src, dst: sent.append((src, dst)) or rc[0])
+
+    @contextlib.contextmanager
+    def held_lock(what):
+        sent.append(("lock", what))
+        yield
+        sent.append(("unlock", what))
+
+    host = SimpleNamespace(
+        send_seed=lambda src, dst: sent.append((src, dst)) or rc[0], held_lock=held_lock
+    )
     cfg = SimpleNamespace(
         game=SimpleNamespace(root=str(tmp_path), game_files=str(tmp_path / "game_files")),
         base="D:/xbr/g/skates",
         host="pc",
         windows=True,
+        get=lambda k, d="": env.get(k, d),
     )
     b = SimpleNamespace(cfg=cfg, step=lambda m: None, host=host)
     rows = [
@@ -361,10 +385,23 @@ def test_golden_ship_seeds_to_a_windows_host(tmp_path, monkeypatch):
         "a\t60\t0\tRECOMP_HDD_DIR=@seed:%shdd RECOMP_PAD_SCRIPT=@seed:%sroute.pad" % (d, d),
         "b\t60\t0\tRECOMP_HDD_DIR=@seed:%shdd RECOMP_DEBUG=pad_script=@seed:%sroute.pad" % (d, d),
     ]
+    # Every send under one hold of the host's bench lock.
     assert sent == [
+        ("lock", "golden-seeds"),
         (str(tmp_path / "fx" / "hdd"), d + "hdd"),
         (str(tmp_path / "fx" / "route.pad"), d + "route.pad"),
+        ("unlock", "golden-seeds"),
     ]
+    # No seed, no lock; and none when the caller holds it (BENCH_LOCK_HELD=1).
+    del sent[:]
+    assert bg.ship_seeds(b, ["c\t1\t0\tRECOMP_TRACE=flip"]) == ["c\t1\t0\tRECOMP_TRACE=flip"]
+    env["BENCH_LOCK_HELD"] = "1"
+    bg.ship_seeds(b, rows[:1])
+    assert [x[0] for x in sent] == [
+        str(tmp_path / "fx" / "hdd"),
+        str(tmp_path / "fx" / "route.pad"),
+    ]
+    del env["BENCH_LOCK_HELD"]
     rc[0] = 1
     for row in ("c\t1\t0\tRECOMP_HDD_DIR=@seed:fx/hdd", "c\t1\t0\tRECOMP_PAD_SCRIPT=@fx/route.pad"):
         try:
@@ -373,6 +410,36 @@ def test_golden_ship_seeds_to_a_windows_host(tmp_path, monkeypatch):
             assert "shipping the" in str(e)
         else:
             raise AssertionError("a failed send was not refused: %r" % row)
+
+
+@pytest.mark.parametrize(
+    "free,rc,says", [(True, 0, ""), (False, 0, "waiting"), (False, 75, "FAIL")]
+)
+def test_locked_rsync_takes_the_run_lock(tmp_path, free, rc, says):
+    # The prefix as the host's shell runs it before rsync: a free lock is
+    # taken at once; a held one is waited for (said on stderr), and an hour
+    # of waiting ends it with 75 before rsync starts.
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    (bindir / "flock").write_text(
+        '#!/bin/bash\necho "$*" >> "$HOME/flock.log"\n'
+        '[ "$1" = -n ] && exit %d\nexit %d\n' % (0 if free else 1, 1 if rc else 0)
+    )
+    (bindir / "flock").chmod(0o755)
+    (bindir / "rsync").write_text('#!/bin/bash\necho "rsync $*"\n')
+    (bindir / "rsync").chmod(0o755)
+    r = subprocess.run(
+        ["bash", "-c", bg.LOCKED_RSYNC + "rsync --server x"],
+        capture_output=True,
+        text=True,
+        env={"PATH": "%s:/usr/bin:/bin" % bindir, "HOME": str(tmp_path)},
+    )
+    assert r.returncode == rc, r.stderr
+    assert (r.stdout == "rsync --server x\n") == (rc == 0)
+    assert (says in r.stderr) if says else r.stderr == ""
+    log = (tmp_path / "flock.log").read_text().splitlines()
+    assert log == (["-n 9"] if free else ["-n 9", "-w 3600 9"])
+    assert (tmp_path / ".recomp-run.lock").exists()
 
 
 def pad_block():

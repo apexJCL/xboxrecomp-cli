@@ -22,11 +22,21 @@ BENCH_PKG = pathlib.Path(bench_pkg.__file__).parent
 
 # ssh: the script check answers FAKE_SCRIPTS_RC (3: not there yet), ship.ps1
 # lists FAKE_NEED, Get-FileHash answers FAKE_EXE_SHA, run_game.ps1 exits
-# FAKE_RUN_RC, a seed's placing step (Move-Item) exits FAKE_SEED_PLACE_RC.
+# FAKE_RUN_RC, a seed's placing step (Move-Item) exits FAKE_SEED_PLACE_RC;
+# hold_lock.ps1 exits FAKE_HOLD_RC, or says it holds the lock and keeps it
+# (FAKE_REC/held) until its stdin ends (kept as FAKE_REC/hold-stdin), with
+# FAKE_HOLD_STUCK past that, or exits FAKE_HOLD_LAPSE mid-hold.
 FAKE_SSH = r"""#!/bin/bash
 n=$(cat "$FAKE_REC/n" 2>/dev/null || echo 0); echo $((n + 1)) > "$FAKE_REC/n"
 printf '%s\0' "$@" > "$FAKE_REC/$(printf %04d "$n")-ssh.argv"
 case "$*" in
+    *hold_lock.ps1*)
+        [ -n "${FAKE_HOLD_RC:-}" ] && { echo "bench: FAIL held"; exit "$FAKE_HOLD_RC"; }
+        echo "bench: waiting"; echo "@xbr-status locked"; : > "$FAKE_REC/held"
+        [ -n "${FAKE_HOLD_LAPSE:-}" ] && { sleep 0.1; echo "bench: lapsed"; exit "$FAKE_HOLD_LAPSE"; }
+        cat > "$FAKE_REC/hold-stdin"
+        [ -n "${FAKE_HOLD_STUCK:-}" ] && { echo "bench: stuck"; exec sleep 60; }
+        rm "$FAKE_REC/held"; echo "bench: released"; exit 0 ;;
     *Move-Item*) exit "${FAKE_SEED_PLACE_RC:-0}" ;;
     *Test-Path*) exit "${FAKE_SCRIPTS_RC:-3}" ;;
     *ship.ps1*) printf '%b' "${FAKE_NEED:-}" ;;
@@ -272,6 +282,7 @@ def test_build_ships_by_scp(win, monkeypatch, capsys):
     assert cs[1][1][-1] == "fakehost:%s/" % d and cs[2][1][-2].endswith("digest.txt")
     assert sorted(os.path.basename(a) for a in cs[1][1] if a.endswith(".ps1")) == [
         "build.ps1",
+        "hold_lock.ps1",
         "launch.ps1",
         "prune_frames.ps1",
         "run_game.ps1",
@@ -585,7 +596,8 @@ def test_send_seed_by_scp(win, tmp_path, monkeypatch):
     # A stale part is cleared, and one that will not go stops the send.
     assert "$t = '%s.part'" % dst in check[-1]
     assert "Remove-Item -Recurse -Force -LiteralPath $t }; " in check[-1]
-    assert "if (Test-Path -LiteralPath $t) { exit 4 }" in check[-1]
+    # Exit 4 says why on the host's stdout, which the controller shows.
+    assert "{ Write-Host ('golden: cannot remove ' + $t); exit 4 }" in check[-1]
     assert "New-Item -ItemType Directory -Force -Path '%s.part'" % dst in check[-1]
     assert "-r" in scp and scp[-1] == "pc:%s.part/" % dst
     assert scp[-3:-1] == [str(seed / "SOURCE.txt"), str(seed / "UDATA")]
@@ -598,7 +610,7 @@ def test_send_seed_by_scp(win, tmp_path, monkeypatch):
     place = mark[-1]
     assert (
         place.index("Remove-Item -Recurse -Force -LiteralPath $d")
-        < place.index("if (Test-Path -LiteralPath $d) { exit 4 }")
+        < place.index("{ Write-Host ('golden: cannot remove ' + $d); exit 4 }")
         < place.index("Move-Item -LiteralPath $t -Destination $d")
         < place.index("Set-Content")
     )
@@ -642,14 +654,19 @@ def test_send_seed_failures(win, tmp_path, monkeypatch):
         assert h.send_seed(str(seed), dst) == rc
         assert steps() == ["ssh"]
     monkeypatch.setenv("FAKE_SCRIPTS_RC", "3")
-    # scp.
+    # scp: what arrived of the part is removed at once (the seed lock is
+    # held, so no other send owns it).
     monkeypatch.setenv("FAKE_SCP_RC", "1")
     assert h.send_seed(str(seed), dst) == 1
-    assert steps() == ["ssh", "scp"]
+    cs = calls(win)
+    assert [c[0] for c in cs] == ["ssh", "scp", "ssh"]
+    assert "$t = '%s.part'; if (Test-Path -LiteralPath $t) { Remove-Item" % dst in cs[2][1][-1]
     pad = tmp_path / "a.pad"
     pad.write_text("f10:a\n")
     assert h.send_seed(str(pad), dst + ".pad") == 1
-    assert steps() == ["ssh", "scp"]
+    cs = calls(win)
+    assert [c[0] for c in cs] == ["ssh", "scp", "ssh"]
+    assert "$t = '%s.pad.part'" % dst in cs[2][1][-1]
     monkeypatch.delenv("FAKE_SCP_RC")
     # Placing: the old dst will not go (4), or the move or the marker
     # write throws (1).
@@ -657,6 +674,179 @@ def test_send_seed_failures(win, tmp_path, monkeypatch):
         monkeypatch.setenv("FAKE_SEED_PLACE_RC", str(rc))
         assert h.send_seed(str(seed), dst) == rc
         assert steps() == ["ssh", "scp", "ssh"]
+
+
+def lock_host(win):
+    from types import SimpleNamespace
+
+    from xboxrecomp_cli.bench.hosts import WindowsHost
+
+    class Cfg(dict):
+        pass
+
+    cfg = Cfg(BENCH_LOCK="D:/xbr/.bench-lock")
+    cfg.game = SimpleNamespace(slug="blinx2")
+    return WindowsHost(SimpleNamespace(cfg=cfg, say=lambda m: None), target="pc", base="D:/b")
+
+
+def test_held_lock_holds_until_the_block_ends(win, capsys):
+    # hold_lock.ps1 over one ssh session: the block runs once it says it
+    # has the lock, and the lock goes when its stdin closes after it.
+    h = lock_host(win)
+    held = os.path.join(win["rec"], "held")
+    with h.held_lock("golden-seeds"):
+        assert os.path.exists(held)
+    assert not os.path.exists(held)
+    cs = calls(win)
+    params = [c[2] for c in cs if c[0] == "scp" and c[2]]
+    assert params[-1]["lock"] == "D:/xbr/.bench-lock"
+    assert params[-1]["owner"].startswith("bench blinx2 golden-seeds ")
+    assert params[-1]["max_s"] == 1800 and params[-1]["lease_s"] == 60
+    # A block shorter than a beat sends only the release.
+    with open(os.path.join(win["rec"], "hold-stdin"), "rb") as f:
+        assert f.read() == b"x"
+    assert "hold_lock.ps1" in cs[-1][1][-1]
+    # Its other lines are shown; the status line is not.
+    out = capsys.readouterr().out
+    assert "bench: waiting" in out and "bench: released" in out and "@xbr-status" not in out
+    # A failing block still lets the lock go.
+    with pytest.raises(RuntimeError):
+        with h.held_lock("golden-seeds"):
+            raise RuntimeError("x")
+    assert not os.path.exists(held)
+
+
+def test_held_lock_renews_its_lease(win, monkeypatch):
+    # The hold is renewed with a '.' each beat and released with an 'x'
+    # (a half-open session never shows hold_lock.ps1 its stdin's end).
+    import time
+
+    from xboxrecomp_cli.bench import hosts
+
+    monkeypatch.setattr(hosts, "HOLD_BEAT_S", 0.05)
+    with lock_host(win).held_lock("golden-seeds"):
+        time.sleep(0.4)
+    with open(os.path.join(win["rec"], "hold-stdin"), "rb") as f:
+        sent = f.read()
+    assert sent.endswith(b"x") and set(sent[:-1]) == {ord(".")} and len(sent) >= 3
+
+
+@pytest.mark.parametrize("rc", [78, 0])
+def test_held_lock_reports_a_lock_let_go_mid_block(win, monkeypatch, capsys, rc):
+    # The holder gone before the 'x' (78: its lease or max_s ran out; 0:
+    # its stdin ended, the session dropped): the block ran partly
+    # unlocked, so the hold fails once the block is done, and the lapse
+    # is shown as it happens. The beats stop on the dead session quietly.
+    import time
+
+    from xboxrecomp_cli.bench import hosts
+    from xboxrecomp_cli.bench.remote import BenchError
+
+    monkeypatch.setenv("FAKE_HOLD_LAPSE", str(rc))
+    monkeypatch.setattr(hosts, "HOLD_BEAT_S", 0.05)
+    ran = []
+    with pytest.raises(
+        BenchError, match="let D:/xbr/.bench-lock go during the block \\(exit %d" % rc
+    ):
+        with lock_host(win).held_lock("golden-seeds"):
+            time.sleep(0.5)
+            ran.append(capsys.readouterr().out)
+    assert len(ran) == 1 and "bench: lapsed" in ran[0]
+
+
+def test_held_lock_lets_go_when_the_block_fails(win, monkeypatch):
+    # An error in the block stops the beats, still sends the 'x', and is
+    # the error raised.
+    import time
+
+    from xboxrecomp_cli.bench import hosts
+
+    monkeypatch.setattr(hosts, "HOLD_BEAT_S", 0.05)
+    with pytest.raises(RuntimeError, match="boom"):
+        with lock_host(win).held_lock("golden-seeds"):
+            time.sleep(0.3)
+            raise RuntimeError("boom")
+    assert not os.path.exists(os.path.join(win["rec"], "held"))
+    with open(os.path.join(win["rec"], "hold-stdin"), "rb") as f:
+        sent = f.read()
+    assert sent.endswith(b"x") and set(sent[:-1]) == {ord(".")} and len(sent) >= 3
+
+
+def test_held_lock_drops_a_holder_that_stays(win, monkeypatch, capsys):
+    # A holder that never sees its stdin end (a half-open session) does
+    # not hang the controller: the session goes HOLD_RELEASE_S after.
+    import time
+
+    from xboxrecomp_cli.bench import hosts
+
+    monkeypatch.setenv("FAKE_HOLD_STUCK", "1")
+    monkeypatch.setattr(hosts, "HOLD_RELEASE_S", 1)
+    h = lock_host(win)
+    t0 = time.monotonic()
+    with h.held_lock("golden-seeds", max_s=90):
+        pass
+    assert time.monotonic() - t0 < 30
+    params = [c[2] for c in calls(win) if c[0] == "scp" and c[2]]
+    assert params[-1]["max_s"] == 90
+    out = capsys.readouterr().out
+    assert "did not give D:/xbr/.bench-lock up 1s after the end" in out
+    assert "bench: stuck" in out
+
+
+@pytest.mark.parametrize(
+    "rc,says",
+    [(75, "was held for an hour"), (77, "access denied"), (79, "not a pipe"), (1, "exit 1")],
+)
+def test_held_lock_fails_without_the_lock(win, monkeypatch, capsys, rc, says):
+    from xboxrecomp_cli.bench.remote import BenchError
+
+    monkeypatch.setenv("FAKE_HOLD_RC", str(rc))
+    ran = []
+    with pytest.raises(BenchError, match=says):
+        with lock_host(win).held_lock("golden-seeds"):
+            ran.append(1)
+    assert ran == [] and "bench: FAIL held" in capsys.readouterr().out
+
+
+def test_hold_lock_ps1_takes_the_lock_as_run_game():
+    # Same lock text, takeover and exits as run_game.ps1: a holder of
+    # either kind is seen, waited for and taken over by the other.
+    hold = (BENCH_PKG / "host" / "windows" / "hold_lock.ps1").read_text(encoding="utf-8")
+    run = (BENCH_PKG / "host" / "windows" / "run_game.ps1").read_text(encoding="utf-8")
+    for line in (
+        "function Test-StaleLock([string]$text) {",
+        "    if ($text -notmatch '^bench .* pid=(\\d+) start=(\\d+)\\s*$') { return $false }",
+        "[IO.FileMode]::CreateNew",
+        "exit 75",
+        "exit 77",
+    ):
+        assert line in hold and line in run, line
+    assert '$mine = "$($p.owner) pid=$PID start=' in hold
+    rest = hold[hold.index("Write-Output '@xbr-status locked'") :]
+    # A lease: an 'x' or stdin's end releases it, and so do lease_s with
+    # no byte and max_s in all. Polled with PeekNamedPipe, never a
+    # blocking read: under Windows OpenSSH one misses what comes after it.
+    assert "$maxS = if ($p.max_s) { [int]$p.max_s } else { 1800 }" in hold
+    assert "$leaseS = if ($p.lease_s) { [int]$p.lease_s } else { 60 }" in hold
+    take = hold.index("[IO.FileMode]::CreateNew")
+    assert hold.index("Add-Type -Namespace XbrHold") < take
+    # A stdin it cannot poll fails before the lock (79); a controller gone
+    # ends the wait for it.
+    assert hold.index("exit 79") < take
+    wait = hold[take : hold.index("Write-Output '@xbr-status locked'")]
+    assert "if ((Get-StdinAvail) -lt 0) {" in wait
+    assert "$avail = Get-StdinAvail" in rest
+    assert "$stdin.Read($buf, 0, [Math]::Min($buf.Length, $avail))" in rest
+    # A Stopwatch times the lease (local time jumps at DST), and a lapse
+    # exits 78 after the finally, which removes only this holder's text.
+    assert "[Diagnostics.Stopwatch]::StartNew()" in rest and "(Get-Date)" not in rest
+    assert rest.count("$lapsed = $true") == 3 and "if ($peekErr -ne 109) {" in rest
+    assert rest.index("} finally {") < rest.index("if ($lapsed) { exit 78 }")
+    assert "$n -eq 0 -or [Text.Encoding]::ASCII.GetString($buf, 0, $n).Contains('x')" in rest
+    assert "if ($now - $leaseLast -ge $leaseS) {" in rest
+    assert "if ($now -ge $maxS) {" in rest
+    assert "[Console]::In." not in hold and ".ReadAsync(" not in hold
+    assert "-eq $mine) {\n        Remove-Item -LiteralPath $p.lock" in rest
 
 
 def test_run_game_ps1_copies_the_hdd_seed():

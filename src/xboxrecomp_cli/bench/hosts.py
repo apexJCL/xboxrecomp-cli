@@ -9,6 +9,7 @@ ship.py are untouched; they call here only when cfg.windows.
 Paths here are drive paths with / (config.windows_paths): scp takes
 D:/x, sftp names the same file /D:/x, and the game is handed D:\\x."""
 
+import contextlib
 import hashlib
 import json
 import os
@@ -18,6 +19,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 
 from . import ship as ship_mod
@@ -25,7 +27,14 @@ from .config import LOCK_DENIED_RC
 from .remote import KEEPALIVE, BenchError, env_split, ssh_bin
 
 WIN_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "host", "windows")
-SCRIPTS = ("build.ps1", "launch.ps1", "prune_frames.ps1", "run_game.ps1", "ship.ps1")
+SCRIPTS = (
+    "build.ps1",
+    "hold_lock.ps1",
+    "launch.ps1",
+    "prune_frames.ps1",
+    "run_game.ps1",
+    "ship.ps1",
+)
 
 # RECOMP_TRACE and RECOMP_DEBUG are lists: a scenario's pins and BENCH_ENV
 # each add their keys (docs/env.md) instead of the last one winning, as
@@ -47,6 +56,19 @@ REFUSED = {
 # the POSIX host): the game exits 0 itself at RECOMP_WINDOW_QUIT_AFTER, and
 # a backstop kill past the limit reads the same, as a Deck timeout does.
 TIMED_OUT_RC = 124
+# held_lock's lease on hold_lock.ps1: a '.' every HOLD_BEAT_S while the
+# block runs, an 'x' at its end. The holder gives the lock up after
+# HOLD_LEASE_S without a byte (this process dead, the Mac asleep) or
+# HOLD_MAX_S in all (a seed ship takes minutes), and the controller drops
+# the ssh session when the holder has not exited HOLD_RELEASE_S after.
+HOLD_MAX_S = 1800
+HOLD_LEASE_S = 60
+HOLD_BEAT_S = 10
+HOLD_RELEASE_S = 60
+# hold_lock.ps1's exits: the lock let go on the lease or max_s (the block
+# went on unlocked), and a stdin it cannot poll (before any lock).
+HOLD_LAPSED_RC = 78
+HOLD_NO_PIPE_RC = 79
 
 
 def refusal(cmd):
@@ -280,7 +302,7 @@ class WindowsHost:
             "(Get-Content -Raw -LiteralPath $m).Trim() -eq %s) { exit 0 }; "
             "if (Test-Path -LiteralPath $m) { Remove-Item -Force -LiteralPath $m }; "
             "if (Test-Path -LiteralPath $t) { Remove-Item -Recurse -Force -LiteralPath $t }; "
-            "if (Test-Path -LiteralPath $t) { exit 4 }; "
+            "if (Test-Path -LiteralPath $t) { Write-Host ('golden: cannot remove ' + $t); exit 4 }; "
             "New-Item -ItemType Directory -Force -Path %s | Out-Null; exit 3"
             % (
                 ps_quote(marker),
@@ -299,16 +321,25 @@ class WindowsHost:
             # Each entry, not src itself: scp -r of a directory into an
             # existing one nests it.
             names = sorted(os.listdir(src))
-            if names and self.scp([os.path.join(src, n) for n in names], part, recursive=True):
-                return 1
-        elif self._run(self._scp_argv([src], "%s:%s" % (self.target, part)))[0]:
+            sent = not names or not self.scp(
+                [os.path.join(src, n) for n in names], part, recursive=True
+            )
+        else:
+            sent = not self._run(self._scp_argv([src], "%s:%s" % (self.target, part)))[0]
+        if not sent:
+            # Under the lock (golden.seed_lock), so this part is ours: what
+            # arrived goes now rather than at the next send's check.
+            self.powershell(
+                "$t = %s; if (Test-Path -LiteralPath $t) { Remove-Item -Recurse -Force "
+                "-LiteralPath $t -ErrorAction SilentlyContinue }" % ps_quote(part)
+            )
             return 1
         rc, _ = self.powershell(
             "$ErrorActionPreference = 'Stop'; $m = %s; $d = %s; $t = %s; "
             "Get-ChildItem -Recurse -Force -File -LiteralPath $t | "
             "Where-Object { $_.IsReadOnly } | ForEach-Object { $_.IsReadOnly = $false }; "
             "if (Test-Path -LiteralPath $d) { Remove-Item -Recurse -Force -LiteralPath $d }; "
-            "if (Test-Path -LiteralPath $d) { exit 4 }; "
+            "if (Test-Path -LiteralPath $d) { Write-Host ('golden: cannot remove ' + $d); exit 4 }; "
             "Move-Item -LiteralPath $t -Destination $d; "
             "Set-Content -Encoding ASCII -LiteralPath $m %s"
             % (ps_quote(marker), ps_quote(dst), ps_quote(part), ps_quote(digest))
@@ -353,6 +384,10 @@ class WindowsHost:
     def ps(self, name, params, capture=False):
         """Run host/windows/NAME with PARAMS (a dict, sent as a JSON file
         the script reads and removes)."""
+        return self.ssh(self.ps_command(name, params), capture=capture)
+
+    def ps_command(self, name, params):
+        """The host command line that runs NAME on PARAMS, sent first."""
         d = self.scripts()
         with tempfile.TemporaryDirectory() as t:
             p = os.path.join(t, "%s-%d-%d.json" % (name[:-4], os.getpid(), time.time_ns()))
@@ -361,11 +396,132 @@ class WindowsHost:
             if self.scp([p], self.params_dir()):
                 raise BenchError("could not send %s's params to %s" % (name, self.target))
             remote = "%s/%s" % (self.params_dir(), os.path.basename(p))
-        return self.ssh(
+        return (
             'powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "%s/%s" -Params "%s"'
-            % (d, name, remote),
-            capture=capture,
+            % (d, name, remote)
         )
+
+    @contextlib.contextmanager
+    def held_lock(self, what, max_s=HOLD_MAX_S):
+        """The host's bench lock (BENCH_LOCK, run_game.ps1's) held while the
+        block runs, by hold_lock.ps1 over one ssh session: it says
+        `@xbr-status locked` once it has the lock and keeps it while this
+        renews its lease on stdin, for MAX_S seconds at most. The lease, not
+        just stdin's end, lets a half-open session (the Mac asleep) go too."""
+        c = self.c
+        cmd = self.ps_command(
+            "hold_lock.ps1",
+            {
+                "lock": c["BENCH_LOCK"],
+                "owner": "bench %s %s %s" % (c.game.slug, what, socket.gethostname()),
+                "max_s": max_s,
+                "lease_s": HOLD_LEASE_S,
+            },
+        )
+        sys.stdout.flush()
+        p = subprocess.Popen(
+            [ssh_bin(), "-o", "BatchMode=yes"] + KEEPALIVE + [self.target, cmd],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+        )
+
+        def tell(word):
+            # False once the session is gone: the holder then ends itself.
+            try:
+                p.stdin.write(word)
+                p.stdin.flush()
+                return True
+            except (OSError, ValueError):
+                return False
+
+        def show():
+            # The holder's lines as they come, so a lapse shows during the
+            # block, not after it.
+            for line in p.stdout:
+                sys.stdout.write(line.decode(errors="replace"))
+                sys.stdout.flush()
+
+        done = beater = reader = None
+        failed = False
+        try:
+            for line in p.stdout:
+                text = line.decode(errors="replace")
+                if text.strip() == "@xbr-status locked":
+                    break
+                sys.stdout.write(text)
+                sys.stdout.flush()
+            else:
+                rc = p.wait()
+                if rc == 75:
+                    raise BenchError("%s: %s was held for an hour" % (what, c["BENCH_LOCK"]))
+                if rc == LOCK_DENIED_RC:
+                    raise BenchError(
+                        "%s: %s cannot be created on the host (access denied)"
+                        % (what, c["BENCH_LOCK"])
+                    )
+                if rc == HOLD_NO_PIPE_RC:
+                    raise BenchError(
+                        "%s: hold_lock.ps1's stdin is not a pipe, so it cannot keep %s"
+                        % (what, c["BENCH_LOCK"])
+                    )
+                raise BenchError(
+                    "%s: could not take %s on the host (exit %d)" % (what, c["BENCH_LOCK"], rc)
+                )
+            stop = threading.Event()
+
+            def beat():
+                while not stop.wait(HOLD_BEAT_S):
+                    if not tell(b"."):
+                        return
+
+            reader = threading.Thread(target=show, daemon=True)
+            reader.start()
+            beater = threading.Thread(target=beat, daemon=True)
+            beater.start()
+            done = stop
+            try:
+                yield
+            except BaseException:
+                failed = True
+                raise
+        finally:
+            # Gone before the 'x': it let the lock go during the block.
+            early = done is not None and p.poll() is not None
+            if done:
+                done.set()
+                beater.join()
+                tell(b"x")
+            if p.stdin and not p.stdin.closed:
+                try:
+                    p.stdin.close()
+                except OSError:
+                    pass
+            killed = False
+            try:
+                rc = p.wait(timeout=HOLD_RELEASE_S)
+            except subprocess.TimeoutExpired:
+                print(
+                    "bench: %s: the host did not give %s up %ds after the end; dropping its ssh session"
+                    % (what, c["BENCH_LOCK"], HOLD_RELEASE_S),
+                    flush=True,
+                )
+                p.kill()
+                rc = p.wait()
+                killed = True
+            if reader:
+                reader.join()
+            else:
+                for line in p.stdout:
+                    sys.stdout.write(line.decode(errors="replace"))
+            sys.stdout.flush()
+            p.stdout.close()
+        # After the finally, so an error from the block itself wins.
+        if done and not failed and not killed and (early or rc == HOLD_LAPSED_RC):
+            raise BenchError(
+                "%s: the host let %s go during the block (exit %d: its lease or max_s "
+                "ran out, or the session dropped), so some of it ran unlocked: run it again"
+                % (what, c["BENCH_LOCK"], rc)
+            )
 
     # ship
     def ship(self, exe=None, exe_sha=None):

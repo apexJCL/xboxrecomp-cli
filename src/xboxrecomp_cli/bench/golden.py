@@ -5,6 +5,7 @@ bench.sh ran scripts/golden.py). Exit 1 on a regression, a missing frame,
 a present mismatch, a crash or a test failure; 3 when a run was slow on a
 busy host (the compare is printed but proves nothing)."""
 
+import contextlib
 import json
 import os
 import re
@@ -56,11 +57,15 @@ def ship_seeds(b, rows):
     golden-seeds/PATH, and the row names it @seed:<host path>, which
     run_game.sh hands Wine as a Z: path. A Windows host (cmd.exe, no rsync
     or bash) gets both by scp instead (WindowsHost.send_seed), and its
-    run_game.ps1 makes the run's copy. Returns the rows."""
+    run_game.ps1 makes the run's copy.
+    The sends go under the host's bench lock, the one every run takes: two
+    controllers shipping to one golden-seeds/ never interleave their
+    deletes and copies, and no locked run copies a seed while it is being
+    replaced. Returns the rows."""
     from ..golden import HDD_SEED, SeedError, pad_file, pad_seed, seed_dir
 
     c = b.cfg
-    out, sent = [], set()
+    out, sends = [], {}
     for row in rows:
         f = (row.split("\t", 3) + ["", "", "", ""])[:4]
         words = f[3].split()
@@ -75,24 +80,7 @@ def ship_seeds(b, rows):
                         "golden: %s (golden.json's notes say where from)" % e
                     ) from None
                 dst = "%s/%s/%s" % (c.base, SEEDS, pad.rstrip("/"))
-                if dst not in sent:
-                    b.step("golden: pad script %s -> %s:%s" % (pad, c.host, dst))
-                    parent = host_path(dst.rsplit("/", 1)[0])
-                    if c.windows:
-                        if b.host.send_seed(src, dst) != 0:
-                            raise BenchError("golden: shipping the pad script %s failed" % pad)
-                    elif (
-                        rsync(
-                            "-a",
-                            "--chmod=Fu+w",
-                            "--rsync-path=mkdir -p %s && rsync" % parent,
-                            src,
-                            "%s:%s" % (c.host, dst),
-                        )
-                        != 0
-                    ):
-                        raise BenchError("golden: shipping the pad script %s failed" % pad)
-                    sent.add(dst)
+                sends.setdefault(dst, ("pad script", pad, src))
                 if k == "RECOMP_PAD_SCRIPT":
                     words[i] = "RECOMP_PAD_SCRIPT=%s%s" % (HDD_SEED, dst)
                 else:
@@ -108,34 +96,76 @@ def ship_seeds(b, rows):
             except SeedError as e:
                 raise BenchError("golden: %s (golden.json's notes say where from)" % e) from None
             dst = "%s/%s/%s" % (c.base, SEEDS, seed)
-            if dst not in sent:
-                b.step("golden: hdd seed %s -> %s:%s" % (seed, c.host, dst))
-                # --rsync-path: the seed's parent directories do not exist on a
-                # fresh base, and rsync makes only the last one. --chmod: the
-                # fixture is kept read-only here, and -a would carry that to
-                # the host, where the next --delete of a changed seed, or a
-                # cleanup, then fails on its read-only directories.
-                parent = host_path(dst.rsplit("/", 1)[0])
-                if c.windows:
-                    if b.host.send_seed(src, dst) != 0:
-                        raise BenchError("golden: shipping the hdd seed %s failed" % seed)
-                elif (
-                    rsync(
-                        "-aS",
-                        "--delete",
-                        "--chmod=Du+w,Fu+w",
-                        "--rsync-path=mkdir -p %s && rsync" % parent,
-                        src + "/",
-                        "%s:%s/" % (c.host, dst),
-                    )
-                    != 0
-                ):
-                    raise BenchError("golden: shipping the hdd seed %s failed" % seed)
-                sent.add(dst)
+            sends.setdefault(dst, ("hdd seed", seed, src))
             words[i] = "RECOMP_HDD_DIR=%s%s" % (HDD_SEED, dst)
         f[3] = " ".join(words)
         out.append("\t".join(f))
+    if sends:
+        with seed_lock(b):
+            for dst, (what, name, src) in sends.items():
+                send_seed(b, what, name, src, dst)
     return out
+
+
+def lock_held(b):
+    """BENCH_LOCK_HELD=1: the caller holds the host's lock for this series."""
+    return (b.cfg.get("BENCH_LOCK_HELD") or "0") == "1"
+
+
+def seed_lock(b):
+    """The host's bench lock around the seed sends. A Windows host's sends
+    are several ssh and scp calls, so a holder script keeps the lock across
+    them (WindowsHost.held_lock); a POSIX host's are one rsync each, whose
+    server end takes the lock itself (locked_rsync_path)."""
+    if b.cfg.windows and not lock_held(b):
+        return b.host.held_lock("golden-seeds")
+    return contextlib.nullcontext()
+
+
+# run_game.sh's lock, taken by the rsync server on the host for the length
+# of one seed's transfer (an fd the shell opens, then rsync inherits); the
+# wait is said on stderr, which rsync passes through, and bounded like a
+# run's.
+LOCKED_RSYNC = (
+    'exec 9>>"$HOME/.recomp-run.lock" && { flock -n 9 || '
+    "{ echo 'golden: waiting for the run lock to ship the seeds' >&2; flock -w 3600 9; } || "
+    "{ echo 'golden: FAIL the run lock was held for an hour' >&2; exit 75; }; } && "
+)
+
+
+def locked_rsync_path(b, parent):
+    """--rsync-path for a seed: the seed's parent made (rsync makes only the
+    last directory), and the run lock taken unless the caller holds it."""
+    return "--rsync-path=mkdir -p %s && %srsync" % (parent, "" if lock_held(b) else LOCKED_RSYNC)
+
+
+def send_seed(b, what, name, src, dst):
+    c = b.cfg
+    b.step("golden: %s %s -> %s:%s" % (what, name, c.host, dst))
+    if c.windows:
+        rc = b.host.send_seed(src, dst)
+    elif what == "pad script":
+        rc = rsync(
+            "-a",
+            "--chmod=Fu+w",
+            locked_rsync_path(b, host_path(dst.rsplit("/", 1)[0])),
+            src,
+            "%s:%s" % (c.host, dst),
+        )
+    else:
+        # --chmod: the fixture is kept read-only here, and -a would carry
+        # that to the host, where the next --delete of a changed seed, or a
+        # cleanup, then fails on its read-only directories.
+        rc = rsync(
+            "-aS",
+            "--delete",
+            "--chmod=Du+w,Fu+w",
+            locked_rsync_path(b, host_path(dst.rsplit("/", 1)[0])),
+            src + "/",
+            "%s:%s/" % (c.host, dst),
+        )
+    if rc != 0:
+        raise BenchError("golden: shipping the %s %s failed" % (what, name))
 
 
 def check_dump(game):
