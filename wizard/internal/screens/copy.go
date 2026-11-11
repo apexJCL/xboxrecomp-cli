@@ -28,6 +28,26 @@ const (
 	techPins         = "Wizard %s; release %s (%s); xboxrecomp-cli %s; toolkit %s"
 	nextText         = "Next"
 	backText         = "Back"
+	startText        = "Start"
+	// The header (D4): the path under the game's name, the chip for where
+	// getting ready is (D5), and Get help.
+	headWelcome = "Build wizard"
+	headFresh   = "Play · Fresh build"
+	headUpdate  = "Play · Update build"
+	chipBusy    = "Getting your computer ready…"
+	chipReady   = "Your computer is ready"
+	chipNeeds   = "One thing needs you"
+	chipStopped = "Getting ready stopped"
+	helpButton  = "Get help"
+	helpTitle   = "Get help"
+	helpText    = "The wizard writes down everything it does. Whoever helps you can read it: copy the log's path, or open its folder, and send the file."
+	// The stepper's names, one per step of the chosen path.
+	stepYourGame  = "Your game"
+	stepPlatforms = "Platforms"
+	stepOptions   = "Options"
+	stepReview    = "Review"
+	stepDevice    = "On the device"
+	stepChanges   = "Changes"
 )
 
 // Welcome.
@@ -37,6 +57,7 @@ const (
 	downloadsLead   = "Downloads only what it needs."
 	downloadsText   = "The free build tools and the game's source code come from their official sites, and each download is checked against a known checksum."
 	sendsLead       = "Sends nothing of yours."
+	foldersTitle    = "Folders and updates"
 	buildFolder     = "Build folder"
 	buildFolderIs   = "The tools, the source code and the build go here. About %d GB."
 	outputFolder    = "Output folder"
@@ -244,20 +265,53 @@ func dumpIntro(game string) string {
 
 func dumpDialogTitle(game string) string { return "Your copy of " + game }
 
+// Your game checks itself (D6): the drop zone and the checked card.
+const (
+	dropTitle      = "Drop your disc image or game folder here"
+	dropSub        = "Or choose it below. An image ends in .iso or .xiso; a folder holds default.xbe."
+	dumpTyped      = "Or type its path:"
+	dumpArchive    = "%s is a compressed archive. Unpack it first, then choose the disc image or the folder inside."
+	titleChecked   = "Your game checked"
+	dumpKindImage  = "A disc image"
+	dumpKindFolder = "A game folder with default.xbe"
+	dumpSpaceOK    = "Enough free space for the build and the finished game"
+	dumpWaiting    = "Waiting for %s to finish downloading; then the wizard checks the game itself."
+	dumpAsking     = "Checking that this is the right game…"
+	dumpNoTools    = "Getting ready stopped, so the game itself is checked when the build starts."
+	dumpFine       = "This is %s"
+	dumpRelease    = "%s, %s"
+	dumpOwnCode    = "The game's own code, unchanged"
+	dumpNoVerdict  = "The game could not be checked here; the build checks it again before it starts."
+	// What getting ready is on, for the waiting line.
+	readyTools    = "the build tools"
+	readySource   = "the game's source code"
+	readyComputer = "checking this computer"
+)
+
 // Platform.
 const (
-	titleTarget = "Platform"
+	titleTarget = "Platforms"
 	targetIntro = "Which computers is the game for? This one is already ticked. Tick more to make an installer for each in one run: the shared work is done once. A build for another computer of yours is copied there and installed the same way."
 	// An update patches one platform's build.
 	targetIntroUpdate = "Which computer is the update for? An update is for one computer at a time: it changes that computer's build."
-	targetBlocked     = "%s: not on this computer yet. The Checks page (step 2) says what it needs."
-	targetDeck        = "On a Steam Deck the build is slow and needs a lot of memory; a PC or Mac is faster."
+	// A platform card's sub-line and status (D7).
+	targetHere      = "This computer"
+	targetCopy      = "Copy it over after the build"
+	targetMacOnly   = "A Mac app is built on a Mac"
+	targetReady     = "Ready"
+	targetNeedsStep = "Needs the step above"
+	targetNotHere   = "Not on this computer"
+	oneThingFirst   = "One thing first: %s"
+	whatChecked     = "What was checked"
+	verifiedText    = "%d downloads checked against their known checksums."
+	targetDeck      = "On a Steam Deck the build is slow and needs a lot of memory; a PC or Mac is faster."
 )
 
 // Options.
 const (
 	titleOptions    = "Options"
 	optionsIntro    = "The game starts with these. Most players leave them as they are."
+	optionsReset    = "Reset to recommended"
 	optionsNone     = "This game has no settings to choose here."
 	optionsLater    = "Later, change these and more in config.toml: %s"
 	optionsNoConfig = "This version of the game has no settings file to change later."
@@ -292,16 +346,17 @@ const (
 
 // Summary.
 const (
-	titleSummary     = "Summary"
+	titleSummary     = "Review"
+	reviewGame       = "Game"
+	reviewGameText   = "%s %s"
+	reviewFor        = "For"
+	reviewSettings   = "Settings"
+	reviewFinished   = "Finished game"
+	reviewShipped    = "As shipped"
+	reviewAdvanced   = "Advanced"
+	reviewChange     = "Change"
 	summaryNext      = "Build"
-	summaryGame      = "Game: %s %s"
-	summaryFolder    = "Build folder: %s"
-	summaryOut       = "Output folder: %s"
-	summaryPlatform  = "Platform: %s"
-	summaryPlatforms = "Platforms: %s"
 	summaryDataFor   = "%s: saves and settings go in %s."
-	summaryShipped   = "Settings: as shipped"
-	summarySettings  = "Settings:"
 	summarySetting   = "%s: %s"
 	summaryData      = "Saves and settings go in %s on the computer you install it on."
 	technicalDetails = "Technical details"
@@ -365,11 +420,14 @@ const (
 	titleDone        = "Done"
 	titleStopped     = "The build stopped"
 	doneNext         = "Quit"
+	startOverText    = "Start over"
+	backToReview     = "Back to review"
+	tryAgainText     = "Try again"
+	failedHeading    = "The build stopped at “%s”"
 	doneReady        = "Your build is ready."
 	openBundleFolder = "Open the folder"
 	installNowText   = "Install now"
 	doneData         = "Saves and settings live in %s on the computer you install it on."
-	doneFailed       = "The build did not finish."
 	// One run, several computers: what each one got.
 	doneReadyFor      = "The %s build is ready."
 	doneSome          = "Some builds are ready; the others stopped. Each computer's end:"
@@ -377,13 +435,12 @@ const (
 	donePlatformStop  = "%s: stopped at %s"
 	donePlatformNot   = "%s: not built. It shares the work that failed, so it would fail the same way."
 	donePlatformAbort = "%s: not built. You stopped the build."
-	doneStoppedAt     = "It stopped at: %s."
 	doneSaid          = "What the build said:"
 	doneExit          = "(exit status %d)"
 	doneLogs          = "The full logs are in %s."
 	doneCanceled      = "You stopped the build."
 	openLogFolder     = "Open the log folder"
-	doneRetry         = "Retry runs the build again and reuses most of what already finished."
+	doneRetry         = "Try again runs the build again and reuses most of what already finished."
 	doneDisk          = "There was not enough free disk space for the build. The message above says how much it needs and where: free that much, then press Retry."
 )
 
@@ -431,6 +488,8 @@ const (
 	pathUpdate     = "Update build"
 	pathUpdateHint = "A small update for a device that already has a build made with this wizard. Only what changed is copied."
 	pathPickHint   = "Pick one to see what it makes."
+	pathFreshSub   = "A complete installer"
+	pathUpdateSub  = "A small update for a build you have"
 
 	titleHas        = "What does the device have now?"
 	hasIntro        = "An update only works on the build it was made for. Pick the one %s has now."

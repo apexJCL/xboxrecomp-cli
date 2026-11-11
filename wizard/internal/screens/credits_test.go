@@ -34,7 +34,7 @@ func TestCreditsButton(t *testing.T) {
 	a := test.NewApp()
 	defer a.Quit()
 	w := New(a, sampleOptions(t))
-	w.win.Resize(fyne.NewSize(780, 580))
+	w.win.Resize(fyne.NewSize(frameWidth, frameHeight))
 	if w.credits.Text != "♥️ Open-source" ||
 		w.credits.Importance != widget.LowImportance {
 		t.Errorf("button %q %v", w.credits.Text, w.credits.Importance)
@@ -88,7 +88,7 @@ func TestCreditsDialog(t *testing.T) {
 	w := New(a, sampleOptions(t))
 	var opened []string
 	w.openLink = func(u string) { opened = append(opened, u) }
-	w.win.Resize(fyne.NewSize(780, 580))
+	w.win.Resize(fyne.NewSize(frameWidth, frameHeight))
 	w.render(pDump)
 	d, body := w.creditsDialog()
 	links, metas := creditTexts(body)

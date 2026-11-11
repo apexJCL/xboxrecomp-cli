@@ -20,26 +20,44 @@ Players: see [For players](#for-players).
 The wizard has two paths, chosen on Welcome and kept for the next run:
 
 - **Fresh build**: the complete installer (`package --full`), for a
-  first install, a new device or a start over. Its pages are Welcome,
-  Checks, Dump, Target, Options, Summary, Build and Done.
+  first install, a new device or a start over. Its steps are Your game,
+  Platforms, Options and Review, between Welcome and Building and Done.
 - **Update build**: a small update for a device that already has a
-  build made with the wizard (`package --patch-from`). Its pages are
-  Welcome, Checks, Target, *What does the device have now?*, *Changes*,
-  Dump only when the build folder lacks the game files, Summary, Build
-  and Done.
+  build made with the wizard (`package --patch-from`). Its steps are
+  Platforms, On the device, Changes, Your game only when the build
+  folder lacks the game files, and Review.
 
-"Step n of m" counts the chosen path's pages. The developers'
-`--patch-from` starts on Update with that build chosen.
+The window opens at 780 by 640 and lays the page out no narrower than
+720 (a smaller window scrolls). Every page shares one frame: at the top
+the game's icon and name over the path ("Play · Fresh build"), the
+getting-ready chip and Get help; then a stepper (one segment per step,
+filled up to the current one, with "Step n of m" for a reader who cannot
+see the fills) and the page's heading. At the foot are Back, the credits
+button and the moving-on button (Start, Next, Build, Quit), which Cancel
+replaces while the build runs, with the wizard's version under it. The
+theme follows the system's light or dark setting. The moving-on button
+is the darker blue (#1c5cab); every other control keeps the primary
+(#296ff6). Cards, pills and the state colours keep at least 4.5:1
+contrast on both grounds. The developers' `--patch-from` starts on
+Update with that build chosen.
+
+There is no Checks page any more: getting ready (the tools, the game's
+source code, then `<game> doctor --json`) starts when the player leaves
+Welcome and runs while they pick the game. The chip in the header says
+where it is: a spinner while it runs, "Your computer is ready", "One
+thing needs you", or "Getting ready stopped".
 
 1. **Welcome**: what the wizard does and what it never does, the path,
-   the build folder and the output folder (both changeable and
-   remembered), and a box for the newer-release check. What it never does
+   and under "Folders and updates" (closed unless the output folder
+   clashes) the build folder and the output folder (both changeable and
+   remembered), the box for the newer-release check and, on a Mac, the
+   unsigned-app note. What it never does
    is one row of three short statements (no game inside, downloads only
    what it needs, sends nothing), each with its own icon and an info
    glyph; the sentence behind each opens in a tip when the pointer is
    over it or the statement is tapped (a second tap closes a tapped one,
-   for a touch screen such as the Steam Deck). The path is two large
-   tiles in a row, an icon over each label: they act as radios (one
+   for a touch screen such as the Steam Deck). The path is two cards in
+   a row, each with a radio, an icon, its name and what it makes: one
    chosen at a time, framed in the theme's primary colour; none until the
    player picks or the settings remember one), and the line under them
    says what the chosen one makes. The check goes
@@ -50,12 +68,15 @@ The wizard has two paths, chosen on Welcome and kept for the next run:
    clone's mark alone ("Build folder found: BLiNX 2 v1 (1a2b3c4). This
    release will reuse it."); whether the clone is clean is checked at
    Checks.
-2. **Checks**: uv (downloaded by sha256 when missing or older than 0.5.31),
+2. **Getting ready** (no page of its own; its outcome shows on Your
+   game, on Platforms and in the chip): uv (downloaded by sha256 when missing or older than 0.5.31),
    git (MinGit on Windows; the Command Line Tools on macOS, with Homebrew's
    installer offered for the libraries; the distribution's package hint on
    Linux), 15 GB free, then the clone at the tag and `<game> doctor --json`.
-   The page is just the list of what the build depends on (build tools,
-   game source, one row per target), with no sentence above it. The game
+   The list of what the build depends on (build tools, game source, one
+   row per target) is Platforms' "What was checked", closed until opened
+   or until getting ready stops, with a line counting the downloads
+   checked against their known checksums. The game
    files are the next page's, and the host's own lines (host, gen/, next)
    are information; both appear only in the raw log. The host's limits
    reach the page as each target's blockers, and a failed setup (no git,
@@ -72,11 +93,26 @@ The wizard has two paths, chosen on Welcome and kept for the next run:
    target `doctor` reports blockers for says what it needs there. The full
    output is in a collapsible log pane, whose last line turns red when the
    checks stop.
-3. **Dump**: the disc image or folder (a file dialog, or typed). Next
+3. **Your game**: a drop zone for the disc image or folder (dropped on
+   the window, or picked with "Choose a disc image" and "Choose a
+   folder", or typed). A path that does not exist, a folder without
+   `default.xbe` or a compressed archive (`.7z`, `.zip`, `.rar`, `.tar`,
+   `.gz`: "Unpack it first") is refused in plain words under it. Once
+   the path passes, the "Your game checked" card lists what it is, that
+   the space is enough and, while getting ready still runs, what it
+   waits for ("Waiting for the build tools to finish downloading");
+   then `package --plan --json` names the game and its release and Next
+   waits until it has. A release or code the CLI warns about asks once
+   per path. Next
    checks the free space for the build in the build folder and for the
    bundle (the game files and about 1 GB) in the output folder, as one
    sum when both are on one disk.
-4. **Target**: one row per platform, each with its glyph, for the
+4. **Platforms**: one card per platform, each with its glyph, a sub-line
+   (this computer, or copy it over after the build) and a pill (Ready,
+   Needs the step above, Not on this computer). When something is
+   missing, one notice above the cards names the first thing to fix
+   ("One thing first: …") with its button; when getting ready stopped,
+   the notice says so with Check again and Get help. The cards are for the
    targets `[wizard] targets` offers that this host can
    package (Windows and macOS natively; SteamOS on Linux, a Steam Deck
    included). On a fresh build each is a checkbox, this host's ticked
@@ -97,9 +133,12 @@ The wizard has two paths, chosen on Welcome and kept for the next run:
    an update it is one choice: a patch is from one platform's bundle.
    The ticked platforms are saved as `targets` (a list; a single string
    reads as one).
-5. **Options**: one control per `[[wizard.option]]`: a checkbox for a
+5. **Options**: one card, a row per option, and "Reset to recommended"
+   beside the intro, which puts every option back to its default. One
+   control per `[[wizard.option]]`: a checkbox for a
    bool, radio buttons for a choice of up to three values and a drop-down
-   for more, a slider for a range with its value and label beside it,
+   for more, a slider for a range with its value and label beside it
+   and the labels of its two ends under it,
    and the option's hint and hint link under it. A link ends in an
    external-link glyph (Tabler, in the link's colour), which says the
    browser opens; the glyph is tappable too but takes no focus, so the
@@ -169,8 +208,12 @@ The wizard has two paths, chosen on Welcome and kept for the next run:
    own platform a `textures.pack` line there that overrides the build's
    choice is named (the plan's `config_overrides`), and for another
    device a static note says the installer will tell.
-6. **Summary**: the game, the two folders, target and changed options,
-   then from `package --plan --json`: on Fresh "Makes: the full
+6. **Review**: a list of Game (name, version and the dump), For (the
+   platforms), Settings (the changed options, or "As shipped") and
+   Finished game (the output folder), each with Change, which goes back
+   to that step (Finished game opens the folder picker). Under
+   "Advanced", the build's jobs and "Rebuild everything". Then from
+   `package --plan --json`: on Fresh "Makes: the full
    installer" with its size (a line and a plan per platform when
    several are ticked, and a data folder line each). With several
    ticked, the plans' `disk` lists are summed per volume as one run
@@ -213,7 +256,9 @@ The wizard has two paths, chosen on Welcome and kept for the next run:
    finished: the dump, the tools, a finished `gen/` and every compiled
    object; the HUD pack and the staging are redone, and an interrupted
    recomp starts over.
-8. **Done**: per platform made, the bundle, "Open the folder", and its install step
+8. **Done**: Back reads "Start over" and goes to the path's first step,
+   keeping the answers. Per platform made, a card: its glyph and "Your
+   build is ready.", the bundle, "Open the folder", and its install step
    ("Install now" on the host's own target: the Windows setup program,
    the `.dmg`, or `install.sh` in a terminal). An update (a bundle named
    `-patch-from-`) gets its own step: `apply.exe` in the folder on
@@ -225,13 +270,14 @@ The wizard has two paths, chosen on Welcome and kept for the next run:
    go, the game files, the translated code and the output folder stay,
    and the next build compiles again. With several platforms and a
    failure, each platform's end comes first (ready, stopped at a step,
-   or not built), then the made ones, then the failure. When the build fails: the
-   part that stopped, the checklist as it ended with the failed row open
+   or not built), then the made ones, then the failure. When the build fails: a
+   red line naming the part it stopped at, the checklist as it ended with the failed row open
    on what it said (its last lines, from the Python traceback when there
    is one, in a box that can be selected and copied), the exit status,
-   where the full logs are with Copy error, Copy log path and Open the
-   log folder, and Retry ("Retry runs the build again and
-   reuses most of what already finished."); the same goes to `wizard.log` in
+   a help card with where the full logs are and Copy error, Copy log
+   path and Open the log folder, then "Back to review" and "Try again"
+   ("Try again runs the build again and reuses most of what already
+   finished."); the same goes to `wizard.log` in
    the settings folder. When `package` refused an update the plan
    expected (its `refused: CODE` line: the strict `--patch-from`, or a
    HUD pack it cannot keep), the failure page offers "Make a Fresh build

@@ -293,7 +293,7 @@ func TestStopDialog(t *testing.T) {
 	a := test.NewApp()
 	defer a.Quit()
 	w := New(a, sampleOptions(t))
-	w.win.Resize(fyne.NewSize(780, 580))
+	w.win.Resize(fyne.NewSize(frameWidth, frameHeight))
 	d, body := w.stopDialog()
 	var row *fyne.Container
 	var all []string
@@ -341,7 +341,7 @@ func TestStopDialog(t *testing.T) {
 	if w.stopD != nil {
 		t.Error("a closed dialog still follows the window")
 	}
-	w.win.Resize(fyne.NewSize(780, 580))
+	w.win.Resize(fyne.NewSize(frameWidth, frameHeight))
 	if w.canceled {
 		t.Fatal("Go back stopped the build")
 	}
@@ -552,7 +552,7 @@ echo "bundle: /out/Game-1-$tgt"
 		w.buildLog.after = func(time.Duration, func()) {}
 		return w
 	}
-	runOn := func(w *Wizard, fail map[string]string) (*Wizard, []targetResult, error, string) {
+	runOn := func(w *Wizard, fail map[string]string) (*Wizard, []targetResult, string, error) {
 		os.Remove(uv + ".ran")
 		for _, tg := range []string{"windows", "steamos", "macos"} {
 			os.Remove(uv + ".fail-" + tg)
@@ -572,9 +572,9 @@ echo "bundle: /out/Game-1-$tgt"
 		w.building, w.buildEnd = false, time.Now()
 		w.flushParts()
 		ran, _ := os.ReadFile(uv + ".ran")
-		return w, res, err, strings.Join(strings.Fields(string(ran)), " ")
+		return w, res, strings.Join(strings.Fields(string(ran)), " "), err
 	}
-	run := func(fail map[string]string) (*Wizard, []targetResult, error, string) {
+	run := func(fail map[string]string) (*Wizard, []targetResult, string, error) {
 		return runOn(fresh(), fail)
 	}
 	ends := func(res []targetResult) []string {
@@ -586,7 +586,7 @@ echo "bundle: /out/Game-1-$tgt"
 	}
 
 	// The Steam Deck's own build fails: Windows and the Mac still get theirs.
-	w, res, err, ran := run(map[string]string{"steamos": "build"})
+	w, res, ran, err := run(map[string]string{"steamos": "build"})
 	var f *buildFailure
 	if !errors.As(err, &f) || f.Step != "build" || ran != "windows steamos macos" {
 		t.Fatalf("err %v, ran %q", err, ran)
@@ -598,7 +598,7 @@ echo "bundle: /out/Game-1-$tgt"
 	w.buildErr, w.results = err, res
 	w.fillDone()
 	got := shown(w.doneBox)
-	for _, s := range []string{doneSome, "The Windows build is ready.", "/out/Game-1-windows", "/out/Game-1-macos", fmt.Sprintf(doneStoppedAt, "build")} {
+	for _, s := range []string{doneSome, "The Windows build is ready.", "/out/Game-1-windows", "/out/Game-1-macos", fmt.Sprintf(failedHeading, "build")} {
 		if !strings.Contains(got, s) {
 			t.Errorf("the Done page lacks %q:\n%s", s, got)
 		}
@@ -608,7 +608,7 @@ echo "bundle: /out/Game-1-$tgt"
 	}
 
 	// Windows fails making the code every platform shares: the rest stop.
-	_, res, err, ran = run(map[string]string{"windows": "generate"})
+	_, res, ran, err = run(map[string]string{"windows": "generate"})
 	if err == nil || ran != "windows" {
 		t.Fatalf("err %v, ran %q", err, ran)
 	}
@@ -619,14 +619,14 @@ echo "bundle: /out/Game-1-$tgt"
 
 	// Stopped before the plan (the toolkit fetch, a refused config): every
 	// platform would stop there the same way.
-	_, res, err, ran = run(map[string]string{"windows": "pre"})
+	_, res, ran, err = run(map[string]string{"windows": "pre"})
 	if err == nil || ran != "windows" || len(res) != 3 || !errors.Is(res[2].Err, errNotBuilt) {
 		t.Fatalf("pre-plan: err %v, ran %q, results %v", err, ran, res)
 	}
 
 	// Short of disk space, even mid-run where a compile failure would
 	// skip only its own tree: the rest would only hit the same wall.
-	w, res, err, ran = run(map[string]string{"windows": "disk"})
+	_, res, ran, err = run(map[string]string{"windows": "disk"})
 	if err == nil || ran != "windows" || len(res) != 3 || !errors.Is(res[1].Err, errNotBuilt) {
 		t.Fatalf("disk: err %v, ran %q, results %v", err, ran, res)
 	}
@@ -634,7 +634,7 @@ echo "bundle: /out/Game-1-$tgt"
 	// Windows fails to compile: the Steam Deck shares its build tree and
 	// is skipped, the Mac has its own and still builds. Done points at
 	// the failed platform's log, not the Mac's.
-	w, res, err, ran = run(map[string]string{"windows": "build"})
+	w, res, ran, err = run(map[string]string{"windows": "build"})
 	if err == nil || ran != "windows macos" {
 		t.Fatalf("same tree: err %v, ran %q", err, ran)
 	}
@@ -653,20 +653,20 @@ echo "bundle: /out/Game-1-$tgt"
 	// next run; a Retry after a clean does not clean again.
 	w = fresh()
 	w.st.Clean = true
-	_, _, _, ran = runOn(w, map[string]string{"windows": "pre"})
+	_, _, ran, _ = runOn(w, map[string]string{"windows": "pre"})
 	if ran != "windows+clean" || w.cleaned {
 		t.Errorf("stopped before the clean: ran %q, cleaned %v", ran, w.cleaned)
 	}
-	_, _, _, ran = runOn(w, map[string]string{"steamos": "build"})
+	_, _, ran, _ = runOn(w, map[string]string{"steamos": "build"})
 	if ran != "windows+clean steamos macos" || !w.cleaned {
 		t.Errorf("first clean: ran %q, cleaned %v", ran, w.cleaned)
 	}
-	if _, _, _, ran = runOn(w, nil); ran != "windows steamos macos" {
+	if _, _, ran, _ = runOn(w, nil); ran != "windows steamos macos" {
 		t.Errorf("retry: ran %q", ran)
 	}
 
 	// All made: Done, a ready line each.
-	w, res, err, _ = run(nil)
+	w, res, _, err = run(nil)
 	if err != nil || len(res) != 3 {
 		t.Fatalf("err %v, results %v", err, res)
 	}

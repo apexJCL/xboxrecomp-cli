@@ -22,7 +22,8 @@ import (
 
 // The two paths (the wizard-paths design): Fresh makes the full
 // installer, Update a patch for a build the player picks. The pages
-// after Checks depend on the path (D1); the Base page lists what the
+// after Welcome depend on the path (D1); getting ready runs behind them
+// and has no page of its own (the redesign's D5); the Base page lists what the
 // device can have from the CLI's plan (D2); the Changes page sets the
 // tweaks (D3, D9); a build that cannot be updated offers Fresh (D7).
 
@@ -30,9 +31,9 @@ import (
 // it builds.
 func (w *Wizard) order() []int {
 	if !w.st.Update() {
-		return []int{pWelcome, pChecks, pDump, pTarget, pOptions, pSummary, pBuild, pDone}
+		return []int{pWelcome, pDump, pTarget, pOptions, pSummary, pBuild, pDone}
 	}
-	o := []int{pWelcome, pChecks, pTarget, pBase, pChanges}
+	o := []int{pWelcome, pTarget, pBase, pChanges}
 	if w.st.NeedDisc {
 		o = append(o, pDump)
 	}
@@ -49,34 +50,27 @@ func (w *Wizard) move(d int) {
 
 // --- the choice on Welcome
 
-// pathChoice is Fresh and Update as two large tiles in a row, an icon
-// over each label, and under both the chosen one's sentence (the user,
-// 2026-10-19). They act as radios: one is chosen at a time, and none
+// pathChoice is Fresh and Update as two choice cards in a row, each
+// with its glyph, its name and what it makes, and under both the chosen
+// one's sentence. They act as radios: one is chosen at a time, and none
 // until the player picks or the saved settings say.
 func (w *Wizard) pathChoice() fyne.CanvasObject {
-	w.pathTiles = map[string]*pathTile{}
+	w.pathTiles = map[string]*choiceCard{}
 	row := container.NewGridWithColumns(2)
-	// A gap past the grid's own padding, so the chosen tile's frame does
-	// not touch its neighbour.
-	gap := theme.Padding()
-	for i, c := range []struct {
-		path, label string
-		icon        fyne.Resource
+	for _, c := range []struct {
+		path, label, sub string
+		icon             fyne.Resource
 	}{
-		{model.PathFresh, pathFresh, theme.FileApplicationIcon()},
-		{model.PathUpdate, pathUpdate, theme.ViewRefreshIcon()},
+		{model.PathFresh, pathFresh, pathFreshSub, theme.FileApplicationIcon()},
+		{model.PathUpdate, pathUpdate, pathUpdateSub, theme.ViewRefreshIcon()},
 	} {
-		t := newPathTile(c.icon, c.label, func() { w.setPath(c.path) })
+		t := newChoiceCard(theme.NewPrimaryThemedResource(c.icon), c.label, c.sub, false, func() { w.setPath(c.path) })
 		w.pathTiles[c.path] = t
-		left, right := float32(0), gap
-		if i == 1 {
-			left, right = gap, 0
-		}
-		row.Add(container.New(layout.NewCustomPaddedLayout(0, 0, left, right), t))
+		row.Add(t)
 	}
 	w.pathHelp = hintText("")
 	w.syncPath()
-	return container.NewVBox(bold(pathHeading), row, w.pathHelp)
+	return container.NewVBox(heading(pathHeading, sizeCardTitle), row, w.pathHelp)
 }
 
 // pathHints are the sentences under the tiles, by path.
@@ -86,7 +80,7 @@ var pathHints = map[string]string{model.PathFresh: pathFreshHint, model.PathUpda
 // them.
 func (w *Wizard) syncPath() {
 	for p, t := range w.pathTiles {
-		t.setSelected(p == w.st.Path)
+		t.setOn(p == w.st.Path)
 	}
 	if w.pathHelp != nil {
 		help, ok := pathHints[w.st.Path]
@@ -130,10 +124,10 @@ func under(o fyne.CanvasObject) fyne.CanvasObject {
 	return container.New(layout.NewCustomPaddedLayout(0, 0, indent, 0), o)
 }
 
-func freshButton(w *Wizard) *widget.Button {
-	b := widget.NewButton(freshInstead, w.toFresh)
-	b.Importance = widget.HighImportance
-	return b
+// freshButton moves the player on to Fresh: a moving-on button (D2).
+func freshButton(w *Wizard) fyne.CanvasObject {
+	_, obj := primaryButton(freshInstead, nil, w.toFresh)
+	return obj
 }
 
 // --- what the device has now (D2)

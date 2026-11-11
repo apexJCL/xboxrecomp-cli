@@ -61,7 +61,7 @@ func TestTips(t *testing.T) {
 	a := test.NewApp()
 	defer a.Quit()
 	w := New(a, sampleOptions(t))
-	w.win.Resize(fyne.NewSize(780, 580))
+	w.win.Resize(fyne.NewSize(frameWidth, frameHeight))
 	w.render(pWelcome)
 	var items []*tipItem
 	walkTree(w.pages[pWelcome].obj, func(o fyne.CanvasObject) {
@@ -100,7 +100,7 @@ func TestTips(t *testing.T) {
 		t.Error("a second tap left the tip open")
 	}
 	test.Tap(one)
-	w.render(pChecks)
+	w.render(pDump)
 	if w.tips.shown() != "" {
 		t.Error("the tip followed the player to the next page")
 	}
@@ -114,7 +114,7 @@ func TestTipTaps(t *testing.T) {
 	a := test.NewApp()
 	defer a.Quit()
 	w := New(a, sampleOptions(t))
-	w.win.Resize(fyne.NewSize(780, 580))
+	w.win.Resize(fyne.NewSize(frameWidth, frameHeight))
 	w.render(pWelcome)
 	var items []*tipItem
 	walkTree(w.pages[pWelcome].obj, func(o fyne.CanvasObject) {
@@ -187,22 +187,22 @@ func TestPathTiles(t *testing.T) {
 	w := New(a, sampleOptions(t))
 	w.render(pWelcome)
 	fresh, update := tileOf(t, w, model.PathFresh), tileOf(t, w, model.PathUpdate)
-	if fresh.label != pathFresh || update.label != pathUpdate {
-		t.Fatalf("labels %q %q", fresh.label, update.label)
+	if fresh.title != pathFresh || update.title != pathUpdate {
+		t.Fatalf("labels %q %q", fresh.title, update.title)
 	}
-	if fresh.selected || update.selected || w.pathHelp.Text() != pathPickHint || !w.next.Disabled() {
-		t.Fatalf("before a choice: %v %v %q", fresh.selected, update.selected, w.pathHelp.Text())
+	if fresh.on || update.on || w.pathHelp.Text() != pathPickHint || !w.next.Disabled() {
+		t.Fatalf("before a choice: %v %v %q", fresh.on, update.on, w.pathHelp.Text())
 	}
 	test.Tap(fresh)
-	if !fresh.selected || update.selected || w.st.Path != model.PathFresh || w.pathHelp.Text() != pathFreshHint {
-		t.Errorf("Fresh: %v %v %q %q", fresh.selected, update.selected, w.st.Path, w.pathHelp.Text())
+	if !fresh.on || update.on || w.st.Path != model.PathFresh || w.pathHelp.Text() != pathFreshHint {
+		t.Errorf("Fresh: %v %v %q %q", fresh.on, update.on, w.st.Path, w.pathHelp.Text())
 	}
 	test.Tap(update)
-	if fresh.selected || !update.selected || w.st.Path != model.PathUpdate || w.pathHelp.Text() != pathUpdateHint {
-		t.Errorf("Update: %v %v %q %q", fresh.selected, update.selected, w.st.Path, w.pathHelp.Text())
+	if fresh.on || !update.on || w.st.Path != model.PathUpdate || w.pathHelp.Text() != pathUpdateHint {
+		t.Errorf("Update: %v %v %q %q", fresh.on, update.on, w.st.Path, w.pathHelp.Text())
 	}
 	test.Tap(update)
-	if !update.selected {
+	if !update.on {
 		t.Error("a second tap cleared the choice")
 	}
 	if w.next.Disabled() {
@@ -214,8 +214,8 @@ func TestPathTiles(t *testing.T) {
 		t.Error("Space did not choose the focused tile")
 	}
 	// The chosen tile is framed in the primary colour, the other is not.
-	fr := test.WidgetRenderer(fresh).(*pathTileRenderer)
-	ur := test.WidgetRenderer(update).(*pathTileRenderer)
+	fr := test.WidgetRenderer(test.WidgetRenderer(fresh).(*choiceRenderer).bg).(*panelRenderer)
+	ur := test.WidgetRenderer(test.WidgetRenderer(update).(*choiceRenderer).bg).(*panelRenderer)
 	if fr.bg.StrokeColor != theme.Color(theme.ColorNamePrimary) || ur.bg.StrokeColor == fr.bg.StrokeColor ||
 		fr.bg.StrokeWidth <= ur.bg.StrokeWidth {
 		t.Error("the chosen tile is not highlighted")
@@ -267,7 +267,7 @@ func TestErrorBox(t *testing.T) {
 	a := test.NewApp()
 	defer a.Quit()
 	w := New(a, sampleOptions(t))
-	w.win.Resize(fyne.NewSize(780, 580))
+	w.win.Resize(fyne.NewSize(frameWidth, frameHeight))
 	w.errorBox(errors.New("exec: xdg-open: not found"))
 	if w.win.Canvas().Overlays().Top() == nil {
 		t.Fatal("no box")

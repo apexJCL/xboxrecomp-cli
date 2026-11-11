@@ -33,8 +33,8 @@ func shown(o fyne.CanvasObject) string {
 			b.WriteString(v.Text + "\n")
 		case *widget.RadioGroup:
 			b.WriteString(strings.Join(v.Options, "\n") + "\n")
-		case *pathTile:
-			b.WriteString(v.label + "\n")
+		case *choiceCard:
+			b.WriteString(v.title + "\n" + v.sub + "\n")
 		case *tipItem:
 			b.WriteString(v.lead + "\n")
 		}
@@ -56,11 +56,11 @@ func radioOf(t *testing.T, o fyne.CanvasObject, label string) *widget.RadioGroup
 	return r
 }
 
-func tileOf(t *testing.T, w *Wizard, path string) *pathTile {
+func tileOf(t *testing.T, w *Wizard, path string) *choiceCard {
 	t.Helper()
-	var r *pathTile
+	var r *choiceCard
 	walkTree(w.pages[pWelcome].obj, func(c fyne.CanvasObject) {
-		if g, ok := c.(*pathTile); ok && g == w.pathTiles[path] {
+		if g, ok := c.(*choiceCard); ok && g == w.pathTiles[path] {
 			r = g
 		}
 	})
@@ -154,31 +154,31 @@ func TestPathOrder(t *testing.T) {
 	if w.st.Path != "" || w.pages[pWelcome].ready() {
 		t.Fatal("a path is chosen before the player chose one")
 	}
-	w.render(pChecks)
-	if w.step.Text() != fmt.Sprintf(stepText, 2, 8) {
+	w.render(pDump)
+	if w.step.Text() != fmt.Sprintf(stepText, 1, 4) || w.steps.label(0).Text() != stepYourGame {
 		t.Fatalf("step %q", w.step.Text())
 	}
 	test.Tap(tileOf(t, w, model.PathUpdate))
-	if w.st.Path != model.PathUpdate || tileOf(t, w, model.PathFresh).selected {
+	if w.st.Path != model.PathUpdate || tileOf(t, w, model.PathFresh).on {
 		t.Fatalf("path %q", w.st.Path)
 	}
-	want := []int{pWelcome, pChecks, pTarget, pBase, pChanges, pSummary, pBuild, pDone}
+	want := []int{pWelcome, pTarget, pBase, pChanges, pSummary, pBuild, pDone}
 	if got := w.order(); !slices.Equal(got, want) {
 		t.Fatalf("update order %v", got)
 	}
 	w.render(pBase)
-	if w.step.Text() != fmt.Sprintf(stepText, 4, 8) || w.stepBar.Segments != 8 {
+	if w.step.Text() != fmt.Sprintf(stepText, 2, 4) || w.stepBar.Segments != 4 || w.steps.label(1).Text() != stepDevice {
 		t.Fatalf("step %q", w.step.Text())
 	}
 	w.st.NeedDisc = true
-	if got := w.order(); !slices.Equal(got[:7], []int{pWelcome, pChecks, pTarget, pBase, pChanges, pDump, pSummary}) {
+	if got := w.order(); !slices.Equal(got[:6], []int{pWelcome, pTarget, pBase, pChanges, pDump, pSummary}) {
 		t.Fatalf("with the disc %v", got)
 	}
 	if hostinfo.LoadSettings(w.setDir).Path != model.PathUpdate {
 		t.Error("the path is not saved")
 	}
 	w2 := New(a, sampleOptions(t))
-	if w2.st.Path != model.PathUpdate || !tileOf(t, w2, model.PathUpdate).selected {
+	if w2.st.Path != model.PathUpdate || !tileOf(t, w2, model.PathUpdate).on {
 		t.Error("the saved path is not chosen again")
 	}
 	// The developers' --patch-from is an update.

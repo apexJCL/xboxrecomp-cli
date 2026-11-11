@@ -18,6 +18,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"fyne.io/fyne/v2"
@@ -131,6 +132,15 @@ type Wizard struct {
 	title   *widget.Label
 	step    *quietText
 	stepBar *thinBar
+	// the frame (frame.go): the header's sub-line, getting-ready chip and
+	// Get help; the stepper and its row, hidden off the steps.
+	headSub *quietText
+	chip    *chip
+	help    *widget.Button
+	steps   *stepper
+	stepRow *fyne.Container
+	// nextObj is Next as laid out: the button in the moving-on colours.
+	nextObj fyne.CanvasObject
 	credits *widget.Button // the footer's credits button, on every page
 	tips    *tipLayer      // the Welcome statements' tips, over the page
 	footer  *quietText
@@ -150,6 +160,9 @@ type Wizard struct {
 	outLabel  *widget.Label
 	// outNote says why the output folder cannot be used (outClash).
 	outNote *widget.Label
+	// folders is Welcome's disclosure: the two folders, a found build
+	// folder, the newer-wizard check and the unsigned note.
+	folders *widget.Accordion
 	// foundLabel names the clone the build folder already holds (D13).
 	foundLabel *widget.Label
 
@@ -164,15 +177,38 @@ type Wizard struct {
 	activities []*widget.Activity
 	rowParts   map[string]rowParts // by row name: the rows with a detail
 	checking   bool
+	// checksRun counts getting-ready runs: a run whose number is no
+	// longer current (the build folder changed under it) is dropped, its
+	// lines and its result both. Atomic, since the run's goroutine reads
+	// it for each line.
+	checksRun atomic.Int64
+	// checksErr is getting ready's error, nil while it runs or once it
+	// passed; readyWhat what it is doing, in the player's words.
+	checksErr error
+	readyWhat string
+	checksObj fyne.CanvasObject
 
 	// dump
-	dumpEntry *widget.Entry
+	dumpEntry *pathEntry
 	dumpNote  *widget.Label
+	// Your game checks itself (yourgame.go): dumpPath is the path last
+	// checked, dumpErr its refusal; dumpPlan the CLI's verdict once
+	// dumpAsked, dumpRun counting checks so a late verdict is dropped;
+	// xbeAsked the path whose warning the player already answered.
+	dumpZone  *dropZone
+	dumpCard  *fyne.Container
+	dumpBar   *thinBar
+	dumpPath  string
+	dumpErr   error
+	dumpPlan  *runner.Plan
+	dumpAsked bool
+	dumpRun   int
+	xbeAsked  string
 
 	// target, options, summary
 	targetBox    *fyne.Container
-	targetRadios map[string]*widget.RadioGroup // Update: one platform
-	targetChecks map[string]*widget.Check      // Fresh: any of them
+	targetRadios map[string]*choiceCard // Update: one platform
+	targetChecks map[string]*choiceCard // Fresh: any of them
 	optionsNote  *quietText
 	optionsSync  []func()
 	// the font check: fonts are the options' font lines, fontRun counts
@@ -214,12 +250,18 @@ type Wizard struct {
 	planRun  int
 	planAsk  func(runner.Runner, []string) (*runner.Plan, error)
 	techBase string
+	// getReady is getting ready's work in a folder, Prepare then doctor
+	// (the tests replace it).
+	getReady func(root string, log func(string), step func(done, total int)) (*Env, *runner.Doctor, error)
+	// readyGo starts that work off the UI. The test driver runs fyne.Do
+	// on the caller's goroutine, so the tests run it on theirs instead.
+	readyGo func(func())
 
 	// the paths (paths.go): pathTiles are Welcome's Fresh and Update and
 	// pathHelp the chosen one's sentence; the Base page's plan, its ask
 	// counter and rows, the file picked; the Changes page's plan and ask
 	// counter.
-	pathTiles    map[string]*pathTile
+	pathTiles    map[string]*choiceCard
 	pathHelp     *quietText
 	baseBox      *fyne.Container
 	basePlan     *runner.Plan
@@ -315,6 +357,8 @@ func New(a fyne.App, opt Options) *Wizard {
 	w.previewStart, w.previewQuit = startPreview, quitPreview
 	w.previewGrace, w.previewPoll = 3*time.Second, time.Second
 	w.planAsk = w.planOf
+	w.getReady = w.prepareAndDoctor
+	w.readyGo = func(f func()) { go f() }
 	w.treeSize = hostinfo.TreeSize
 	w.cleanRun = w.clean
 	w.partsAfter = uiAfter
@@ -346,58 +390,31 @@ func New(a fyne.App, opt Options) *Wizard {
 	}
 	w.win = a.NewWindow(opt.Cfg.Game.Name + " build wizard")
 	w.body = container.NewStack()
-	w.back = widget.NewButton(backText, func() { w.move(-1) })
-	w.next = widget.NewButton(nextText, w.onNext)
-	w.next.Importance = widget.HighImportance
+	w.back = widget.NewButton(backText, w.onBack)
+	w.next, w.nextObj = primaryButton(nextText, nil, w.onNext)
 	w.tips = newTipLayer()
 	w.pages = []*page{
 		w.welcomePage(), w.checksPage(), w.dumpPage(), w.targetPage(),
 		w.optionsPage(), w.summaryPage(), w.buildPage(), w.donePage(),
 		w.basePage(), w.changesPage(),
 	}
-	page := container.NewBorder(w.header(), w.bottom(), nil, nil, container.NewPadded(w.body))
+	// The column never narrower than the boards' minimum: a smaller window
+	// clips its edge rather than squeezing the cards (D4).
+	body := container.New(&minWidth{frameMinWidth}, container.New(layout.NewCustomPaddedLayout(14, 10, 22, 22), w.body))
+	page := container.NewBorder(w.header(), w.bottom(), nil, nil, body)
 	// A tip sits where its item was: a resize moves the item, so it goes.
 	resized := func(s fyne.Size) { w.tips.hide(nil); w.fitDialogs(s) }
 	w.win.SetContent(container.NewStack(newSizeWatch(resized), page, w.tips.layer))
-	w.win.Resize(fyne.NewSize(780, 580))
+	w.win.Resize(fyne.NewSize(frameWidth, frameHeight))
+	// Fyne drops on the window, not on a widget: Your game takes them.
+	w.win.SetOnDropped(func(_ fyne.Position, items []fyne.URI) {
+		if w.cur == pDump {
+			w.dumpZone.dropped(items)
+		}
+	})
 	w.win.SetCloseIntercept(w.onClose)
 	w.render(pWelcome)
 	return w
-}
-
-// header is the page title, "Step n of 8" and the step bar (D1): the
-// text carries the step for a reader who cannot see the bar's fill.
-func (w *Wizard) header() fyne.CanvasObject {
-	w.title = widget.NewLabelWithStyle("", fyne.TextAlignLeading, fyne.TextStyle{Bold: true})
-	w.title.SizeName = theme.SizeNameSubHeadingText
-	w.step = newQuiet(theme.SizeNameCaptionText, fyne.TextAlignTrailing, fyne.TextStyle{})
-	w.stepBar = newThinBar(len(w.pages))
-	line := container.NewBorder(nil, nil, w.title, container.NewVBox(layout.NewSpacer(), w.step))
-	rows := []fyne.CanvasObject{line, w.stepBar}
-	if s := w.opt.Source; s != nil {
-		rows = append(rows, blockedLine(SourceBanner(s.Commit, s.Dirty, s.Local.Path)))
-	}
-	return container.NewPadded(container.NewVBox(rows...))
-}
-
-// bottom is Back and Next with the credits button centred between them,
-// so the credits are one tap away on every page (the user's 2026-10-19
-// request), then the version: small, low contrast, at the bottom right
-// of every page (the user's 2026-10-15 request). The pins a bug report
-// wants are in the Summary's technical details.
-func (w *Wizard) bottom() fyne.CanvasObject {
-	w.credits = widget.NewButton(creditsButton, func() { d, _ := w.creditsDialog(); d.Show() })
-	nav := container.NewBorder(nil, nil, w.back, w.next, container.NewCenter(newOutlineButton(w.credits)))
-	f := footerText
-	if w.opt.Cfg.Release.Dev {
-		f = footerDev
-	}
-	w.footer = newQuiet(theme.SizeNameCaptionText, fyne.TextAlignTrailing, fyne.TextStyle{})
-	w.footer.Truncation = fyne.TextTruncateEllipsis
-	w.footer.SetText(fmt.Sprintf(f, w.opt.Version))
-	pad := theme.Padding()
-	return container.NewVBox(container.NewPadded(nav),
-		container.New(layout.NewCustomPaddedLayout(-2*pad, 0, 0, pad), w.footer))
 }
 
 // pinsText names the exact sources of this wizard, for a bug report.
@@ -539,17 +556,16 @@ func (w *Wizard) render(i int) {
 	w.cur = i
 	p := w.pages[i]
 	w.title.SetText(p.title)
-	// The step is the page's place on the chosen path, whose length
-	// differs (D1).
-	o := w.order()
-	k := slices.Index(o, i)
-	if k < 0 {
-		k = min(i, len(o)-1)
+	// Welcome's heading is the larger one of the boards.
+	w.title.SizeName = sizeHeading
+	if i == pWelcome {
+		w.title.SizeName = sizeHeadingBig
 	}
-	w.step.SetText(fmt.Sprintf(stepText, k+1, len(o)))
-	// The current page counts as reached: step 2 of 8 fills two segments.
-	w.stepBar.Segments = len(o)
-	w.stepBar.SetValue(float64(k+1) / float64(len(o)))
+	w.title.Refresh()
+	// The steps are the chosen path's, whose length differs (D4).
+	w.showSteps(i)
+	w.showHeadSub()
+	w.showChip()
 	// A tip belongs to the page it was opened on.
 	w.tips.hide(nil)
 	w.body.Objects = []fyne.CanvasObject{p.obj}
@@ -574,7 +590,11 @@ func (w *Wizard) show(i int) {
 func (w *Wizard) refreshNav() {
 	p := w.pages[w.cur]
 	text := p.next
-	if text == "" {
+	switch {
+	case text != "":
+	case w.cur == pWelcome:
+		text = startText
+	default:
 		text = nextText
 	}
 	w.next.SetText(text)
@@ -583,15 +603,45 @@ func (w *Wizard) refreshNav() {
 	} else {
 		w.next.Disable()
 	}
-	if w.cur == pWelcome || w.cur == pDone || w.building || w.checking {
+	// While the build runs Cancel takes Next's place (D9).
+	if w.building {
+		w.nextObj.Hide()
+		w.cancelBtn.Show()
+	} else {
+		w.cancelBtn.Hide()
+		w.nextObj.Show()
+	}
+	// Done's Back is Start over (D10): the first step again, the folders
+	// and the game's path kept.
+	back := backText
+	if w.cur == pDone {
+		back = startOverText
+	}
+	w.back.SetText(back)
+	if w.cur == pWelcome || w.building {
 		w.back.Disable()
 	} else {
 		w.back.Enable()
 	}
-	if w.checking {
-		w.retry.Disable()
-	} else {
-		w.retry.Enable()
+	if w.retry != nil {
+		if w.checking {
+			w.retry.Disable()
+		} else {
+			w.retry.Enable()
+		}
+	}
+}
+
+func (w *Wizard) onBack() {
+	if w.cur != pDone {
+		w.move(-1)
+		return
+	}
+	for _, p := range w.order() {
+		if _, step := stepNames[p]; step {
+			w.show(p)
+			return
+		}
 	}
 }
 
@@ -599,14 +649,18 @@ func (w *Wizard) onNext() {
 	switch w.cur {
 	case pWelcome:
 		w.leaveWelcome()
+		// Getting ready starts with Start and runs behind the next pages
+		// (D5): the player picks the game while the tools come down.
+		if w.doctor == nil && !w.checking {
+			w.runChecks()
+		}
 	case pDump:
-		if err := w.checkDump(); err != nil {
-			w.dumpNote.SetText(err.Error())
-			w.dumpNote.Show()
+		if !w.dumpNext() {
 			return
 		}
 	case pSummary:
-		if w.plan.XbeRisk() != runner.XbeFine {
+		// Your game asked already about this path's verdict (D6).
+		if w.plan.XbeRisk() != runner.XbeFine && !w.xbeAnswered() {
 			d, _ := w.modCodeDialog()
 			d.Show()
 			return
@@ -622,14 +676,19 @@ func (w *Wizard) onNext() {
 // files or another release, as stopDialog does: the way back first, and
 // no default, so Enter never starts it.
 func (w *Wizard) modCodeDialog() (_ dialog.Dialog, body fyne.CanvasObject) {
+	return w.xbeDialog(w.plan, func() { w.move(1) })
+}
+
+// xbeDialog is modCodeDialog for plan p, onward the way on.
+func (w *Wizard) xbeDialog(p *runner.Plan, onward func()) (_ dialog.Dialog, body fyne.CanvasObject) {
 	var d *dialog.CustomDialog
 	back := widget.NewButtonWithIcon(modCodeBack, theme.NavigateBackIcon(), func() { d.Hide() })
 	build := widget.NewButtonWithIcon(modCodeConfirm, theme.WarningIcon(), func() {
 		d.Hide()
-		w.move(1)
+		onward()
 	})
 	build.Importance = widget.DangerImportance
-	title, text := xbeQuestion(w.plan)
+	title, text := xbeQuestion(p)
 	body = container.NewVBox(para(text), container.NewHBox(layout.NewSpacer(), back, build))
 	d = dialog.NewCustomWithoutButtons(title, body, w.win)
 	d.Resize(fyne.NewSize(stopWidth(w.win.Canvas().Size().Width), 0))
@@ -767,11 +826,7 @@ func (w *Wizard) welcomePage() *page {
 		w.saveSettings()
 	})
 	upd.SetChecked(!w.settings.NoUpdateCheck)
-	items := []fyne.CanvasObject{
-		heading,
-		para(welcomeIntro(c.Game.Name, c.Targets)),
-		w.statements(),
-		w.pathChoice(),
+	inside := []fyne.CanvasObject{
 		container.NewBorder(nil, nil, bold(buildFolder), nil, folderIs),
 		container.NewBorder(nil, nil, nil, change, w.rootLabel),
 		w.foundLabel,
@@ -781,7 +836,17 @@ func (w *Wizard) welcomePage() *page {
 		upd,
 	}
 	if w.firstRun {
-		items = append(items, para(unsignedText))
+		inside = append(inside, para(unsignedText))
+	}
+	// Most players keep the folders: they wait behind a disclosure, which
+	// opens itself when one of them is in the way.
+	w.folders = widget.NewAccordion(widget.NewAccordionItem(foldersTitle, container.NewVBox(inside...)))
+	items := []fyne.CanvasObject{
+		heading,
+		para(welcomeIntro(c.Game.Name, c.Targets)),
+		w.statements(),
+		w.pathChoice(),
+		w.folders,
 	}
 	w.showOutClash()
 	w.showFolderFound()
@@ -807,6 +872,9 @@ func (w *Wizard) showOutClash() {
 	if msg := outClashText[w.outClash()]; msg != "" {
 		w.outNote.SetText(msg)
 		w.outNote.Show()
+		if w.folders != nil {
+			w.folders.Open(0)
+		}
 	} else {
 		w.outNote.SetText("")
 		w.outNote.Hide()
@@ -842,6 +910,14 @@ func (w *Wizard) setRoot(p string) {
 	w.showOutClash()
 	w.showFolderFound()
 	w.env, w.doctor = nil, nil
+	// A run under way is the old folder's: dropped, so Start runs the
+	// checks again in this one rather than keep that folder's tools.
+	if w.checking {
+		w.checksRun.Add(1)
+		w.checking = false
+		w.checksErr = nil
+		w.showChip()
+	}
 	w.refreshNav()
 }
 
@@ -859,6 +935,11 @@ func (w *Wizard) setOut(p string) {
 	w.saveSettings()
 	w.outLabel.SetText(p)
 	w.showOutClash()
+	// Review's Change picks it too: its row, the plan and the steps name
+	// the folder, so the page is drawn again.
+	if w.cur == pSummary {
+		w.fillSummary()
+	}
 	w.refreshNav()
 }
 
@@ -896,6 +977,9 @@ func (w *Wizard) checksPage() *page {
 	obj := container.NewBorder(nil, bottom, nil, nil, w.checksView)
 	w.checksLog.relayout = obj.Refresh
 	w.setRows(checkRows(w.opt.Cfg, nil, nil, nil, false))
+	// No step of its own since getting ready runs behind the pages (D5):
+	// Platforms' "What was checked" shows this page's parts.
+	w.checksObj = obj
 	return &page{title: titleChecks, obj: obj, enter: func() {
 		if w.doctor == nil && !w.checking {
 			w.runChecks()
@@ -917,44 +1001,94 @@ func (w *Wizard) okTargets() []string {
 }
 
 func (w *Wizard) runChecks() {
+	// One run at a time: Check again and the install pollers can ask
+	// while one runs, and two runs would fetch into one folder at once.
+	if w.checking {
+		return
+	}
+	run := w.checksRun.Add(1)
+	stale := func() bool { return w.checksRun.Load() != run }
+	// The folder as it is now: the player may change it while this runs.
+	root := w.root
 	w.checking = true
-	w.doctor = nil
+	w.doctor, w.checksErr, w.readyWhat = nil, nil, ""
 	w.checksLog.Clear()
 	w.checksBar.SetValue(0)
+	w.dumpBar.SetValue(0)
 	w.setRows(checkRows(w.opt.Cfg, nil, nil, nil, false))
+	w.showChip()
+	w.fillDumpCard()
+	// Platforms' notice (Check again) goes while the run is under way.
+	if w.cur == pTarget {
+		w.fillTargets()
+	}
 	w.refreshNav()
-	go func() {
-		log := w.checksLog.Append
-		var d *runner.Doctor
+	w.readyGo(func() {
+		// Each line also tells Your game's card what getting ready is on.
+		log := func(s string) {
+			if stale() {
+				return
+			}
+			w.checksLog.Append(s)
+			if what := readyWhat(s); what != "" {
+				fyne.Do(func() { w.showReadyWhat(what) })
+			}
+		}
 		// doctor is one more step after Prepare's: the bar is full only
-		// when its report has parsed.
+		// when its report has parsed. Your game's card shows the same bar.
 		step := func(done, total int) {
-			fyne.Do(func() { w.checksBar.SetValue(float64(done) / float64(total+1)) })
+			fyne.Do(func() {
+				if stale() {
+					return
+				}
+				v := float64(done) / float64(total+1)
+				w.checksBar.SetValue(v)
+				w.dumpBar.SetValue(v)
+			})
 		}
-		env, err := Prepare(context.Background(), w.opt.Cfg, w.opt.Pins, w.root, w.opt.DevGame, w.local(), log, step)
-		if err == nil {
-			log("doctor: " + runner.Display(w.opt.Cfg.Game.Slug, []string{"doctor", "--json"}))
-			d, err = env.Runner.Doctor(context.Background(), LogWriter(func(s string) { log("  " + s) }))
-		}
+		env, d, err := w.getReady(root, log, step)
 		// The pane's one visible line ends on the outcome in plain words.
 		if err != nil {
 			// The error's own words stay in the pane's full log; its last
 			// line is the plain one.
 			log("  " + err.Error())
-			w.checksLog.Fail(fmt.Sprintf(checksStopped, lowerFirst(plainPrepare(err))))
+			if !stale() {
+				w.checksLog.Fail(fmt.Sprintf(checksStopped, lowerFirst(plainPrepare(err))))
+			}
 		} else {
 			log(checksDone)
 		}
 		fyne.Do(func() {
+			if stale() {
+				w.Logf("checks: a run for an earlier build folder ended; dropped")
+				return
+			}
 			w.checking = false
-			w.env, w.doctor = env, d
+			w.env, w.doctor, w.checksErr = env, d, err
 			if err != nil {
 				w.Logf("checks failed: %v", err)
 			}
 			w.showChecks(err)
+			w.showChip()
+			w.dumpToolsReady()
+			if w.cur == pTarget {
+				w.fillTargets()
+			}
 			w.refreshNav()
 		})
-	}()
+	})
+}
+
+// prepareAndDoctor is getting ready in root: the tools and the game's
+// source, then the CLI's report on this computer.
+func (w *Wizard) prepareAndDoctor(root string, log func(string), step func(done, total int)) (*Env, *runner.Doctor, error) {
+	env, err := Prepare(context.Background(), w.opt.Cfg, w.opt.Pins, root, w.opt.DevGame, w.local(), log, step)
+	if err != nil {
+		return env, nil, err
+	}
+	log("doctor: " + runner.Display(w.opt.Cfg.Game.Slug, []string{"doctor", "--json"}))
+	d, err := env.Runner.Doctor(context.Background(), LogWriter(func(s string) { log("  " + s) }))
+	return env, d, err
 }
 
 // showChecks fills the table from the report (or the failure).
@@ -1168,239 +1302,20 @@ func (w *Wizard) runBrew(command string) {
 	}()
 }
 
-// --- dump
-
-func (w *Wizard) dumpPage() *page {
-	w.dumpEntry = widget.NewEntry()
-	w.dumpEntry.SetPlaceHolder(dumpPlaceholder)
-	w.dumpEntry.OnChanged = func(string) { w.dumpNote.SetText(""); w.dumpNote.Hide(); w.refreshNav() }
-	w.dumpNote = para("")
-	w.dumpNote.Importance = widget.DangerImportance
-	w.dumpNote.Hide()
-	items := []fyne.CanvasObject{para(dumpIntro(w.opt.Cfg.Game.Name))}
-	if !w.opt.NoDialog {
-		items = append(items, container.NewHBox(
-			widget.NewButton(chooseImage, func() { w.pickDump(false) }),
-			widget.NewButton(chooseFolder, func() { w.pickDump(true) })))
-	}
-	items = append(items, w.dumpEntry, w.dumpNote)
-	return &page{title: titleDump, obj: container.NewVBox(items...),
-		ready: func() bool { return strings.TrimSpace(w.dumpEntry.Text) != "" }}
-}
-
-func (w *Wizard) pickDump(folder bool) {
-	opts := []zenity.Option{zenity.Title(dumpDialogTitle(w.opt.Cfg.Game.Name))}
-	if folder {
-		opts = append(opts, zenity.Directory())
-	} else {
-		opts = append(opts, zenity.FileFilters{{Name: disksTitle, Patterns: []string{"*.iso", "*.xiso"}, CaseFold: true}})
-	}
-	p, err := zenity.SelectFile(opts...)
-	if err == nil {
-		w.dumpEntry.SetText(p)
-		return
-	}
-	if errors.Is(err, zenity.ErrCanceled) {
-		return
-	}
-	w.Logf("file dialog: %v; using Fyne's", err)
-	if folder {
-		dialog.ShowFolderOpen(func(u fyne.ListableURI, err error) {
-			if u != nil {
-				w.dumpEntry.SetText(u.Path())
-			}
-		}, w.win)
-		return
-	}
-	dialog.ShowFileOpen(func(r fyne.URIReadCloser, err error) {
-		if r != nil {
-			w.dumpEntry.SetText(r.URI().Path())
-			r.Close()
-		}
-	}, w.win)
-}
-
-// playerError is an error whose text is a sentence for the player, shown
-// as it is under the path; Go's error-string style does not apply to it.
-type playerError string
-
-func (e playerError) Error() string { return string(e) }
-
-// checkDump is the path check before the CLI's own (the title, the files).
-func (w *Wizard) checkDump() error {
-	p := strings.TrimSpace(w.dumpEntry.Text)
-	st, err := os.Stat(p)
-	if err != nil {
-		return playerError(fmt.Sprintf(dumpNothing, p))
-	}
-	need := w.needBytes()
-	var dumpBytes uint64
-	if st.IsDir() {
-		if _, err := os.Stat(filepath.Join(p, "default.xbe")); err != nil {
-			return playerError(fmt.Sprintf(dumpNoXBE, p))
-		}
-		dumpBytes = hostinfo.TreeSize(p)
-	} else {
-		dumpBytes = uint64(st.Size())
-		need += dumpBytes
-	}
-	// The bundle carries the game files again, in the output folder: on
-	// the build folder's disk the two needs draw on one free figure.
-	bundle := hostinfo.BundleNeed(dumpBytes)
-	if w.sameVolume(w.root, w.out) {
-		need += bundle
-	} else if free, err := w.free(w.out); err == nil && free < bundle {
-		return playerError(fmt.Sprintf(dumpNoSpaceOut, float64(free)/1e9, float64(bundle)/1e9))
-	}
-	if free, err := w.free(w.root); err == nil && free < need {
-		return playerError(plainPrepare(&SpaceError{Free: free, Need: need}))
-	}
-	abs, err := filepath.Abs(p)
-	if err == nil {
-		p = abs
-	}
-	if st.IsDir() && hostinfo.Overlaps(w.out, p) {
-		return playerError(outClashText[hostinfo.ClashDump])
-	}
-	w.st.Dump = p
-	return nil
-}
-
-// --- target
-
-func (w *Wizard) targetPage() *page {
-	w.targetBox = container.NewVBox()
-	return &page{title: titleTarget, obj: container.NewVScroll(w.targetBox), enter: w.fillTargets,
-		ready: func() bool {
-			ok := w.okTargets()
-			for _, t := range w.st.Builds() {
-				if !slices.Contains(ok, t) {
-					return false
-				}
-			}
-			return true
-		}}
-}
-
-// fillTargets offers the platforms this computer can build: a box each on
-// Fresh, so one run makes several installers, and one choice on Update,
-// whose base is one platform's build. A choice it cannot build is dropped.
-func (w *Wizard) fillTargets() {
-	ok := w.okTargets()
-	if w.st.Update() {
-		if !slices.Contains(ok, w.st.Target) && len(ok) > 0 {
-			w.st.Target = ok[0]
-		}
-	} else {
-		// The fresh ticks, kept through a visit to Update's one choice.
-		chosen := w.st.Targets
-		if len(chosen) == 0 {
-			chosen = []string{w.st.Target}
-		}
-		var keep []string
-		for _, t := range chosen {
-			if slices.Contains(ok, t) {
-				keep = append(keep, t)
-			}
-		}
-		if len(keep) == 0 && len(ok) > 0 {
-			keep = ok[:1]
-		}
-		w.st.SetTargets(keep)
-	}
-	w.targetRadios = map[string]*widget.RadioGroup{}
-	w.targetChecks = map[string]*widget.Check{}
-	intro := targetIntro
-	if w.st.Update() {
-		intro = targetIntroUpdate
-	}
-	items := []fyne.CanvasObject{para(intro)}
-	for _, t := range ok {
-		t := t
-		var choice fyne.CanvasObject
-		if w.st.Update() {
-			choice = w.targetRadio(t)
-		} else {
-			choice = w.targetCheck(t)
-		}
-		items = append(items, container.NewHBox(widget.NewIcon(platformIcon(t)), choice))
-	}
-	if w.doctor != nil {
-		for _, t := range w.opt.Cfg.Targets {
-			if good, _ := w.doctor.Target(t); !good {
-				items = append(items, container.NewBorder(nil, nil, widget.NewIcon(platformIcon(t)), nil,
-					blockedLine(fmt.Sprintf(targetBlocked, model.TargetLabels[t]))))
-			}
-		}
-	}
-	if hostinfo.IsDeck() {
-		items = append(items, para(targetDeck))
-	}
-	w.targetBox.Objects = items
-	w.targetBox.Refresh()
-}
-
-// targetCheck is a Fresh platform's box. The last ticked one stays: a
-// build makes at least one platform.
-func (w *Wizard) targetCheck(t string) *widget.Check {
-	c := widget.NewCheck(model.TargetLabels[t], nil)
-	c.SetChecked(slices.Contains(w.st.Targets, t))
-	c.OnChanged = func(on bool) {
-		ts := slices.DeleteFunc(slices.Clone(w.st.Targets), func(x string) bool { return x == t })
-		if on {
-			ts = append(ts, t)
-		}
-		if len(ts) == 0 {
-			c.SetChecked(true)
-			return
-		}
-		w.st.SetTargets(ts)
-		w.settings.Targets = hostinfo.Targets(w.st.Targets)
-		w.saveSettings()
-		w.refreshNav()
-	}
-	w.targetChecks[t] = c
-	return c
-}
-
-// targetRadio is an Update platform's choice: one single-choice group
-// per platform, so each can carry its glyph; choosing one clears the
-// others, as one group would.
-func (w *Wizard) targetRadio(t string) *widget.RadioGroup {
-	r := widget.NewRadioGroup([]string{model.TargetLabels[t]}, nil)
-	r.Required = true
-	if t == w.st.Target {
-		r.SetSelected(model.TargetLabels[t])
-	}
-	r.OnChanged = func(s string) {
-		if s == "" {
-			return
-		}
-		w.st.Target = t
-		for other, g := range w.targetRadios {
-			if other != t {
-				g.SetSelected("")
-			}
-		}
-		w.refreshNav()
-	}
-	w.targetRadios[t] = r
-	return r
-}
-
 // --- options
 
 func (w *Wizard) optionsPage() *page {
-	var items []fyne.CanvasObject
+	// One card (D8), an option to a row, split by rules.
+	var rows []fyne.CanvasObject
 	w.texReplaced = map[string]*quietText{}
 	tex := slices.ContainsFunc(w.opt.Cfg.Options, func(o gamecfg.Option) bool { return o.Flag == texFlag })
 	for _, o := range w.opt.Cfg.Options {
 		objs, sync := w.optionControl(o)
-		items = append(items, objs...)
+		row := slices.Clone(objs)
 		w.optionsSync = append(w.optionsSync, sync)
 		h, font := w.optionHint(o)
 		if h != nil {
-			items = append(items, h)
+			row = append(row, h)
 		}
 		if font != nil {
 			w.fonts = append(w.fonts, font)
@@ -1409,24 +1324,43 @@ func (w *Wizard) optionsPage() *page {
 		switch {
 		case o.Flag == texFlag && w.tex == nil:
 			w.tex = w.texControls(o)
-			items = append(items, w.tex.box)
+			row = append(row, w.tex.box)
 		case pack && tex && o.Flag != texFlag:
 			r := hintText(texReplaced)
 			r.Hide()
 			w.texReplaced[o.Key] = r
-			items = append(items, r)
+			row = append(row, r)
 		}
+		if len(rows) > 0 {
+			rows = append(rows, widget.NewSeparator())
+		}
+		rows = append(rows, container.NewVBox(row...))
 	}
-	if len(items) == 0 {
+	var items []fyne.CanvasObject
+	if len(rows) == 0 {
 		items = append(items, para(optionsNone))
 	} else {
-		items = append([]fyne.CanvasObject{para(optionsIntro)}, items...)
+		reset := widget.NewButtonWithIcon(optionsReset, theme.HistoryIcon(), w.resetOptions)
+		intro := container.NewBorder(nil, nil, nil, container.NewVBox(reset), para(optionsIntro))
+		items = append(items, intro, card(rows...))
 	}
 	w.optionsNote = newQuiet("", fyne.TextAlignLeading, fyne.TextStyle{})
 	w.optionsNote.Wrapping = fyne.TextWrapBreak
 	return &page{title: titleOptions, obj: container.NewBorder(nil, w.optionsNote, nil, nil,
 		container.NewVScroll(container.NewVBox(items...))), enter: w.fillOptions,
 		leave: func() { w.stopPreview() }}
+}
+
+// resetOptions is Reset to recommended: every option back to the game's
+// default, the controls following.
+func (w *Wizard) resetOptions() {
+	for _, o := range w.opt.Cfg.Options {
+		if err := w.st.Set(o.Key, o.DefaultValue()); err != nil {
+			w.errorBox(fmt.Errorf("option %s: %w", o.Key, err))
+			return
+		}
+	}
+	w.fillOptions()
 }
 
 // optionControl is one option's control: a checkbox for a bool, radio
@@ -1473,8 +1407,15 @@ func (w *Wizard) optionControl(o gamecfg.Option) (objs []fyne.CanvasObject, sync
 			show()
 		}
 		sync()
-		return []fyne.CanvasObject{widget.NewLabel(o.Label),
-			container.NewBorder(nil, nil, nil, readout, s)}, sync
+		objs = []fyne.CanvasObject{widget.NewLabel(o.Label), container.NewBorder(nil, nil, nil, readout, s)}
+		// The ends' words under the slider, where the game names them.
+		lo, hi := o.Labels[vals[0]], o.Labels[vals[len(vals)-1]]
+		if lo != "" || hi != "" {
+			right := newQuiet(theme.SizeNameCaptionText, fyne.TextAlignTrailing, fyne.TextStyle{})
+			right.SetText(hi)
+			objs = append(objs, container.NewGridWithColumns(2, hintText(lo), right))
+		}
+		return objs, sync
 	}
 	if len(o.Values) > 3 {
 		sel := widget.NewSelect(o.Values, set)
@@ -1669,7 +1610,10 @@ func (w *Wizard) summaryPage() *page {
 	w.summaryAcc = widget.NewAccordion(widget.NewAccordionItem(technicalDetails, w.summaryTech))
 	w.summaryPlan = container.NewVBox()
 	return &page{title: titleSummary, obj: container.NewVScroll(container.NewVBox(w.summaryBox, w.summaryAcc)),
-		next: summaryNext, enter: w.fillSummary, ready: func() bool { return !w.cannotUpdate() }}
+		next: summaryNext, enter: w.fillSummary,
+		// The output folder is checked here too: Review's Change picks it,
+		// and the game's folder it must stay out of is chosen after Welcome.
+		ready: func() bool { return !w.cannotUpdate() && w.outClash() == "" }}
 }
 
 func (w *Wizard) seedArg() string {
@@ -1695,33 +1639,43 @@ func optionText(o gamecfg.Option, v string) string {
 
 func (w *Wizard) fillSummary() {
 	c := w.opt.Cfg
-	items := []fyne.CanvasObject{
-		para(fmt.Sprintf(summaryGame, c.Game.Name, c.Release.Tag)),
-		para(fmt.Sprintf(summaryFolder, w.root)),
-		para(fmt.Sprintf(summaryOut, w.out)),
-		para(platformLine(w.st.Builds())),
-		w.summaryPlan,
-	}
-	var changed []fyne.CanvasObject
+	// The definition list (D8): each answer with a Change link to where
+	// it was given.
+	var changed []string
 	for _, o := range c.Options {
 		if v := w.st.Value(o.Key); v != o.DefaultValue() {
-			changed = append(changed, para(fmt.Sprintf(summarySetting, o.Label, optionText(o, v))))
+			changed = append(changed, fmt.Sprintf(summarySetting, o.Label, optionText(o, v)))
 		}
 	}
-	if len(changed) == 0 {
-		items = append(items, para(summaryShipped))
-	} else {
-		items = append(items, para(summarySettings),
-			container.New(layout.NewCustomPaddedLayout(0, 0, 2*theme.Padding(), 0), container.NewVBox(changed...)))
+	settings := reviewShipped
+	if len(changed) > 0 {
+		settings = strings.Join(changed, "\n")
 	}
+	game := fmt.Sprintf(reviewGameText, c.Game.Name, c.Release.Tag)
+	if w.st.Dump != "" {
+		game += "\n" + w.st.Dump
+	}
+	rows := []defRow{
+		{reviewGame, game, w.changeTo(pDump)},
+		{reviewFor, targetNames(w.st.Builds()), w.changeTo(pTarget)},
+		{reviewSettings, settings, w.changeTo(pOptions)},
+		{reviewFinished, w.out, w.pickOut},
+	}
+	var data []fyne.CanvasObject
 	if ts := w.st.Builds(); len(ts) > 1 {
 		for _, t := range ts {
-			items = append(items, para(fmt.Sprintf(summaryDataFor, platformName[t], c.Data[t])))
+			data = append(data, hintText(fmt.Sprintf(summaryDataFor, platformName[t], c.Data[t])))
 		}
 	} else {
-		items = append(items, para(fmt.Sprintf(summaryData, c.Data[w.st.Target])))
+		data = append(data, hintText(fmt.Sprintf(summaryData, c.Data[w.st.Target])))
 	}
-	items = append(items, w.jobsSelect(), under(hintText(jobsHint)))
+	items := []fyne.CanvasObject{defList(rows)}
+	if msg := outClashText[w.outClash()]; msg != "" {
+		note := para(msg)
+		note.Importance = widget.DangerImportance
+		items = append(items, note)
+	}
+	items = append(items, container.NewVBox(data...), w.summaryPlan)
 	rebuild := widget.NewCheck(summaryRebuild, nil)
 	rebuild.SetChecked(w.st.Clean)
 	rebuild.OnChanged = func(on bool) {
@@ -1733,7 +1687,13 @@ func (w *Wizard) fillSummary() {
 		}
 		w.fillSummary()
 	}
-	items = append(items, rebuild, under(hintText(rebuildHint)))
+	adv := widget.NewAccordion(widget.NewAccordionItem(reviewAdvanced, container.NewVBox(
+		w.jobsSelect(), under(hintText(jobsHint)), rebuild, under(hintText(rebuildHint)))))
+	if w.st.Clean {
+		// A rebuild the player asked for stays in sight.
+		adv.Open(0)
+	}
+	items = append(items, adv)
 	w.summaryBox.Objects = items
 	w.summaryBox.Refresh()
 
@@ -1754,12 +1714,44 @@ func (w *Wizard) fillSummary() {
 	w.askPlan()
 }
 
-// platformLine is the Summary's platform line, plural for several.
-func platformLine(ts []string) string {
-	if len(ts) > 1 {
-		return fmt.Sprintf(summaryPlatforms, targetNames(ts))
+// changeTo is a Review row's Change: back to page p, where that answer
+// was given. nil when the path does not pass p.
+func (w *Wizard) changeTo(p int) func() {
+	if !slices.Contains(w.order(), p) {
+		return nil
 	}
-	return fmt.Sprintf(summaryPlatform, targetNames(ts))
+	return func() { w.show(p) }
+}
+
+// defRow is one row of Review's list: the term, the answer, and what
+// Change does (nil for no link).
+type defRow struct {
+	term, value string
+	change      func()
+}
+
+// defList is Review's definition list in a card: the terms in a quiet
+// column, the answers wrapping beside them, a Change link at the right.
+func defList(rows []defRow) fyne.CanvasObject {
+	var objs []fyne.CanvasObject
+	for i, r := range rows {
+		if i > 0 {
+			objs = append(objs, widget.NewSeparator())
+		}
+		term := newQuiet(sizeSmall, fyne.TextAlignLeading, fyne.TextStyle{})
+		term.SetText(r.term)
+		val := widget.NewLabel(r.value)
+		val.Wrapping = fyne.TextWrapBreak
+		var link fyne.CanvasObject
+		if r.change != nil {
+			b := widget.NewButton(reviewChange, r.change)
+			b.Importance = widget.LowImportance
+			link = b
+		}
+		objs = append(objs, container.NewBorder(nil, nil,
+			container.New(&fixedWidth{w: 120}, term), link, val))
+	}
+	return card(objs...)
 }
 
 // targetNames are the platforms' names for a sentence.
@@ -1776,23 +1768,17 @@ func targetNames(ts []string) string {
 func (w *Wizard) buildPage() *page {
 	w.buildLog = newLogPane(nil)
 	w.bar = newThinBar(0)
-	w.bar.Height = 10
-	w.cancelBtn = widget.NewButton(cancelText, func() {
-		d, _ := w.stopDialog()
-		d.Show()
-	})
+	w.bar.Height = 8
 	w.overall = newQuiet("", fyne.TextAlignLeading, fyne.TextStyle{})
 	w.overall.Truncation = fyne.TextTruncateEllipsis
 	w.buildParts = newPartsView(w.partLines)
-	// The bar is thinner than the button: centred beside it.
-	bar := container.NewVBox(layout.NewSpacer(), w.bar, layout.NewSpacer())
 	w.buildTex = newQuiet("", fyne.TextAlignLeading, fyne.TextStyle{})
 	w.buildTex.Wrapping = fyne.TextWrapWord
 	w.buildTex.Hide()
-	top := container.NewVBox(para(buildIntro), w.buildTex, w.overall, container.NewBorder(nil, nil, nil, w.cancelBtn, bar))
+	top := container.NewVBox(para(buildIntro), w.buildTex, w.overall, w.bar)
 	// The parts scroll between the bar and the Details pane, which holds
 	// every line of the build together.
-	obj := container.NewBorder(top, w.buildLog.obj, nil, nil, container.NewVScroll(w.buildParts.box))
+	obj := container.NewBorder(top, w.buildLog.obj, nil, nil, container.NewVScroll(card(w.buildParts.box)))
 	w.buildLog.relayout = obj.Refresh
 	return &page{title: titleBuild, obj: obj, enter: w.startBuild, ready: func() bool { return !w.building }, next: nextText}
 }
@@ -2243,7 +2229,11 @@ func (w *Wizard) fillDone() {
 	c := w.opt.Cfg
 	var items []fyne.CanvasObject
 	var f *buildFailure
-	retry := []fyne.CanvasObject{widget.NewButton(retryText, func() { w.show(pBuild) })}
+	// Back to review and Try again (D10): the answers kept, or the same
+	// build again.
+	review := widget.NewButtonWithIcon(backToReview, theme.NavigateBackIcon(), func() { w.show(pSummary) })
+	_, again := primaryButton(tryAgainText, theme.ViewRefreshIcon(), func() { w.show(pBuild) })
+	retry := []fyne.CanvasObject{review, again}
 	results := w.doneResults()
 	var made []targetResult
 	for _, r := range results {
@@ -2268,20 +2258,27 @@ func (w *Wizard) fillDone() {
 			head = fmt.Sprintf(doneReadyFor, platformName[r.Target])
 		}
 		bundle, target := r.Bundle, r.Target
-		items = append(items, bold(head), mono(bundle), para(applyText(target, bundle)))
-		row := []fyne.CanvasObject{widget.NewButton(openBundleFolder, func() { w.openPath(filepath.Dir(bundle)) })}
+		// A card per platform made (D10), its glyph by its heading.
+		icon := widget.NewIcon(theme.NewPrimaryThemedResource(platformIcon(target)))
+		top := container.NewBorder(nil, nil, container.NewCenter(container.NewGridWrap(fyne.NewSquareSize(28), icon)), nil,
+			heading(head, sizeCardTitle))
+		rows := []fyne.CanvasObject{top, mono(bundle), para(applyText(target, bundle))}
+		row := []fyne.CanvasObject{widget.NewButtonWithIcon(openBundleFolder, theme.FolderOpenIcon(),
+			func() { w.openPath(filepath.Dir(bundle)) })}
 		if target == hostinfo.NativeTarget() {
-			row = append(row, widget.NewButton(installNowText, func() { w.installNow(target, bundle) }))
+			_, install := primaryButton(installNowText, theme.DownloadIcon(), func() { w.installNow(target, bundle) })
+			row = append(row, install)
 		}
-		items = append(items, container.NewHBox(row...))
+		rows = append(rows, container.NewHBox(row...))
 		if w.st.Update() && isPatch(bundle) {
 			// The applier refuses another build; the override note is D8's.
-			items = append(items, para(doneWrongBuild))
+			rows = append(rows, para(doneWrongBuild))
 			if note := w.overrideNote(w.plan); note != "" {
-				items = append(items, para(note))
+				rows = append(rows, para(note))
 			}
 		}
-		items = append(items, para(fmt.Sprintf(doneData, c.Data[target])))
+		rows = append(rows, hintText(fmt.Sprintf(doneData, c.Data[target])))
+		items = append(items, card(rows...))
 	}
 	if len(made) > 0 {
 		items = append(items, container.NewBorder(nil, nil, nil, w.freeBtn, w.diskLabel))
@@ -2294,13 +2291,12 @@ func (w *Wizard) fillDone() {
 		items, _ = w.doneChecklist(items)
 		items = append(items, container.NewHBox(retry...), para(doneRetry))
 	default:
-		if len(made) == 0 {
-			items = append(items, bold(doneFailed))
-		}
 		if !errors.As(w.buildErr, &f) {
 			f = &buildFailure{Step: failedStep(w.prog), Err: w.buildErr, Tail: w.buildLog.Tail(tailLines)}
 		}
-		items = append(items, para(fmt.Sprintf(doneStoppedAt, f.Step)))
+		stopped := heading(fmt.Sprintf(failedHeading, f.Step), sizeCardTitle)
+		stopped.Segments[0].(*widget.TextSegment).Style.ColorName = theme.ColorNameError
+		items = append(items, stopped)
 		var said bool
 		items, said = w.doneChecklist(items)
 		// Without a failed part (the build stopped before its first
@@ -2308,11 +2304,13 @@ func (w *Wizard) fillDone() {
 		if ex := failureExcerpt(f.Tail); len(ex) > 0 && !said {
 			items = append(items, bold(doneSaid), mono(strings.Join(ex, "\n")))
 		}
+		// The help card: what to send whoever helps, and its buttons.
+		var help []fyne.CanvasObject
 		var ee *exec.ExitError
 		if errors.As(f.Err, &ee) {
 			q := newQuiet("", fyne.TextAlignLeading, fyne.TextStyle{})
 			q.SetText(fmt.Sprintf(doneExit, ee.ExitCode()))
-			items = append(items, q)
+			help = append(help, q)
 		}
 		// The failed platform's log, not the last platform's.
 		logDir := ""
@@ -2324,14 +2322,16 @@ func (w *Wizard) fillDone() {
 			logDir = filepath.Join(w.env.Game, "build-logs")
 		}
 		if logDir != "" {
-			items = append(items, para(fmt.Sprintf(doneLogs, logDir)))
+			help = append(help, para(fmt.Sprintf(doneLogs, logDir)))
 		} else {
 			// Stopped before the build had its log: the wizard's own has
 			// the error.
 			logDir = w.logFile()
-			items = append(items, para(errorSeeLog), mono(logDir))
+			help = append(help, para(errorSeeLog), mono(logDir))
 		}
-		items = append(items, container.NewHBox(append(w.logButtons(f, logDir), retry...)...), para(doneRetry))
+		help = append(help, container.NewHBox(w.logButtons(f, logDir)...))
+		items = append(items, card(append([]fyne.CanvasObject{heading(helpTitle, sizeCardTitle)}, help...)...),
+			container.NewHBox(retry...), para(doneRetry))
 		if refusedCode(f.Tail) == runner.WhyDisk {
 			// Not a verdict on the build: Retry once space is free.
 			items = append(items, para(doneDisk))

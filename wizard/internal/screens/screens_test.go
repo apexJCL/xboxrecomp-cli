@@ -131,14 +131,18 @@ func TestFrame(t *testing.T) {
 	opt := sampleOptions(t)
 	w := New(a, opt)
 	inline(w)
-	w.render(pChecks)
-	if w.step.Text() != "Step 2 of 8" {
+	w.render(pTarget)
+	if w.step.Text() != "Step 2 of 4" {
 		t.Fatalf("step %q", w.step.Text())
 	}
-	if w.stepBar.Value != 2.0/8 || w.stepBar.filled() != 2 {
+	// The current step counts as reached: step 2 of 4 fills two segments.
+	if w.stepBar.Value != 2.0/4 || w.stepBar.filled() != 2 {
 		t.Fatalf("bar %v (%d filled)", w.stepBar.Value, w.stepBar.filled())
 	}
-	if w.title.Text != titleChecks {
+	if !w.steps.label(1).seg.Style.TextStyle.Bold || w.steps.label(2).seg.Style.TextStyle.Bold {
+		t.Error("the current step's name is not the bold one")
+	}
+	if w.title.Text != titleTarget {
 		t.Fatalf("title %q", w.title.Text)
 	}
 	if !strings.Contains(w.footer.Text(), opt.Version) || strings.Contains(w.footer.Text(), opt.Cfg.Release.Tag) {
@@ -633,7 +637,7 @@ func TestUpdateCheckWaits(t *testing.T) {
 	w.settings.NoUpdateCheck = true
 	test.Tap(w.next)
 	time.Sleep(50 * time.Millisecond)
-	if n := asked.Load(); n != 0 || w.cur != pChecks {
+	if n := asked.Load(); n != 0 || w.cur != pDump {
 		t.Fatalf("%d checks with the box unticked (page %d)", n, w.cur)
 	}
 	test.Tap(w.back)
@@ -738,8 +742,8 @@ func TestScreenshots(t *testing.T) {
 	// software canvas of the window's size, padded as a real window is.
 	c := software.NewCanvas()
 	c.SetContent(w.win.Content())
-	c.Resize(fyne.NewSize(780, 580))
-	w.win.Resize(fyne.NewSize(780, 580))
+	c.Resize(fyne.NewSize(frameWidth, frameHeight))
+	w.win.Resize(fyne.NewSize(frameWidth, frameHeight))
 	n := 0
 	shot := func(name string) {
 		t.Helper()
@@ -804,12 +808,25 @@ func TestScreenshots(t *testing.T) {
 	test.Tap(w.credits)
 	overlayShot("credits")
 
+	// Getting ready runs behind Your game (D5): the chip turns, and the
+	// checked card waits for the tools with their download's bar.
 	w.checking = true
 	w.setRows(checkRows(opt.Cfg, nil, nil, nil, false))
 	w.checksBar.SetValue(2.0 / 4)
 	logLines(w.checksLog, prepLog...)
-	w.render(pChecks)
-	shot("checks-busy")
+	w.render(pDump)
+	shot("your-game")
+	// A made-up path: set as checked without the files the checks stat.
+	setDump := func(p string, err error) {
+		w.dumpEntry.SetText(p)
+		w.dumpPath, w.dumpErr = p, err
+		w.fillDumpCard()
+		w.refreshNav()
+	}
+	w.readyWhat = readyTools
+	w.dumpBar.SetValue(2.0 / 4)
+	setDump(filepath.Join("~", "Games", "disc.iso"), nil)
+	shot("your-game-waiting")
 
 	// A player's tree: the bootstrap cloned the CLI at its pin (the saved
 	// reports are from a developer's checkout).
@@ -824,62 +841,65 @@ func TestScreenshots(t *testing.T) {
 	ready := asPlayer(loadDoctor(t, "doctor.json"))
 	blocked := asPlayer(loadDoctor(t, "doctor-blocked.json"))
 	w.checking = false
-	w.env = &Env{Root: opt.Root, Game: src, Git: "/usr/bin/git"}
+	w.env = &Env{Root: opt.Root, Game: src, Git: "/usr/bin/git", Checked: 3}
 	w.doctor = ready
 	logLines(w.checksLog, append(prepLog[:5:5], "doctor: ./"+opt.Cfg.Game.Slug+" doctor --json", checksDone)...)
 	w.showChecks(nil)
-	w.render(pChecks)
-	shot("checks-ready")
-	w.checksLog.setOpen(true)
-	shot("checks-ready-log-open")
-	w.checksLog.setOpen(false)
+	w.showChip()
+	w.dumpPlan, w.dumpAsked = &runner.Plan{Xbe: &runner.PlanXbe{Verdict: "known", Release: "NTSC-J"}}, true
+	setDump(w.dumpPath, nil)
+	shot("your-game-checked")
+	w.dumpPlan = &runner.Plan{Xbe: &runner.PlanXbe{Verdict: "code", Sections: []string{".text"}}}
+	setDump(w.dumpPath, nil)
+	shot("your-game-modded")
+	setDump(filepath.Join("~", "Games", "disc.7z"), playerError(fmt.Sprintf(dumpArchive, "disc.7z")))
+	shot("your-game-archive")
+	setDump(filepath.Join("~", "Games"), playerError(fmt.Sprintf(dumpNoXBE, filepath.Join("~", "Games"))))
+	shot("your-game-error")
+	w.dumpPlan = &runner.Plan{Xbe: &runner.PlanXbe{Verdict: "known"}}
+	setDump(filepath.Join("~", "Games", "disc.iso"), nil)
 
 	w.doctor = blocked
 	w.showChecks(nil)
-	w.render(pChecks)
-	test.Tap(w.rowParts[targetName("macos")].toggle)
-	shot("checks-blocked-open")
+	w.showChip()
+	w.fillTargets()
+	w.render(pTarget)
+	shot("platforms-blocked")
+	w.doctor = ready
+	w.showChecks(nil)
+	w.showChip()
+	w.fillTargets()
+	w.render(pTarget)
+	shot("platforms")
+	var acc *widget.Accordion
+	walkTree(w.pages[pTarget].obj, func(o fyne.CanvasObject) {
+		if v, ok := o.(*widget.Accordion); ok {
+			acc = v
+		}
+	})
+	acc.Open(0)
+	test.Tap(w.rowParts[rowTools].line)
+	shot("platforms-checked-open")
 
+	// Getting ready stopped: why, Check again and Get help.
 	w.doctor = nil
 	space := &SpaceError{Free: 6 << 30, Need: hostinfo.NeedBytes}
+	w.checksErr = space
 	logLines(w.checksLog, prepLog[:4]...)
 	w.checksLog.Fail(fmt.Sprintf(checksStopped, lowerFirst(plainPrepare(space))))
 	w.checksLog.flush()
 	w.showChecks(space)
-	w.refreshNav()
-	w.render(pChecks)
-	shot("checks-failed")
-
-	// An error with no plain words: the row points at the log.
-	other := errors.New("this developer build names no release tag to clone: run it with --game DIR")
-	logLines(w.checksLog, prepLog[:4]...)
-	w.checksLog.Fail(fmt.Sprintf(checksStopped, lowerFirst(plainPrepare(other))))
-	w.checksLog.flush()
-	w.showChecks(other)
-	w.render(pChecks)
-	shot("checks-failed-other")
+	w.showChip()
+	w.fillTargets()
+	w.render(pTarget)
+	shot("platforms-stopped")
 	w.errorBox(errors.New("exec: xdg-open: not found"))
 	overlayShot("error-box")
-
+	w.checksErr = nil
 	w.doctor = ready
 	w.showChecks(nil)
-	w.dumpEntry.SetText("~/Games/disc.iso")
-	w.render(pDump)
-	shot("your-game")
-	w.dumpEntry.SetText("~/Games")
-	w.dumpNote.SetText(fmt.Sprintf(dumpNoXBE, "~/Games"))
-	w.dumpNote.Show()
-	shot("your-game-error")
-	w.dumpNote.Hide()
-
-	w.doctor = blocked
+	w.showChip()
 	w.fillTargets()
-	w.render(pTarget)
-	shot("platform-blocked")
-	w.doctor = ready
-	w.fillTargets()
-	w.render(pTarget)
-	shot("platform")
 
 	if err := w.st.Set("scale", "2"); err != nil {
 		t.Fatal(err)
@@ -944,20 +964,13 @@ func TestScreenshots(t *testing.T) {
 	w.render(pDone)
 	shot("done-canceled")
 
-	// A row opened by tapping its line: the plain detail over the CLI's
-	// own lines, which must read as text, not as disabled.
-	w.doctor = ready
-	logLines(w.checksLog, append(prepLog[:5:5], "doctor: ./"+opt.Cfg.Game.Slug+" doctor --json", checksDone)...)
-	w.showChecks(nil)
-	w.render(pChecks)
-	test.Tap(w.rowParts[rowTools].line)
-	shot("checks-row-open")
-
 	// Several platforms in one run: ticked on the Platform page, listed
 	// on the Summary, a heading each while building, an end each on Done.
 	w.fillTargets()
 	ok := w.okTargets()
-	w.targetChecks[ok[len(ok)-1]].SetChecked(true)
+	if c := w.targetChecks[ok[len(ok)-1]]; !c.on {
+		test.Tap(c)
+	}
 	w.render(pTarget)
 	shot("platform-multi")
 	ts := w.st.Builds()
@@ -1079,25 +1092,32 @@ func TestPlatformIcons(t *testing.T) {
 	w.doctor = loadDoctor(t, "doctor-blocked.json")
 	w.st.Target = "steamos"
 	w.fillTargets()
+	// Every platform has its card; the ones this computer cannot build
+	// are quiet and take no taps.
 	ok := w.okTargets()
-	if len(w.targetChecks) != len(ok) || len(w.targetRadios) != 0 {
-		t.Fatalf("%d boxes, %d radios for %d buildable platforms", len(w.targetChecks), len(w.targetRadios), len(ok))
+	if len(w.targetChecks) != len(w.opt.Cfg.Targets) || len(w.targetRadios) != 0 {
+		t.Fatalf("%d cards, %d radios for %d platforms", len(w.targetChecks), len(w.targetRadios), len(w.opt.Cfg.Targets))
+	}
+	for tg, c := range w.targetChecks {
+		if c.Disabled() == slices.Contains(ok, tg) {
+			t.Errorf("%s: disabled %v, buildable %v", tg, c.Disabled(), slices.Contains(ok, tg))
+		}
 	}
 	w.doctor = loadDoctor(t, "doctor.json")
 	w.doctor.Blockers = map[string][]string{"windows": nil, "steamos": nil, "macos": nil}
 	w.st.SetTargets([]string{"steamos"})
 	w.fillTargets()
 	// A fresh build: tick more, each is built; the last one stays ticked.
-	w.targetChecks["windows"].SetChecked(true)
+	test.Tap(w.targetChecks["windows"])
 	if !slices.Equal(w.st.Builds(), []string{"windows", "steamos"}) || w.st.Target != "windows" {
 		t.Errorf("builds %q, target %q", w.st.Builds(), w.st.Target)
 	}
 	if !slices.Equal([]string(w.settings.Targets), []string{"windows", "steamos"}) {
 		t.Errorf("saved targets %q", w.settings.Targets)
 	}
-	w.targetChecks["windows"].SetChecked(false)
-	w.targetChecks["steamos"].SetChecked(false)
-	if !w.targetChecks["steamos"].Checked || !slices.Equal(w.st.Builds(), []string{"steamos"}) {
+	test.Tap(w.targetChecks["windows"])
+	test.Tap(w.targetChecks["steamos"])
+	if !w.targetChecks["steamos"].on || !slices.Equal(w.st.Builds(), []string{"steamos"}) {
 		t.Errorf("the last box unticked: builds %q", w.st.Builds())
 	}
 	if !w.pages[pTarget].ready() {
@@ -1110,9 +1130,9 @@ func TestPlatformIcons(t *testing.T) {
 	if len(w.targetRadios) != 3 || len(w.targetChecks) != 0 {
 		t.Fatalf("update: %d radios, %d boxes", len(w.targetRadios), len(w.targetChecks))
 	}
-	w.targetRadios["macos"].SetSelected(model.TargetLabels["macos"])
-	if w.st.Target != "macos" || w.targetRadios["steamos"].Selected != "" || w.targetRadios["windows"].Selected != "" {
-		t.Errorf("target %q, steamos %q, windows %q", w.st.Target, w.targetRadios["steamos"].Selected, w.targetRadios["windows"].Selected)
+	test.Tap(w.targetRadios["macos"])
+	if w.st.Target != "macos" || w.targetRadios["steamos"].on || w.targetRadios["windows"].on || !w.targetRadios["macos"].on {
+		t.Errorf("target %q, steamos %v, windows %v", w.st.Target, w.targetRadios["steamos"].on, w.targetRadios["windows"].on)
 	}
 	if !slices.Equal(w.st.Builds(), []string{"macos"}) {
 		t.Errorf("update builds %q", w.st.Builds())
@@ -1120,7 +1140,7 @@ func TestPlatformIcons(t *testing.T) {
 	// Back to a fresh build: the ticks from before Update are still there.
 	w.st.Path = model.PathFresh
 	w.fillTargets()
-	if !slices.Equal(w.st.Builds(), []string{"windows", "steamos"}) || !w.targetChecks["windows"].Checked || !w.targetChecks["steamos"].Checked || w.targetChecks["macos"].Checked {
+	if !slices.Equal(w.st.Builds(), []string{"windows", "steamos"}) || !w.targetChecks["windows"].on || !w.targetChecks["steamos"].on || w.targetChecks["macos"].on {
 		t.Errorf("fresh again: builds %q", w.st.Builds())
 	}
 }
@@ -1302,6 +1322,20 @@ func walkTree(o fyne.CanvasObject, f func(fyne.CanvasObject)) {
 		walkTree(v.Content, f)
 	case *tapRow:
 		walkTree(v.content, f)
+	case *container.ThemeOverride:
+		walkTree(v.Content, f)
+	case *panel:
+		walkTree(v.content, f)
+	case *dropZone:
+		walkTree(v.content, f)
+	case *chip:
+		walkTree(v.content, f)
+	case *choiceCard:
+		walkTree(v.status, f)
+	case *widget.Accordion:
+		for _, it := range v.Items {
+			walkTree(it.Detail, f)
+		}
 	}
 }
 
@@ -1434,6 +1468,8 @@ func texts(o fyne.CanvasObject) (all []string, selectable []string) {
 			all = append(all, v.Text)
 		case *quietText:
 			all = append(all, v.Text())
+		case *widget.RichText:
+			all = append(all, v.String())
 		}
 	})
 	return
@@ -1475,8 +1511,8 @@ func TestDoneFailure(t *testing.T) {
 		}
 	}
 	joined := strings.Join(all, "\n")
-	for _, want := range []string{fmt.Sprintf(doneStoppedAt, "generate: recomp"), doneSaid,
-		fmt.Sprintf(doneLogs, filepath.Join("/r", "build-logs")), openLogFolder, retryText} {
+	for _, want := range []string{fmt.Sprintf(failedHeading, "generate: recomp"), doneSaid,
+		fmt.Sprintf(doneLogs, filepath.Join("/r", "build-logs")), openLogFolder, tryAgainText, backToReview} {
 		if !slices.Contains(all, want) {
 			t.Errorf("no %q in:\n%s", want, joined)
 		}
@@ -1517,7 +1553,7 @@ func TestDoneCanceled(t *testing.T) {
 	w.buildErr = errCanceled
 	w.fillDone()
 	all, _ := texts(w.doneBox)
-	if !slices.Contains(all, doneCanceled) || !slices.Contains(all, retryText) {
+	if !slices.Contains(all, doneCanceled) || !slices.Contains(all, tryAgainText) {
 		t.Errorf("cancel page: %q", all)
 	}
 	if slices.Contains(all, doneSaid) || slices.ContainsFunc(all, func(s string) bool { return strings.Contains(s, "build-logs") }) {
@@ -1636,8 +1672,8 @@ func TestSummaryOut(t *testing.T) {
 	w.st.Dump = "/d/b2.iso"
 	w.fillSummary()
 	all, _ := texts(w.summaryBox)
-	if !slices.Contains(all, fmt.Sprintf(summaryOut, w.out)) {
-		t.Errorf("no output row: %q", all)
+	if !slices.Contains(all, w.out) || !slices.Contains(all, reviewFinished) {
+		t.Errorf("no finished game row: %q", all)
 	}
 	if !strings.Contains(w.summaryTech.Text, "--out "+strconv.Quote(w.out)) {
 		t.Errorf("no --out in:\n%s", w.summaryTech.Text)

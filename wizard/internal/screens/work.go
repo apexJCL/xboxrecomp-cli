@@ -33,6 +33,10 @@ type Env struct {
 	// ("" for a new clone): the build folder line.
 	Commit, Before string
 	Runner         runner.Runner
+	// Checked counts the downloads Prepare checked against a pinned
+	// sha256, fetched now or found from an earlier run: the verified
+	// line on Platforms and the Get the tools part says how many.
+	Checked int
 }
 
 // NeedError stops the checks on something the player has to do first;
@@ -156,6 +160,7 @@ func Prepare(ctx context.Context, cfg *gamecfg.Config, pins *fetch.Pins, root, d
 			return nil, errors.New("the uv download holds no uv program")
 		}
 		e.Dirs = append(e.Dirs, filepath.Dir(e.UV))
+		e.Checked++
 		log("uv: " + e.UV)
 	}
 	tick()
@@ -176,6 +181,7 @@ func Prepare(ctx context.Context, cfg *gamecfg.Config, pins *fetch.Pins, root, d
 			}
 			e.Git = filepath.Join(dir, "cmd", "git.exe")
 			e.Dirs = append(e.Dirs, filepath.Join(dir, "cmd"))
+			e.Checked++
 		case "macos":
 			return nil, &NeedError{
 				Msg:    gitMissingMac,
@@ -239,6 +245,7 @@ func Prepare(ctx context.Context, cfg *gamecfg.Config, pins *fetch.Pins, root, d
 			if err := fetch.Entry(ctx, client, f, e.Game, downloadNote(log, f.Name)); err != nil {
 				return nil, err
 			}
+			e.Checked++
 			tick()
 		}
 	}

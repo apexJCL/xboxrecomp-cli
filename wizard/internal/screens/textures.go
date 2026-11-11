@@ -295,17 +295,19 @@ func (w *Wizard) configureTextures() {
 			}
 		})
 	}()
-	go w.watchSaved(p)
-}
-
-// watchSaved says "Saved" when the page writes the config, or writes it
-// again, until the run ends; a save also asks for the estimate again,
-// since the config changes the custom figures.
-func (w *Wizard) watchSaved(p *preview) {
+	// The baseline is taken before the watcher starts: taken inside it, a
+	// save that lands first would become the baseline and go unseen.
 	var last time.Time
 	if fi, err := os.Stat(p.conf); err == nil {
 		last = fi.ModTime()
 	}
+	go w.watchSaved(p, last)
+}
+
+// watchSaved says "Saved" when the page writes the config after last, or
+// writes it again, until the run ends; a save also asks for the estimate
+// again, since the config changes the custom figures.
+func (w *Wizard) watchSaved(p *preview, last time.Time) {
 	t := time.NewTicker(w.previewPoll)
 	defer t.Stop()
 	for {
