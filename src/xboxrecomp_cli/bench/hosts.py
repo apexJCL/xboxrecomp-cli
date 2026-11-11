@@ -13,7 +13,6 @@ import hashlib
 import json
 import os
 import posixpath
-import shlex
 import shutil
 import socket
 import subprocess
@@ -23,7 +22,7 @@ import time
 
 from . import ship as ship_mod
 from .config import LOCK_DENIED_RC
-from .remote import KEEPALIVE, BenchError, ssh_bin
+from .remote import KEEPALIVE, BenchError, env_split, ssh_bin
 
 WIN_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "host", "windows")
 SCRIPTS = ("build.ps1", "launch.ps1", "prune_frames.ps1", "run_game.ps1", "ship.ps1")
@@ -80,13 +79,10 @@ def script_digest():
 
 def env_words(env_text):
     """({key: value}, {list key: [values]}) of the raw GAME_ENV text, split
-    as run_game.sh's bash splits it; a later key wins, a list key adds."""
-    try:
-        words = shlex.split(env_text)
-    except ValueError:
-        words = env_text.split()
+    into the words run_game.sh is given too (remote.env_split); a later key
+    wins, a list key adds."""
     out, lists = {}, {k: [] for k in LIST_KEYS}
-    for w in words:
+    for w in env_split(env_text):
         if "=" not in w:
             continue
         k, v = w.split("=", 1)

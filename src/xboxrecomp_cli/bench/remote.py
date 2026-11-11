@@ -10,6 +10,7 @@ scripts do (lock_box.sh.in, run_game.sh, hold_lock.sh).
 
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -110,6 +111,20 @@ def quote_words(words):
     words give nothing (bash's printf gave "'' ", so a run without game
     arguments passed the game one empty argument)."""
     return "".join(shell_quote(w) + " " for w in words)
+
+
+def env_split(text):
+    """The words of a raw GAME_ENV text (BENCH_ENV and what callers add):
+    shell words, so a quoted value keeps its spaces, but nothing else of a
+    shell (no ; $ ` or globbing). Every host gets these words: the POSIX one
+    each quoted into run_game.sh's GAME_ENV, the Windows one as JSON. An
+    unquoted backslash goes, as in a shell: quote a Windows path. An
+    unbalanced quote is refused: the text holds the callers' quoted words
+    too, and a blank split would cut those apart without a word."""
+    try:
+        return shlex.split(text)
+    except ValueError:
+        raise BenchError("BENCH_ENV: unbalanced quote in %r" % text) from None
 
 
 KEEPALIVE = ["-o", "ServerAliveInterval=30", "-o", "ServerAliveCountMax=4"]

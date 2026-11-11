@@ -203,3 +203,50 @@ def test_golden_env_ignores_the_defaults(d):
     write(defaults_file(d), DEFAULTS)
     assert [run_envs(bench_side(d, a)[3]) for a in argvs] == before
     assert not any("RECOMP_AC97_READY" in w for b in before for e in b for w in e)
+
+
+# BENCH_ENV as a user writes it, and the words the game must get: shell
+# words (quotes group), but nothing the host's bash would run or expand.
+ODD_ENV = (
+    "RECOMP_PAD_SCRIPT=@a.pad;@b.pad 'RECOMP_NOTE=two words' HOME_V=$HOME"
+    ' CMD_V=`id`$(id) "QUOTE_V=it\'s" \'DQ_V=say "hi"\' AMP_V=a&&b|c GLOB_V=*'
+)
+ODD_WORDS = [
+    "RECOMP_PAD_SCRIPT=@a.pad;@b.pad",
+    "RECOMP_NOTE=two words",
+    "HOME_V=$HOME",
+    "CMD_V=`id`$(id)",
+    "QUOTE_V=it's",
+    'DQ_V=say "hi"',
+    "AMP_V=a&&b|c",
+    "GLOB_V=*",
+]
+
+
+def test_env_split_is_shell_words_only():
+    from xboxrecomp_cli.bench import env_pairs
+    from xboxrecomp_cli.bench.remote import env_split, quote_words
+
+    assert env_split(ODD_ENV) == ODD_WORDS
+    # What run_game.sh's bash reads back is the same words, nothing run.
+    assert bash_env(quote_words(env_split(ODD_ENV))) == ODD_WORDS
+    assert env_pairs(ODD_ENV)[0] == ("RECOMP_PAD_SCRIPT", "@a.pad;@b.pad")
+    # An unbalanced quote is refused: a blank split would also cut the
+    # defaults with_defaults quoted (a backslash left, a value in two).
+    with pytest.raises(BenchError, match="BENCH_ENV: unbalanced quote"):
+        env_split(with_defaults([("RECOMP_X", "a,b:c/d e")], "A=it's"))
+    assert env_split('"A=it\'s" B=1') == ["A=it's", "B=1"]
+    # An unquoted backslash goes, as in a shell; a quoted one stays.
+    assert env_split("P=C:\\games\\x 'Q=C:\\games\\x'") == ["P=C:gamesx", "Q=C:\\games\\x"]
+    assert env_split("") == []
+
+
+@with_tree
+def test_run_sends_odd_values_unchanged(d):
+    """A pad chain (RECOMP_PAD_SCRIPT=@a.pad;@b.pad) was a syntax
+    error in run_game.sh's bash, and a $ expanded on the host."""
+    rc, out, err, calls = bench_side(d, ["run"], {"BENCH_ENV": ODD_ENV})
+    envs = run_envs(calls)
+    assert len(envs) == 1, (rc, out, err)
+    # declare -p escapes " $ ` and \ inside its double quotes.
+    assert [re.sub(r'\\([\\"$`])', r"\1", w) for w in envs[0]] == ODD_WORDS

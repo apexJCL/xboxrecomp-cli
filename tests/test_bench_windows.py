@@ -676,3 +676,20 @@ def test_run_game_ps1_copies_the_hdd_seed():
     left = fin[fin.index("Remove-Item -Recurse -Force -LiteralPath $seeded") :]
     assert left.index("if (Test-Path -LiteralPath $seeded) {") < left.index('"$log\\warnings.txt"')
     assert ps.index("$seeded = $null") < ps.index("try {\n    # The exe this command shipped")
+
+
+def test_run_sends_odd_values_unchanged(win, monkeypatch):
+    """The Windows host gets the same words as the POSIX one (the
+    params JSON, no shell): ; $ ` and quotes reach the game as written."""
+    from test_bench_launch_env import ODD_ENV, ODD_WORDS
+
+    t = win
+    monkeypatch.setenv("BENCH_ENV", ODD_ENV)
+    assert run(t, "build") == 0
+    calls(t)
+    monkeypatch.setenv("FAKE_SCRIPTS_RC", "0")
+    assert run(t, "run") == 0
+    env = dict(params(calls(t), "run_game.ps1")["env"])
+    for w in ODD_WORDS:
+        k, v = w.split("=", 1)
+        assert env[k] == v, (k, env.get(k))

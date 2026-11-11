@@ -1076,7 +1076,7 @@ environment). Quote a host path that starts with `~`.
 | `PROTONPATH` | Proton for umu-run (`GE-Proton`, the latest GE) |
 | `BENCH_PREFIX` | Wine prefix on the host (`$BENCH_DIR/prefix`) |
 | `BENCH_GAME_FILES` | the host's single `game_files/` copy; every run directory (local) or other tree (host) links to it (local: `$BENCH_DIR/<game>/<game_files>`; host: `~/xbox-recomp/<checkout>/<game_files>`) |
-| `BENCH_ENV` | `VAR=value` pairs for the game; `RECOMP_TRACE`/`RECOMP_DEBUG` entries add up with a scenario's; a key here replaces `launch.env.default`'s |
+| `BENCH_ENV` | `VAR=value` pairs for the game, split as shell words (quote a value with spaces) and passed as is (`;`, `$` and `` ` `` are plain text; an unquoted backslash is removed, so quote a Windows path: `'P=C:\games\x'`; an unbalanced quote is refused); `RECOMP_TRACE`/`RECOMP_DEBUG` entries add up with a scenario's; a key here replaces `launch.env.default`'s |
 | `BENCH_TIMEOUT` | stop the game with SIGINT after this many seconds |
 | `BENCH_FRAMES` | `1`: frame dumps into `bench-logs/<stamp>/frames/` on the host |
 | `BENCH_HOLD_MAX` | pacing: the longest hold of the run lock if the command dies (14400 s) |

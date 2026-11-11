@@ -13,7 +13,6 @@ import hashlib
 import os
 import posixpath
 import re
-import shlex
 import shutil
 import subprocess
 import sys
@@ -29,7 +28,7 @@ from .golden import cmd_golden, golden_py, select_rows
 from .golden import parse_args as golden_parse_args
 from .hosts import WindowsHost, refusal
 from .pacing import cmd_pacing
-from .remote import BenchError, Remote, fill, host_text, quote_words, shell_quote
+from .remote import BenchError, Remote, env_split, fill, host_text, quote_words, shell_quote
 from .sync import cmd_sync, rsync
 
 HELP = """\
@@ -220,7 +219,11 @@ this machine's home, as it did when bench.sh sourced the file:
                    gives the run an empty save dir, bench-logs/<stamp>/save/.
                    RECOMP_TRACE=/RECOMP_DEBUG= entries add up (comma-joined)
                    with the ones a scenario pins. run, pacing and all put
-                   launch.env.default under it; a key here replaces the file's
+                   launch.env.default under it; a key here replaces the file's.
+                   Split as shell words (quote a value with spaces), then
+                   given to the game as is: ; $ and ` are plain text.
+                   An unquoted backslash is removed, so quote a Windows
+                   path ('P=C:\\games\\x'); an unbalanced quote is refused.
   BENCH_TIMEOUT    stop the game with SIGINT after this many seconds
   BENCH_FRAMES     1: RECOMP_DEBUG=d3d11_dump into bench-logs/<stamp>/frames/
                    on the host (every 60th present; not pulled by logs).
@@ -339,12 +342,8 @@ def read_launch_env(path):
 
 def env_pairs(text):
     """[(key, value)] of a raw GAME_ENV text (BENCH_ENV and what callers
-    add), split as the host's bash splits it."""
-    try:
-        words = shlex.split(text)
-    except ValueError:
-        words = text.split()
-    return [tuple(w.split("=", 1)) for w in words if "=" in w]
+    add), split into the words every host is given (remote.env_split)."""
+    return [tuple(w.split("=", 1)) for w in env_split(text) if "=" in w]
 
 
 def env_keys(text):
@@ -527,8 +526,11 @@ class Bench:
                 shell_quote(stamp),
                 shell_quote(c["PROTONPATH"]),
                 quote_words(game_args),
-                # Raw, as bench.sh sent it: the host word-splits BENCH_ENV.
-                bench_env,
+                # Split here and each word quoted: bench.sh sent the text raw
+                # and the host's bash read it as code, so a pad chain
+                # (RECOMP_PAD_SCRIPT=@a.pad;@b.pad) was a syntax error and a
+                # $ expanded on the host. The Windows host gets the same words.
+                quote_words(env_split(bench_env)),
                 shell_quote(c.get("BENCH_TIMEOUT") if timeout is None else timeout),
                 shell_quote((c.get("BENCH_FRAMES") or "0") if frames is None else frames),
                 shell_quote(c.get("BENCH_KILL_GAME") or "0"),
