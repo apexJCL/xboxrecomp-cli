@@ -5,6 +5,7 @@ import datetime
 import json
 import os
 import re
+import shutil
 import struct
 import time
 
@@ -1506,3 +1507,203 @@ def test_windows_env_fullscreen_and_exe_override(scene, tmp_path, capsys):
     argv = ["windows", str(sc), "--local", str(loc), "--out", str(out), "--exe", "D:\\t\\g.exe"]
     assert B.main(argv) == 0
     assert "[string]$ExePath = 'D:\\t\\g.exe'" in (out / "run-arm.ps1").read_text()
+
+
+def save_scene(tmp_path, scene_save=None, host_save=None):
+    """SCENE with save = ... in [scene] and/or [hosts.deck]."""
+    text = SCENE
+    if scene_save:
+        text = text.replace('name = "t"\n', 'name = "t"\nsave = "%s"\n' % scene_save, 1)
+    if host_save:
+        text = text.replace('kind = "proton"\n', 'kind = "proton"\nsave = "%s"\n' % host_save, 1)
+    p = tmp_path / ("scene-%s-%s.toml" % (scene_save, host_save))
+    p.write_text(text)
+    return p
+
+
+def test_save_mode_default_scene_host_and_refusal(tmp_path):
+    s = B.load_scene(str(save_scene(tmp_path)))
+    assert [B.save_mode(s, s["hosts"][h]) for h in ("mac", "deck")] == ["empty", "empty"]
+    s = B.load_scene(str(save_scene(tmp_path, "hdd")))
+    assert [B.save_mode(s, s["hosts"][h]) for h in ("mac", "deck")] == ["hdd", "hdd"]
+    # A host's own save wins over the scene's, both ways.
+    s = B.load_scene(str(save_scene(tmp_path, None, "hdd")))
+    assert [B.save_mode(s, s["hosts"][h]) for h in ("mac", "deck")] == ["empty", "hdd"]
+    s = B.load_scene(str(save_scene(tmp_path, "hdd", "empty")))
+    assert [B.save_mode(s, s["hosts"][h]) for h in ("mac", "deck")] == ["hdd", "empty"]
+    # The refusal names the file and the table the bad value is in.
+    for sc, h, where in (("udata", None, "[scene]"), (None, "seed", "[hosts.deck]")):
+        p = save_scene(tmp_path, sc, h)
+        with pytest.raises(B.MatrixError) as e:
+            B.load_scene(str(p))
+        assert str(e.value).startswith("%s: %s save = " % (p, where))
+        assert str(e.value).endswith('one of "empty", "hdd"')
+
+
+def run_local_save(scene, tmp_path, monkeypatch):
+    """run_local with a game that records its save dir and writes a save
+    there; the seed holds a read-only save of its own."""
+    monkeypatch.setattr(B, "wait_builds", lambda *a, **k: (0, []))
+    monkeypatch.setattr(B, "wait_quiet", lambda *a, **k: (0, []))
+    exe = tmp_path / "game"
+    exe.write_text(
+        '#!/bin/sh\necho "$RECOMP_SAVE_DIR" > "$RECOMP_HDD_DIR/../saw.txt"\n'
+        'cat "$RECOMP_SAVE_DIR/UDATA/s.sav" > "$RECOMP_HDD_DIR/../loaded.txt" 2>/dev/null\n'
+        'echo new > "$RECOMP_SAVE_DIR/UDATA/s.sav" 2>/dev/null\n'
+        'cat "$RECOMP_SAVE_DIR/UDATA/s.sav" > "$RECOMP_HDD_DIR/../wrote.txt" 2>/dev/null\nexit 0\n'
+    )
+    exe.chmod(0o755)
+    seed = tmp_path / "seed"
+    (seed / "UDATA").mkdir(parents=True)
+    (seed / "UDATA" / "s.sav").write_text("seed\n")
+    for p in (seed / "UDATA" / "s.sav", seed / "UDATA", seed):
+        p.chmod(0o555 if p.is_dir() else 0o444)
+    local = {
+        "exe": str(exe),
+        "hdd_seed": str(seed),
+        "game_files": str(tmp_path),
+        "lock": str(tmp_path / "bench.lock"),
+    }
+    host = dict(scene["hosts"]["mac"], _name="mac")
+    out = str(tmp_path / "run")
+    try:
+        B.run_local(scene, host, local, B.find_arm(scene, "mac", "s1-dsp0-43"), out, False, None)
+    finally:
+        for p in (seed, seed / "UDATA"):
+            p.chmod(0o755)
+    info = json.loads(open(os.path.join(out, "run-info.json"), encoding="utf-8").read())
+    saw = open(os.path.join(out, "saw.txt"), encoding="utf-8").read().strip()
+    loaded, wrote = (
+        open(os.path.join(out, n), encoding="utf-8").read() for n in ("loaded.txt", "wrote.txt")
+    )
+    return out, info["env"], saw, (loaded, wrote), (seed / "UDATA" / "s.sav").read_text()
+
+
+def test_run_local_save_on_the_runs_hdd_copy(tmp_path, monkeypatch):
+    sc = B.load_scene(str(save_scene(tmp_path, "hdd")))
+    out, env, saw, loaded, seed_after = run_local_save(sc, tmp_path, monkeypatch)
+    hdd = os.path.join(out, "hdd")
+    assert env["RECOMP_SAVE_DIR"] == env["RECOMP_HDD_DIR"] == hdd == saw
+    # The game loaded the seed's save and wrote its own in the run's copy
+    # (made writable, and removed after the run), never in the seed.
+    assert loaded == ("seed\n", "new\n") and seed_after == "seed\n"
+    assert not os.path.exists(hdd)
+
+
+def test_run_local_save_default_is_empty(scene, tmp_path, monkeypatch):
+    out, env, saw, loaded, seed_after = run_local_save(scene, tmp_path, monkeypatch)
+    assert env["RECOMP_SAVE_DIR"] == saw == os.path.join(out, "save")
+    assert os.listdir(os.path.join(out, "save")) == [] and loaded == ("", "")
+    # The copy of a read-only seed is writable too, so it is removed after.
+    assert seed_after == "seed\n" and not os.path.exists(os.path.join(out, "hdd"))
+
+
+def run_proton_env(scene, tmp_path, monkeypatch):
+    """run_proton up to the run itself: the ssh commands it sends and the
+    env it would export."""
+    sent, got = [], {}
+
+    class Done(Exception):
+        pass
+
+    def run(cmd, **kw):
+        sent.append(cmd[-1])
+        stdout = "/home/deck\n" if cmd[-1] == "echo $HOME" else ""
+        return B.subprocess.CompletedProcess(cmd, 0, stdout, "")
+
+    def base_info(scene, host, arm, prof, exe, env, *a, **k):
+        got.update(env)
+        raise Done
+
+    monkeypatch.setattr(B.subprocess, "run", run)
+    monkeypatch.setattr(B, "capture_hw_ssh", lambda *a, **k: {})
+    monkeypatch.setattr(B, "base_info", base_info)
+    local = {"ssh": "deck", "dir": "~/bm", "game_files": "~/gf", "proton": "~/p", "exe": "g.exe"}
+    host = dict(scene["hosts"]["deck"], _name="deck")
+    with pytest.raises(Done):
+        B.run_proton(
+            scene,
+            host,
+            local,
+            B.find_arm(scene, "deck", "s1-dsp0-43"),
+            str(tmp_path / "out" / "s1-dsp0-43"),
+            False,
+            None,
+        )
+    copies = [c for c in sent if "hdd-seed" in c]
+    assert len(copies) == 1
+    return got, copies[0]
+
+
+def test_run_proton_save_on_the_runs_hdd_copy(tmp_path, monkeypatch):
+    sc = B.load_scene(str(save_scene(tmp_path, None, "hdd")))
+    env, copy = run_proton_env(sc, tmp_path, monkeypatch)
+    rr = "/home/deck/bm/runs/s1-dsp0-43"
+    assert env["RECOMP_SAVE_DIR"] == env["RECOMP_HDD_DIR"] == "Z:" + rr + "/hdd"
+    assert copy == B.proton_hdd_cmd(rr, "/home/deck/bm")
+
+
+def test_run_proton_save_default_is_empty(scene, tmp_path, monkeypatch):
+    env, copy = run_proton_env(scene, tmp_path, monkeypatch)
+    rr = "/home/deck/bm/runs/s1-dsp0-43"
+    assert env["RECOMP_SAVE_DIR"] == "Z:" + rr + "/save"
+    assert env["RECOMP_HDD_DIR"] == "Z:" + rr + "/hdd"
+    # The same fresh, writable copy as with save = "hdd".
+    assert copy == B.proton_hdd_cmd(rr, "/home/deck/bm")
+
+
+def test_proton_hdd_cmd(tmp_path):
+    """Run for real: a read-only copy an older run left goes, the new copy
+    of a read-only seed is writable, and the seed stays as it was."""
+    if not shutil.which("bash"):
+        pytest.skip("no bash")
+    rd, rr = tmp_path / "base", tmp_path / "base" / "runs" / "a"
+    (rd / "hdd-seed" / "UDATA").mkdir(parents=True)
+    (rd / "hdd-seed" / "UDATA" / "s.sav").write_text("seed\n")
+    (rr / "hdd" / "UDATA").mkdir(parents=True)
+    (rr / "hdd" / "UDATA" / "old.sav").write_text("old\n")
+    ro = [rd / "hdd-seed" / "UDATA" / "s.sav", rd / "hdd-seed" / "UDATA", rd / "hdd-seed"]
+    ro += [rr / "hdd" / "UDATA" / "old.sav", rr / "hdd" / "UDATA", rr / "hdd"]
+    for p in ro:
+        p.chmod(0o555 if p.is_dir() else 0o444)
+    cmd = B.proton_hdd_cmd(str(rr), str(rd))
+    # cp's --sparse is GNU only: the test copies without it.
+    if B.sys.platform == "darwin":
+        cmd = cmd.replace("cp -a --sparse=always", "cp -a")
+    try:
+        r = B.subprocess.run(["bash", "-c", cmd], capture_output=True, text=True)
+        assert r.returncode == 0, r.stderr
+        assert not (rr / "hdd" / "UDATA" / "old.sav").exists()
+        new = rr / "hdd" / "UDATA" / "s.sav"
+        new.write_text("new\n")
+        assert (rd / "hdd-seed" / "UDATA" / "s.sav").read_text() == "seed\n"
+        assert os.listdir(rr / "save") == []
+    finally:
+        for p in (rd / "hdd-seed", rd / "hdd-seed" / "UDATA"):
+            p.chmod(0o755)
+
+
+def test_windows_save_on_the_hdd_work_copy(tmp_path):
+    def ps1(path):
+        out = tmp_path / path.stem
+        B.write_windows(B.load_scene(str(path)), {"dir": "D:\\b", "app": "G"}, str(out), "game")
+        return (out / "run-arm.ps1").read_text()
+
+    stock = ps1(save_scene(tmp_path))
+    assert '$env:RECOMP_SAVE_DIR = "$R\\save"' in stock.splitlines()
+    on = ps1(save_scene(tmp_path, "hdd"))
+    # $H is the work copy robocopy /MIR resets to the seed before the run.
+    assert "$env:RECOMP_SAVE_DIR = $H" in on.splitlines()
+    assert on.index('robocopy "$S\\hdd-seed" $H /MIR') < on.index("$env:RECOMP_SAVE_DIR = $H")
+    assert "$env:RECOMP_HDD_DIR = $H" in on.splitlines()
+
+
+def test_series_dry_run_shows_the_save_dir(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(B, "local_table", lambda path, h: {})
+    sc = save_scene(tmp_path, None, "hdd")
+    root = tmp_path / "res"
+    assert B.main(series_argv(sc, root, "deck,mac") + ["--dry-run"]) == 0
+    out = capsys.readouterr().out
+    assert "deck: RECOMP_SAVE_DIR = <run>/hdd, the run's own hdd copy" in out
+    # The default save is not named, so a stock plan reads as before.
+    assert "mac: RECOMP_SAVE_DIR" not in out

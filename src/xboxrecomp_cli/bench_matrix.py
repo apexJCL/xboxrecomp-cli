@@ -43,6 +43,20 @@ and collects the run into DIR/run.json:
     arms (and run-series.ps1 with --series), for whoever drives that PC;
     collect reads what it brings back. --exe (or the local [windows] exe)
     runs that exe in place of the installed app's current version.
+Every run gets a fresh copy of the hdd seed and, by default, an empty
+save folder of its own (<run>/save), so no arm loads a save another arm
+wrote. A scene whose start needs the seed's save sets save = "hdd" in
+[scene] (or in one [hosts.<name>] table, which wins): RECOMP_SAVE_DIR then
+names the run's own hdd copy, as golden runs do, on every runner (the
+local one, Proton and run-arm.ps1). The runtime has no fallback to the
+hdd's UDATA once a save dir is set, so without it such a scene boots on
+an empty save. The copy is the run's: the Mac and Proton copy the seed
+per run, and the PC mirrors the seed into its work copy before each run,
+so no run writes to the seed or sees another run's save. The save a run
+writes is not kept: the Mac removes its copy after the run, Proton and the
+PC overwrite theirs at the next run. On the PC that copy is the one
+$S\\hdd-work that robocopy /MIR resets, so two run-arm.ps1 runs at once
+would share it (and its save).
 Every run opens borderless desktop fullscreen (present.fullscreen): an OS
 throttles the presents of a covered or unfocused window. Each runner also
 watches the run: another process busy (the game is skipped by id, never by
@@ -179,12 +193,35 @@ def load_scene(path):
             raise MatrixError(
                 "%s: axis %s: display and values differ in length" % (path, a["name"])
             )
+    try:
+        save_mode(s)
+    except MatrixError as e:
+        raise MatrixError("%s: [scene] %s" % (path, e)) from None
+    for h in s["hosts"]:
+        try:
+            save_mode(s, s["hosts"][h])
+        except MatrixError as e:
+            raise MatrixError("%s: [hosts.%s] %s" % (path, h, e)) from None
     if "report" in s:
         # bench_report imports this module: imported here, not at the top.
         from .bench_report import check_report
 
         check_report(s, path)
     return s
+
+
+SAVE_MODES = ("empty", "hdd")
+
+
+def save_mode(scene, host=None):
+    """Where a run's RECOMP_SAVE_DIR points: "empty" (the default) is the
+    run's own empty save/, "hdd" the run's own copy of the hdd seed, for
+    a scene that boots on the seed's save. A host's save wins over the
+    scene's."""
+    v = (host or {}).get("save", scene["scene"].get("save", "empty"))
+    if v not in SAVE_MODES:
+        raise MatrixError("save = %r: one of %s" % (v, ", ".join('"%s"' % m for m in SAVE_MODES)))
+    return v
 
 
 def label(axis, value):
@@ -2058,6 +2095,13 @@ class TmuxStatusPause:
         return False
 
 
+def writable(top):
+    """Every file and folder under top made writable by its owner."""
+    for d, _, files in os.walk(top):
+        for n in [d] + [os.path.join(d, f) for f in files]:
+            os.chmod(n, os.stat(n).st_mode | 0o200)
+
+
 def local_locks(local):
     """The lock files a local run takes, in order: the bench lock, the
     Mac lock on macOS when the bench lock is another file, then
@@ -2085,6 +2129,11 @@ def run_local(scene, host, local, arm, out, prof, benches, rep_n=None, order=Non
     hdd = os.path.join(out, "hdd")
     clone = ["cp", "-c", "-R"] if sys.platform == "darwin" else ["cp", "-a"]
     subprocess.run(clone + [seed, hdd], check=True)
+    # A seed kept read-only (chmod -R a-w) is copied so: the game writes
+    # its save and partition images in the copy, and the copy is removed
+    # after the run.
+    writable(hdd)
+    on_hdd = save_mode(scene, host) == "hdd"
     cfg = os.path.join(out, "config.toml")
     with open(cfg, "w", encoding="utf-8") as f:
         f.write(config_toml(arm["config"]))
@@ -2097,8 +2146,8 @@ def run_local(scene, host, local, arm, out, prof, benches, rep_n=None, order=Non
             "RECOMP_HDD_DIR": hdd,
             # Every runner gives a run its own empty save folder, so no arm
             # loads a save another arm wrote (that would change the path
-            # to the scene).
-            "RECOMP_SAVE_DIR": os.path.join(out, "save"),
+            # to the scene); save = "hdd" names the run's own hdd copy.
+            "RECOMP_SAVE_DIR": hdd if on_hdd else os.path.join(out, "save"),
             "RECOMP_CONFIG": cfg,
         }
     )
@@ -2337,6 +2386,18 @@ def quiet_ignore(scene, host, exe_name):
     return tuple(x for x in names if x.lower() != stem) + ("wineserver", "umu-run")
 
 
+def proton_hdd_cmd(rr, rd):
+    """The shell line that gives a Proton run its own hdd copy (and its
+    empty save/): rm first, so a rerun into the same run dir starts from
+    the seed again. A seed kept read-only is copied so; the copy is made
+    writable (the game writes its save and partition images there), and
+    a read-only one an older run left is made writable before the rm."""
+    return (
+        "chmod -R u+w {r}/hdd 2>/dev/null; rm -rf {r}/hdd {r}/save && mkdir {r}/save"
+        " && cp -a --sparse=always {d}/hdd-seed {r}/hdd && chmod -R u+w {r}/hdd"
+    ).format(r=shlex.quote(rr), d=shlex.quote(rd))
+
+
 def run_proton(
     scene, host, local, arm, out, prof, benches, exe_name=None, rep_n=None, order=None, extra=None
 ):
@@ -2358,6 +2419,7 @@ def run_proton(
     if not local.get("exe") and not exe_name:
         raise MatrixError("no exe: set exe in the local TOML's host table")
     exe = "%s/%s" % (rd, local.get("exe") or "exe/%s.exe" % exe_name)
+    on_hdd = save_mode(scene, host) == "hdd"
     env = run_env(scene, arm, prof, win(rr + "/prof.txt"), host)
     env.update({str(k): str(v) for k, v in host.get("env", {}).items()})
     env.update(
@@ -2365,7 +2427,7 @@ def run_proton(
             "RECOMP_PB_BACKEND": host["backend"],
             "RECOMP_GAME_FILES": win(expand_remote(local["game_files"], home)),
             "RECOMP_HDD_DIR": win(rr + "/hdd"),
-            "RECOMP_SAVE_DIR": win(rr + "/save"),
+            "RECOMP_SAVE_DIR": win(rr + ("/hdd" if on_hdd else "/save")),
             "RECOMP_CONFIG": win(rr + "/config.toml"),
             "RECOMP_STDIO_LOG": win(rr + "/game-stdio.log"),
             "WINEPREFIX": "%s/prefix" % rd,
@@ -2390,12 +2452,7 @@ def run_proton(
     if r.returncode:
         raise MatrixError("ssh %s: cannot write the CPU sampler" % ssh)
     r = subprocess.run(["ssh", ssh, "cat > %s/config.toml" % shlex.quote(rr)], input=cfg, text=True)
-    r = sh(
-        "rm -rf {r}/hdd {r}/save && mkdir {r}/save"
-        " && cp -a --sparse=always {d}/hdd-seed {r}/hdd".format(
-            r=shlex.quote(rr), d=shlex.quote(rd)
-        )
-    )
+    r = sh(proton_hdd_cmd(rr, rd))
     if r.returncode:
         raise MatrixError("ssh %s: hdd copy failed: %s" % (ssh, r.stderr.strip()))
     # The Proton build's folder name (GE-Proton10-25) names the translation.
@@ -2607,7 +2664,7 @@ if ($bad.Count) { Write-Host "arm $Arm not applied ($($bad -join ', ')): not run
 $env:RECOMP_PB_BACKEND = '%(backend)s'
 $env:RECOMP_GAME_FILES = "$I\game_files"
 $env:RECOMP_HDD_DIR = $H
-$env:RECOMP_SAVE_DIR = "$R\save"
+$env:RECOMP_SAVE_DIR = %(save_dir)s
 $env:RECOMP_CONFIG = "$R\config.toml"
 $env:RECOMP_STDIO_LOG = "$R\game-stdio.log"
 $smi = Get-Command nvidia-smi -ErrorAction SilentlyContinue
@@ -2759,6 +2816,8 @@ def write_windows(
         "exe": ps_quote(exe),
         "exe_path": ps_quote(exe_path or ""),
         "backend": ps_quote(host["backend"]),
+        # save = "hdd": the work copy robocopy /MIR just reset to the seed.
+        "save_dir": "$H" if save_mode(scene, host) == "hdd" else '"$R\\save"',
         # Perf counter instances are named without .exe.
         "ignore": "".join(
             ", '%s'" % ps_quote(x[:-4] if x.lower().endswith(".exe") else x) for x in ign
@@ -3203,6 +3262,14 @@ def dispatch(a):
         for h in hosts:
             plan = series_plan(arm_list(scene, h, a.arms), a.reps, a.first_rep, a.prof, a.order)
             todo += [(h, arm, p, rep) for arm, p, rep in plan]
+        if a.dry_run:
+            # Only a save off the default is named: the plan reads as before.
+            for h in hosts:
+                if save_mode(scene, scene["hosts"][h]) == "hdd":
+                    print(
+                        '%s: RECOMP_SAVE_DIR = <run>/hdd, the run\'s own hdd copy (save = "hdd")'
+                        % h
+                    )
         locks = Locks()
         try:
             if not a.dry_run:
