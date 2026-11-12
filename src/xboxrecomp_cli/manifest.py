@@ -98,6 +98,9 @@ SPEC = {
         "seeds": (STRS, []),
         "icall_seeds": (BOOL, True),
         "spin_waits": (STR, ""),
+        # recomp --trace-stores: the guest ranges an instrumented lift
+        # traces by default (debug only; used only when the flag is given).
+        "trace_stores": (STR, ""),
         "exclude_manual": (STR, ""),
         "split": (INT, 250),
         "names_hooks": (STRS, []),
@@ -1893,6 +1896,7 @@ class Game:
         self.names_hooks = [j(s) for s in p["names_hooks"]]
         self.recomp_manual = j(p["exclude_manual"]) if p["exclude_manual"] else ""
         self.spin_waits = j(p["spin_waits"]) if p["spin_waits"] else ""
+        self.trace_stores = p["trace_stores"]
         # The game's symbol map (docs/symbols.md): names and notes for gen/.
         self.symbols = j(p["symbols"]) if p["symbols"] else ""
         # The port's names (docs/names.md): one per address or value the

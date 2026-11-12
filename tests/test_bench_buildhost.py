@@ -640,8 +640,12 @@ def test_bundle_clears_a_bare_ref_left_by_an_older_call(bh, tmp_path):
 def _spy_build_local(monkeypatch):
     seen = {}
 
-    def fake(b, cmake_args=(), stale_ok=False, command="bench build", lineage=None):
+    def fake(
+        b, cmake_args=(), stale_ok=False, command="bench build", lineage=None, traced_ok=False
+    ):
         seen.update(args=list(cmake_args), stale_ok=stale_ok)
+        if traced_ok:
+            seen["traced_ok"] = True
         return "/x/cat_recomp.exe", "0" * 64, None
 
     monkeypatch.setattr(ship_mod, "build_local", fake)
@@ -664,6 +668,43 @@ def test_bench_build_takes_stale_gen_ok(bh, monkeypatch):
     assert seen == {"args": ["-DX=1"], "stale_ok": True}
     b.cmd_build([])
     assert seen == {"args": [], "stale_ok": False}
+
+
+def test_bench_build_takes_allow_traced_gen(bh, monkeypatch):
+    # Ours, never a cmake argument; passed on to build_local's check.
+    seen = _spy_build_local(monkeypatch)
+    b = Bench(config(bh, BENCH_BUILD="local", **HOST))
+    assert b.cmd_build(["--allow-traced-gen", "-DX=1"]) == 0
+    assert seen == {"args": ["-DX=1"], "stale_ok": False, "traced_ok": True}
+    assert Bench(config(bh, **HOST)).cmd_buildhost(["build", "--allow-traced-gen"]) == 0
+    assert seen == {"args": [], "stale_ok": False, "traced_ok": True}
+
+
+def test_integrate_passes_on_only_the_users_traced_flag(bh, monkeypatch):
+    # integrate checked a traced gen/ itself, but the build host still gets
+    # --allow-traced-gen only when the user gave it: a host CLI older than
+    # the flag must keep building a stock gen/.
+    seen = []
+
+    class Stop(Exception):
+        pass
+
+    def fake(b, cmake_args=(), stale_ok=False, command="", lineage=None, traced_ok=False):
+        seen.append(traced_ok)
+        raise Stop
+
+    monkeypatch.setattr(ship_mod, "build_local", fake)
+    b = Bench(config(bh, BENCH_BUILD="local", **HOST))
+    for flag in (False, True):
+        try:
+            b.integrate_local(False, [], flag)
+        except Stop:
+            pass
+    try:
+        b.integrate_local(False, [])
+    except Stop:
+        pass
+    assert seen == [False, True, False]
 
 
 def test_host_mode_build_accepts_stale_gen_ok_and_does_not_send_it(bh, monkeypatch):

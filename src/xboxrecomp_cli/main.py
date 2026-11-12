@@ -68,6 +68,11 @@ def _cfg_build(p):
         action="store_true",
         help="build even when gen/ is stale against its key (analyze and recomp to fix)",
     )
+    p.add_argument(
+        "--allow-traced-gen",
+        action="store_true",
+        help="build even when gen/ is a store-traced debug lift (recomp --trace-stores)",
+    )
     resources.add_jobs(p)
     resources.add_flag(p)
     disk.add_flag(p)
@@ -90,7 +95,14 @@ def cmd_build(a):
     fingerprint.warn(fingerprint.current())
     host.say(
         "built %s"
-        % build_mod.build(target, args, a.system_tools, stale_ok=a.stale_gen_ok, jobs=a.jobs)
+        % build_mod.build(
+            target,
+            args,
+            a.system_tools,
+            stale_ok=a.stale_gen_ok,
+            jobs=a.jobs,
+            traced_ok=a.allow_traced_gen,
+        )
     )
 
 
@@ -100,8 +112,13 @@ def _stage_cmd(fn):
             # The standalone recomp is a build in the db (benchdb, D13).
             from .benchdb import live
 
+            extra = list(a.extra)
+            if getattr(a, "trace_stores", None) is not None:
+                # Recorded in the stage extras like any passthrough, so the
+                # generation key says gen/ is instrumented.
+                extra = pipeline.trace_stores_args(a.trace_stores) + extra
             live.gen_verb(
-                host.g(), "recomp", [("recomp", lambda: fn(a.extra))], _toolkit_dir_or_none()
+                host.g(), "recomp", [("recomp", lambda: fn(extra))], _toolkit_dir_or_none()
             )
         else:
             fn(a.extra)
@@ -120,6 +137,20 @@ def _toolkit_dir_or_none():
 
 def _cfg_stage(p):
     p.set_defaults(passthrough="extra arguments for the stage's tool")
+
+
+def _cfg_recomp(p):
+    _cfg_stage(p)
+    p.add_argument(
+        "--trace-stores",
+        nargs="?",
+        const=True,
+        default=None,
+        metavar="RANGES",
+        help="debug lift: log every guest store into RANGES (LO+LEN or LO-HI, "
+        "comma-separated; default [pipeline] trace_stores) to a file at run "
+        "time; RECOMP_TRACE=stores=... overrides the ranges",
+    )
 
 
 def _cfg_all(p):
@@ -637,7 +668,7 @@ def register():
     COMMANDS.clear()
     command("build", _help_build(), _cfg_build)(cmd_build)
     for name, fn, help_ in pipeline.stages():
-        command(name, help_, _cfg_stage)(_stage_cmd(fn))
+        command(name, help_, _cfg_recomp if name == "recomp" else _cfg_stage)(_stage_cmd(fn))
     command(
         "analyze",
         "parse, disasm, funcid, abi, names if a Ghidra export exists, then hooks if game.toml lists any",
@@ -862,6 +893,9 @@ def tool_argv(name, argv):
         golden += enhance_args(G.m["golden"]["enhance_stock"])
     if name == "golden":
         from . import golden as mod
+        from . import pipeline
+
+        pipeline.warn_traced_gen()
 
         return mod.main(golden + argv)
     if name == "pacing-stats":

@@ -187,7 +187,35 @@ def gen_of(cfg):
     return package_lib.gen_digest(gen)
 
 
-def build_local(b, cmake_args=(), stale_ok=False, command="bench build", lineage=None):
+TRACED_FLAG = "--allow-traced-gen"
+
+
+def take_traced_flag(args):
+    """(args without --allow-traced-gen, whether it was there). Ours, as
+    --stale-gen-ok is: never forwarded to cmake."""
+    return [a for a in args if a != TRACED_FLAG], TRACED_FLAG in args
+
+
+def refuse_traced(c, verb, traced_ok):
+    """A store-traced gen/ (recomp --trace-stores) makes a slow exe that may
+    write a trace file into the run dir: refused for a bench build and
+    integrate unless --allow-traced-gen (golden only warns, and bench run
+    does not check)."""
+    if traced_ok:
+        return
+    from .. import pipeline
+    from ..host import CliError
+
+    with driving(c):
+        try:
+            pipeline.refuse_traced_gen(TRACED_FLAG)
+        except CliError as e:
+            raise BenchError("%s: %s" % (verb, e)) from None
+
+
+def build_local(
+    b, cmake_args=(), stale_ok=False, command="bench build", lineage=None, traced_ok=False
+):
     """`<game> build windows` for the bench's tree, then its provenance
     beside the exe. Returns (exe, sha256, gen (digest, files)). command and
     lineage go into the build's record."""
@@ -195,6 +223,7 @@ def build_local(b, cmake_args=(), stale_ok=False, command="bench build", lineage
     from ..host import CliError
 
     c = b.cfg
+    refuse_traced(c, "build", traced_ok)
     if os.path.exists(c.regen_marker):
         # As host-mode sync refuses: recomp is rewriting gen/, and a build
         # now would mix two generations of the code.
@@ -224,7 +253,9 @@ def build_local(b, cmake_args=(), stale_ok=False, command="bench build", lineage
                     from .. import pipeline
 
                     pipeline.refuse_stale_gen("--stale-gen-ok")
-                exe, sent = buildhost.BuildHost(b).build(cmake_args, stale_ok=True, jobs=jobs)
+                exe, sent = buildhost.BuildHost(b).build(
+                    cmake_args, stale_ok=True, jobs=jobs, traced_ok=traced_ok
+                )
                 extra = buildhost.provenance_lines(c, sent)
             else:
                 b.step(
@@ -237,6 +268,7 @@ def build_local(b, cmake_args=(), stale_ok=False, command="bench build", lineage
                     jobs=jobs,
                     command=command,
                     lineage=lineage,
+                    traced_ok=True,
                 )
         except CliError as e:
             raise BenchError("build: %s" % e) from None

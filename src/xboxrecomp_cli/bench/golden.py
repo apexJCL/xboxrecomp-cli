@@ -403,6 +403,15 @@ def cmd_golden(b, args, bench_env=None, kind="golden"):
     w = frame_files.logs_warning(b.cfg.game_dir)
     if w:
         b.say("golden: " + w)
+    # It runs the exe the host has; a store-traced gen/ here most likely
+    # built it, and its flips/s say nothing about the stock game.
+    from .. import pipeline
+    from . import ship as ship_mod
+
+    with ship_mod.driving(b.cfg):
+        why = pipeline.traced_gen()
+    if why:
+        b.say("golden: warning: gen/ is a store-traced debug lift (%s)" % why)
 
     started = live.now()
     b.pull_inbox()

@@ -283,6 +283,21 @@ def toolkit_has_back_edge_yield():
     return _recomp_has("--back-edge-yield", "")
 
 
+def trace_stores_args(value):
+    """recomp's --trace-stores for `recomp --trace-stores [RANGES]`: the
+    ranges given, else [pipeline] trace_stores. A debug lift: every store
+    that can leave the stack gets a range check, and the run writes the
+    hits to a file (the toolkit's tools/recomp/store_trace.py reads it).
+    Always the = form, so recomp never takes the XBE path for the ranges."""
+    if not _recomp_has("--trace-stores", ""):
+        raise CliError(
+            "--trace-stores needs a toolkit whose recomp takes it; this one "
+            "does not: update it, or set XBOXRECOMP_DIR"
+        )
+    ranges = value if isinstance(value, str) else g().trace_stores
+    return ["--trace-stores=" + ranges]
+
+
 def recomp_cmds(extra=()):
     G = g()
     out = G.out
@@ -809,6 +824,44 @@ def refuse_stale_gen(override):
         raise CliError(
             "%s/ is stale: %s; run '%s analyze && %s recomp' (%s to build anyway)"
             % (g().rel(g().gen), ", ".join(why), host.prog(), host.prog(), override)
+        )
+
+
+def traced_gen():
+    """Why gen/ is a store-traced debug lift, or None. Either sign counts:
+    recomp's recorded extras name --trace-stores, or the header that lift
+    writes beside the C is there (a gen/ copied in without its extras)."""
+    G = g()
+    rec = _load_json(G.stage_extras, {}).get("recomp", [])
+    # Not --trace-stores-functions: alone it lifts a stock gen/ (the
+    # toolkit warns), so only the option itself counts.
+    if any(str(x) == "--trace-stores" or str(x).startswith("--trace-stores=") for x in rec):
+        return "recomp ran with --trace-stores"
+    if os.path.exists(os.path.join(G.gen, "recomp_store_trace.h")):
+        return "%s/recomp_store_trace.h is there" % G.rel(G.gen)
+    return None
+
+
+def refuse_traced_gen(override):
+    """Raise when gen/ is store-traced: every store pays a range check (the
+    flips/s of a golden or bench say nothing about the stock game) and the
+    run may write the trace file. `override` names the flag that goes on."""
+    why = traced_gen()
+    if why:
+        raise CliError(
+            "%s/ is a store-traced debug lift (%s); run '%s recomp' to lift it "
+            "stock (%s to build it anyway)" % (g().rel(g().gen), why, host.prog(), override)
+        )
+
+
+def warn_traced_gen():
+    """One line when gen/ is store-traced, for the tools that run an exe
+    already built rather than building one."""
+    why = traced_gen()
+    if why:
+        host.say(
+            "warning: %s/ is a store-traced debug lift (%s); an exe built "
+            "from it is slower than stock and may write a trace file" % (g().rel(g().gen), why)
         )
 
 

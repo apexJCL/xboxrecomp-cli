@@ -102,6 +102,7 @@ and the wizard leaves out the config options (see
 | `seeds` | `[]` | `--seed-functions` files for disasm. |
 | `icall_seeds` | `true` | Seed from the toolkit's icall_feedback database, when there is one. |
 | `spin_waits` | `""` | `recomp --spin-waits`. Empty passes no flag; so does a toolkit whose recomp has no such flag (upstream xboxrecomp), with one warning. |
+| `trace_stores` | `""` | The default ranges of `recomp --trace-stores` (`LO+LEN` or `LO-HI`, comma-separated), a debug lift that logs every guest store into them. Used only when that flag is given; `RECOMP_TRACE=stores=...` overrides it at run time. |
 | `exclude_manual` | `""` | `recomp --exclude-manual`. Empty passes no flag. |
 | `split` | `250` | Functions per generated file. `SPLIT` in the environment overrides it. |
 | `names_hooks` | `[]` | Scripts run after `names`, given the functions.json path. |

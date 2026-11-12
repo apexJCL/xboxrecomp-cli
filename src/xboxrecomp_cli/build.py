@@ -291,13 +291,15 @@ def build(
     jobs=0,
     command="build",
     lineage=None,
+    traced_ok=False,
 ):
     """Configure once (the generator is fixed by the first configure; an
     existing tree keeps its own), then build incrementally. stock (package's
     own tree): configure on every run with the stock args; reconfigure
     starts that tree's cache afresh. A gen/ stale against its key is refused
     unless stale_ok: it compiles, then fails at link or misbehaves (a
-    wrapped function's gen/ from before the wrap links twice). jobs: --jobs
+    wrapped function's gen/ from before the wrap links twice). A
+    store-traced gen/ is refused unless traced_ok. jobs: --jobs
     N, else 0 for as many as the free memory holds (resources.size).
     command and lineage go into its build-record.json (benchdb, D7)."""
     g = host.g()
@@ -308,6 +310,8 @@ def build(
     host.require(os.path.join(g.gen, "recomp_funcs.h"), "recomp")
     if not stale_ok:
         pipeline.refuse_stale_gen("--stale-gen-ok")
+    if not traced_ok:
+        pipeline.refuse_traced_gen("--allow-traced-gen")
     # The game's sources are no gen/ input, so a name use added since
     # recomp is caught here, by name, not at link.
     if g.names:

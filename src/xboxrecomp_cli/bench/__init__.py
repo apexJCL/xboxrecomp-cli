@@ -58,11 +58,14 @@ Commands:
                       tree that owns it copies this machine's @GAME_FILES@/ into
                       it; any other tree gets a symlink to it (nothing copied)
             --game-files=reflink  a btrfs reflink copy instead of the symlink
-  build     local: build here, then ship        [--stale-gen-ok] [extra cmake args]
+  build     local: build here, then ship        [--stale-gen-ok] [--allow-traced-gen]
+            [extra cmake args]
             host: configure + compile build-win/ on the host (holds the
             host's run lock, shared, so no game runs during a build)
             --stale-gen-ok  build even when gen/ is stale against its key
                       (BENCH_BUILD=host accepts it and ignores it: no check there)
+            --allow-traced-gen  build even when gen/ is a store-traced
+                      debug lift (recomp --trace-stores; slow, writes a trace)
   run       (local: ship first, when the host lacks this exe)
             launch @WINDOWS_EXE@ under Proton, log to
             bench-logs/<timestamp>/ on the host, then pull logs   [game args];
@@ -131,6 +134,7 @@ Commands:
             --dirty   allow uncommitted changes in either tree
             --stale-gen-ok  sync even when gen/ is stale against its key
                       (run analyze and recomp instead)
+            --allow-traced-gen  integrate a store-traced gen/ anyway
   doctor    check the bench without changing anything: ssh, rsync, the
             host's umu-run and distrobox, a running box's /etc/resolv.conf
             (resolv: STALE, which tests restarts), the run lock's holder,
@@ -453,10 +457,12 @@ class Bench:
         # Ours, not cmake's: never forwarded.
         stale_ok = "--stale-gen-ok" in args
         args = [a for a in args if a != "--stale-gen-ok"]
+        args, traced_ok = ship_mod.take_traced_flag(args)
         if self.cfg.local_build:
-            exe, sha, _ = ship_mod.build_local(self, args, stale_ok=stale_ok)
+            exe, sha, _ = ship_mod.build_local(self, args, stale_ok=stale_ok, traced_ok=traced_ok)
             ship_mod.ship(self, exe, sha)
             return 0
+        ship_mod.refuse_traced(self.cfg, "build", traced_ok)
         # The box builds the toolkit synced to it: a clone off its pin is
         # refused here, before build.sh runs on it.
         from .. import toolkit
@@ -771,7 +777,7 @@ class Bench:
     # integrate
     def cmd_integrate(self, args):
         self.need_host()
-        golden = dirty = stale_ok = False
+        golden = dirty = stale_ok = traced_ok = False
         # Options golden takes, passed on with --golden.
         golden_args = []
         it = iter(args)
@@ -782,6 +788,8 @@ class Bench:
                 dirty = True
             elif a == "--stale-gen-ok":
                 stale_ok = True
+            elif a == ship_mod.TRACED_FLAG:
+                traced_ok = True
             elif a == "--tests" or a.startswith("--only="):
                 golden_args.append(a)
             elif a == "--only":
@@ -855,8 +863,11 @@ class Bench:
                     "(--stale-gen-ok to integrate anyway)"
                     % (c.game.m["pipeline"]["gen"], ", ".join(why), c.game.slug, c.game.slug)
                 )
+        # An integration build is a stock build: a store-traced gen/ would
+        # put a slow exe's flips/s into the record.
+        ship_mod.refuse_traced(c, "integrate", traced_ok)
         if c.local_build:
-            return self.integrate_local(golden, golden_args)
+            return self.integrate_local(golden, golden_args, traced_ok)
         self.ok(cmd_sync(self, []))
         self.step("integrate: gen/ check")
         lg = checks.gen_digest_local(gen)
@@ -866,7 +877,7 @@ class Bench:
         if lg != rg:
             raise BenchError("integrate: host gen/ differs from local (%s vs %s)" % (rg, lg))
         self.say("gen: %d files, sha256 %s (host matches)" % (len(names), lg))
-        self.ok(self.cmd_build([]))
+        self.ok(self.cmd_build([ship_mod.TRACED_FLAG] if traced_ok else []))
         self.step(
             "integrate: built %s/%s/%s.exe"
             % (c.remote_game, c.game.m["build"]["windows_dir"], c.game.m["build"]["exe"])
@@ -874,14 +885,21 @@ class Bench:
         self.ok(self.r.remote(self.r.ship("integrate_show.sh"))[0])
         return self.integrate_golden(golden, golden_args)
 
-    def integrate_local(self, golden, golden_args):
+    def integrate_local(self, golden, golden_args, traced_ok=False):
         """integrate with BENCH_BUILD=local: build here (gen/'s digest the
         same before and after), ship the exe, and check the host has the
         very bytes built."""
         c = self.cfg
-        # The stale check above already ran (or --stale-gen-ok skipped it).
+        # The stale and traced checks above already ran (or their flags
+        # skipped them). traced_ok passes on only the user's own flag, so a
+        # build host whose CLI predates --allow-traced-gen still builds a
+        # stock gen/.
         exe, sha, gen = ship_mod.build_local(
-            self, stale_ok=True, command="bench integrate", lineage="integration"
+            self,
+            stale_ok=True,
+            command="bench integrate",
+            lineage="integration",
+            traced_ok=traced_ok,
         )
         self.say("gen: %d files, sha256 %s (unchanged during the build)" % (gen[1], gen[0]))
         ship_mod.ship(self, exe, sha)
@@ -938,8 +956,9 @@ class Bench:
         if verb == "build":
             stale_ok = "--stale-gen-ok" in rest
             rest = [a for a in rest if a != "--stale-gen-ok"]
+            rest, traced_ok = ship_mod.take_traced_flag(rest)
             exe, sha, _ = ship_mod.build_local(
-                self, rest, stale_ok=stale_ok, command="bench buildhost"
+                self, rest, stale_ok=stale_ok, command="bench buildhost", traced_ok=traced_ok
             )
             self.say("built %s" % exe)
             return 0
@@ -1145,7 +1164,7 @@ def dispatch(b, cmd, args):
     if cmd == "all":
         if not b.cfg.local_build:
             b.ok(cmd_sync(b, []))
-        b.ok(b.cmd_build([a for a in args if a == "--stale-gen-ok"]))
+        b.ok(b.cmd_build([a for a in args if a in ("--stale-gen-ok", ship_mod.TRACED_FLAG)]))
         return b.cmd_run([])
     return COMMANDS[cmd](b, args)
 

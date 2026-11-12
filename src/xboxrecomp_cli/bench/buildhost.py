@@ -450,7 +450,7 @@ class BuildHost:
             raise BenchError("build host: pulling %s failed: %s" % (" ".join(names), err.strip()))
         return dest
 
-    def build(self, cmake_args=(), stale_ok=False, jobs=0):
+    def build(self, cmake_args=(), stale_ok=False, jobs=0, traced_ok=False):
         """`<game> build windows` on the host, pulled here. Returns
         (local exe, {repo: commit sent})."""
         g = self.c.game
@@ -459,6 +459,10 @@ class BuildHost:
             argv += ["--jobs", str(jobs)]
         if stale_ok:
             argv.append("--stale-gen-ok")
+        if traced_ok:
+            # Checked here already; sent only then, so a host whose CLI
+            # predates the flag still builds every stock gen/.
+            argv.append("--allow-traced-gen")
         if cmake_args:
             argv += ["--"] + list(cmake_args)
         exe_rel = g.rel(g.exe(g.build_dir("windows"), "windows"))

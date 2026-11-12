@@ -792,6 +792,44 @@ def test_recomp_back_edge_yield_probe(d, capsys):
     pipeline._flag_probe.clear()
 
 
+def test_recomp_trace_stores(d):
+    """recomp --trace-stores passes the toolkit flag in its = form (so the
+    XBE path is never read as the ranges): the given ranges, else
+    [pipeline] trace_stores. A toolkit without the flag refuses; without the
+    option the argv is unchanged."""
+    with fake_tree(d) as (root, tk):
+        main_py = os.path.join(tk, "tools", "recomp", "__main__.py")
+        write(main_py, "# --trace-stores later\n")
+        pipeline._flag_probe.clear()
+        raises(pipeline.trace_stores_args, True, match="--trace-stores")
+
+        pipeline._flag_probe.clear()
+        write(main_py, 'parser.add_argument("--trace-stores", nargs="?")\n')
+        p = host.g().m["pipeline"]
+        p["trace_stores"] = "0xAE7744+12"
+        manifest.use(manifest.Game(host.g().root, host.g().m))
+        assert pipeline.trace_stores_args(True) == ["--trace-stores=0xAE7744+12"]
+        assert pipeline.trace_stores_args("0x4B271C+4") == ["--trace-stores=0x4B271C+4"]
+        assert not any("trace-stores" in x for x in pipeline.recomp_cmds()[0][2])
+        args = pipeline.recomp_cmds(pipeline.trace_stores_args(True))[0][2]
+        assert "--trace-stores=0xAE7744+12" in args
+    pipeline._flag_probe.clear()
+
+
+def test_recomp_trace_stores_option_parses(d):
+    """`recomp --trace-stores [RANGES]` is an option of recomp alone."""
+    with fake_tree(d):
+        ap, _ = main.make_parser("xbr")
+        a, extra = ap.parse_known_args(["recomp", "--trace-stores"])
+        assert a.trace_stores is True and extra == []
+        a, _ = ap.parse_known_args(["recomp", "--trace-stores", "0x10+4"])
+        assert a.trace_stores == "0x10+4"
+        a, _ = ap.parse_known_args(["recomp"])
+        assert a.trace_stores is None
+        a, extra = ap.parse_known_args(["abi", "--trace-stores"])
+        assert extra == ["--trace-stores"]
+
+
 def test_recomp_probe_before_setup(d, capsys, monkeypatch):
     """No toolkit yet: no flag, no upstream warning, and nothing cached, so
     the checkout setup then makes answers for itself."""
@@ -1116,6 +1154,50 @@ def test_build_refuses_stale_gen(d, monkeypatch):
         assert ran  # it got as far as cmake
         a = main.make_parser()[0].parse_args(["build", "--stale-gen-ok"])
         assert a.stale_gen_ok
+
+
+def test_traced_gen_is_refused_for_build(d, monkeypatch, capsys):
+    """A store-traced gen/ (recomp --trace-stores) is fresh by its key, so
+    build, golden and integrate would use it silently: build refuses it
+    unless --allow-traced-gen, by the recorded extras or by the header the
+    lift writes; golden warns."""
+    with fake_tree(d) as (root, tk):
+        write(os.path.join(tk, "CMakeLists.txt"), "")
+        assert pipeline.traced_gen() is None
+        pipeline.warn_traced_gen()
+        assert "store-traced" not in capsys.readouterr().out
+        pipeline.begin_stage("recomp", ["--trace-stores=0x10+4"])
+        pipeline.write_gen_key()
+        assert pipeline.traced_gen() == "recomp ran with --trace-stores"
+        msg = raises(lambda: build.build("macos", stale_ok=True), match="store-traced debug lift")
+        assert "--allow-traced-gen" in msg
+        pipeline.warn_traced_gen()
+        assert "store-traced" in capsys.readouterr().out
+        ran = []
+        monkeypatch.setattr(build, "build_tools", lambda s, o=None: ("CMAKE", None))
+        monkeypatch.setattr(host, "run", lambda cmd, **kw: ran.append(cmd))
+        raises(lambda: build.build("macos", stale_ok=True, traced_ok=True), match="is missing")
+        assert ran  # past the refusal, as far as cmake
+        # A gen/ copied in without its extras: the header gives it away.
+        pipeline.reset_stage_extras()
+        write(os.path.join(host.g().gen, "recomp_store_trace.h"), "/* traced */\n")
+        assert "recomp_store_trace.h is there" in pipeline.traced_gen()
+        a = main.make_parser()[0].parse_args(["build", "--allow-traced-gen"])
+        assert a.allow_traced_gen
+
+
+def test_trace_stores_functions_alone_is_a_stock_gen(d):
+    """--trace-stores-functions without --trace-stores lifts a stock gen/
+    (the toolkit only warns), so build must not call it traced; the option
+    itself counts in either spelling."""
+    with fake_tree(d) as (root, tk):
+        write(os.path.join(tk, "CMakeLists.txt"), "")
+        pipeline.begin_stage("recomp", ["--trace-stores-functions", "f.json"])
+        pipeline.write_gen_key()
+        assert pipeline.traced_gen() is None
+        pipeline.begin_stage("recomp", ["--trace-stores", "0x10+4"])
+        pipeline.write_gen_key()
+        assert pipeline.traced_gen() == "recomp ran with --trace-stores"
 
 
 def test_stock_refusal_text():
