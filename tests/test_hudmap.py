@@ -568,6 +568,8 @@ def test_envs_strip_recomp_and_add_keys(d):
     assert "RECOMP_TRACE" not in env and env["HOME"] == "/h"
     assert env["RECOMP_INPUT_SCRIPT"] == "@p" and env["RECOMP_CONFIG"] == "/c.toml"
     assert env["SDL_AUDIODRIVER"] == "dummy" and env["RECOMP_HEADLESS"] == "1"
+    assert env["RECOMP_LOG"] == "info" and env["RECOMP_LOG_KERNEL_FILE"] == "1"
+    assert RUN.base_env({}, {"RECOMP_LOG": "debug"}, d, "/c.toml")["RECOMP_LOG"] == "debug"
     RUN.capture_env(env, "/o", (600, 120), "/g/config/hud.toml")
     assert env["RECOMP_DEBUG"] == (
         "hud_capture=/o,hud_capture_at=600:120,hud_capture_table=/g/config/hud.toml"

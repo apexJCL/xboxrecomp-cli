@@ -865,7 +865,8 @@ def config_text(segs):
 
 
 def replay_env(paths, run_dir, det=False, trace=""):
-    """The game's RECOMP_ keys for the replay; paths in run_dir's spelling."""
+    """The game's RECOMP_ keys for the replay, with the harness's log keys
+    (harness_log.HARNESS_LOG); paths in run_dir's spelling."""
     env = {
         "RECOMP_PAD_SCRIPT": "".join("@%s;" % p for p in paths),
         "RECOMP_HDD_DIR": os.path.join(run_dir, "hdd"),
@@ -876,7 +877,10 @@ def replay_env(paths, run_dir, det=False, trace=""):
     }
     if trace:
         env["RECOMP_TRACE"] = trace
-    return env
+    # The [PADREC] play ... ended line the replay's verdict reads.
+    from .harness_log import harness_log
+
+    return harness_log(env)
 
 
 def confirm_actions(segs, yes, out, ask=input):

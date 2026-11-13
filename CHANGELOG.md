@@ -8,6 +8,8 @@ a release by its tag in `game.toml`'s `[cli]` table.
 ## [Unreleased]
 
 ### Added
+- `BENCH_PROTON_SEH=1`: Proton's log with Proton's own `WINEDEBUG`
+  (`+seh`, `+unwind`, `+debugstr`), the old default.
 - CRI ADX detection: `xbr new` and `analyze` look for CRI's ADX manager
   (`adxm_` strings) or Sofdec's sections (`PSGSFD*`, `PSFD*`) in the XBE.
   On several host cores ADX's priority lock races and the port hangs or
@@ -115,6 +117,20 @@ a release by its tag in `game.toml`'s `[cli]` table.
   version 4 pack.
 
 ### Changed
+- The bench's Proton log no longer traces guest exceptions. With
+  `PROTON_LOG=1` and no `WINEDEBUG` in the run's env, `run_game.sh` sets
+  `WINEDEBUG=+timestamp,+pid,+tid,+threadname,+loaddll,+mscoree`. Proton's
+  own adds `+seh` and `+unwind`, a line per exception: 163 MB in 90 s of
+  JSRF, 772 MB in one Burnout 3 run. It also adds `+debugstr`, the game's
+  `OutputDebugString` lines, which the bench drops too. symbolize's
+  `+loaddll` lines stay.
+  `run-info.txt` gets a `wine:` line with both values.
+- Every harness run (`bench run`, `golden`, `pacing`, `golden run`,
+  `golden play`, `hud-map`, `report replay`, `bench-matrix`) sets
+  `RECOMP_LOG=info`, `RECOMP_LOG_KERNEL_FILE=1` and `RECOMP_LOG_MAX_MB=0`
+  unless `BENCH_ENV` or the scenario sets them, so the runs keep today's
+  lines and `xbox_kernel.log` once the toolkit's player default turns
+  quiet. Older toolkits ignore the keys.
 - `xbr new`'s `packaging/config.default.toml` gains the toolkit's scene AO
   keys at its defaults: `render.ao = false` (off, as stock) and
   `render.ao_suited = true`. A game whose art AO does not suit (cel-shaded)

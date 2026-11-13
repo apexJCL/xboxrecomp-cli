@@ -313,7 +313,12 @@ def run_env(scene, arm, prof=True, prof_out=None, host=None):
     if scene["scene"].get("fullscreen", True):
         env.setdefault("RECOMP_PRESENT_FULLSCREEN", "1")
     env["RECOMP_WINDOW_QUIT_AFTER"] = str(scene["scene"]["run_s"])
-    return env
+    # The harness's log keys (harness_log.HARNESS_LOG): benchdb ingests the
+    # run's [MEM] exit line, which a player-quiet build no longer prints.
+    # The scene's or the arm's own keys win.
+    from .harness_log import harness_log
+
+    return harness_log(env)
 
 
 # --- the frame series --------------------------------------------------------

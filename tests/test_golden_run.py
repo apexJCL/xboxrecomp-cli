@@ -108,6 +108,22 @@ def test_run_env():
     assert env["RECOMP_TRACE"] == "flip,pacing" and env["RECOMP_GLOW"] == "off"
 
 
+def test_run_env_harness_log():
+    """Every run logs at info with xbox_kernel.log (HARNESS_LOG), unless the
+    scenario or a VAR=val argument names a level; the caller's shell never
+    does (its RECOMP_ variables are dropped)."""
+    base = {"RECOMP_LOG": "trace", "RECOMP_LOG_KERNEL_FILE": "0"}
+    env = R.run_env(base, {}, "metal", "/r/d", "61", [])
+    assert env["RECOMP_LOG"] == "info" and env["RECOMP_LOG_KERNEL_FILE"] == "1"
+    assert env["RECOMP_LOG_MAX_MB"] == "0"
+    env = R.run_env({}, {"RECOMP_LOG": "quiet"}, "metal", "/r/d", "61", [])
+    assert env["RECOMP_LOG"] == "quiet" and env["RECOMP_LOG_KERNEL_FILE"] == "1"
+    env = R.run_env({}, {}, "metal", "/r/d", "61", [("RECOMP_LOG_KERNEL_FILE", "0")])
+    assert env["RECOMP_LOG"] == "info" and env["RECOMP_LOG_KERNEL_FILE"] == "0"
+    env = R.play_env({}, {"RECOMP_LOG": "debug"}, "metal", "/r/d", "/r/rec.json")
+    assert env["RECOMP_LOG"] == "debug" and env["RECOMP_LOG_KERNEL_FILE"] == "1"
+
+
 def test_run_env_bmp_and_big_ok():
     env = R.run_env({}, {}, "metal", "/r/d", "61", [], bmp=True, big_ok=True)
     assert env["RECOMP_DEBUG"] == (

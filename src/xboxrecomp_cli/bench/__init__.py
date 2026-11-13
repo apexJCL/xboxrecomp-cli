@@ -19,6 +19,7 @@ import sys
 import time
 
 from .. import disk, host
+from ..harness_log import HARNESS_LOG
 from . import checks, tests_skip
 from . import ship as ship_mod
 from .config import Config, ConfigError
@@ -224,6 +225,10 @@ this machine's home, as it did when bench.sh sourced the file:
                    RECOMP_TRACE=/RECOMP_DEBUG= entries add up (comma-joined)
                    with the ones a scenario pins. run, pacing and all put
                    launch.env.default under it; a key here replaces the file's.
+                   Every run adds RECOMP_LOG=info, RECOMP_LOG_KERNEL_FILE=1
+                   and RECOMP_LOG_MAX_MB=0 (the harness's log level,
+                   xbox_kernel.log, no size cap) unless this or a scenario
+                   sets them.
                    Split as shell words (quote a value with spaces), then
                    given to the game as is: ; $ and ` are plain text.
                    An unquoted backslash is removed, so quote a Windows
@@ -242,7 +247,13 @@ this machine's home, as it did when bench.sh sourced the file:
   BENCH_PROTON_LOG Proton's log (PROTON_LOG=1) per run: cap (the default:
                    its first and last 8 MiB), full (as --proton-log) or off
                    (not written; symbolize then needs the crash report's
-                   own load address)
+                   own load address). Unless the run's env sets WINEDEBUG,
+                   it logs +timestamp,+pid,+tid,+threadname,+loaddll,+mscoree
+  BENCH_PROTON_SEH 1: Proton's own WINEDEBUG instead, with +seh and +unwind
+                   (a line per guest exception: gigabytes on a title that
+                   traps often) and +debugstr (the game's OutputDebugString
+                   lines), which the bench's drops. Needs BENCH_PROTON_LOG
+                   cap or full
   BENCH_GAME_DIR   the project tree to drive (default: this checkout)
   XBOXRECOMP_DIR   local toolkit checkout (external/xboxrecomp if present,
                    else ../xboxrecomp)
@@ -303,6 +314,21 @@ def proton_log_mode(cfg):
     if mode not in PROTON_LOG_MODES:
         raise BenchError("BENCH_PROTON_LOG=%s: use one of %s" % (mode, ", ".join(PROTON_LOG_MODES)))
     return mode
+
+
+def proton_seh(cfg):
+    """BENCH_PROTON_SEH: 1 leaves WINEDEBUG to Proton (+seh, +unwind,
+    +debugstr), else run_game.sh sets the bench's (logging-switch D7)."""
+    v = cfg.get("BENCH_PROTON_SEH") or "0"
+    if v not in ("0", "1"):
+        raise BenchError("BENCH_PROTON_SEH=%s: use 0 or 1" % v)
+    if v == "1" and proton_log_mode(cfg) == "off":
+        # run_game.sh only picks a WINEDEBUG when Proton's log is on.
+        print(
+            "bench: warning: BENCH_PROTON_SEH=1 does nothing with BENCH_PROTON_LOG=off",
+            file=sys.stderr,
+        )
+    return v
 
 
 # Keys run_game.sh sets for every run itself, after the env it is sent, as
@@ -505,6 +531,10 @@ class Bench:
             expect = "EXPECT_SHA=%s\n" % ship_mod.ship(self)
         if bench_env is None:
             bench_env = c["BENCH_ENV"]
+        # The harness's log level and xbox_kernel.log, unless the scenario or
+        # BENCH_ENV sets them; first, so launch.env.default's level (the
+        # player's) never replaces it.
+        bench_env = with_defaults(HARNESS_LOG, bench_env)
         if defaults:
             bench_env = self.apply_defaults(bench_env)
         stamp = time.strftime("%Y%m%d-%H%M%S")
@@ -527,7 +557,7 @@ class Bench:
         self.step("run: under %s -> bench-logs/%s" % (c["PROTONPATH"], stamp))
         assigns = (
             "STAMP=%s\nPROTONPATH=%s\nGAME_ARGS=(%s)\nGAME_ENV=(%s)\nTIMEOUT=%s\nFRAMES=%s\n"
-            "KILL_GAME=%s\nLOCK_HELD=%s\nPROTON_LOG_MODE=%s\nPROTON_LOG_CAP=%d\n"
+            "KILL_GAME=%s\nLOCK_HELD=%s\nPROTON_LOG_MODE=%s\nPROTON_LOG_CAP=%d\nPROTON_SEH=%s\n"
             % (
                 shell_quote(stamp),
                 shell_quote(c["PROTONPATH"]),
@@ -543,6 +573,7 @@ class Bench:
                 shell_quote((c.get("BENCH_LOCK_HELD") or "0") if lock_held is None else lock_held),
                 proton_log_mode(c),
                 PROTON_LOG_CAP,
+                proton_seh(c),
             )
             + expect
         )

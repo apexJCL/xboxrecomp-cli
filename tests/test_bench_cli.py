@@ -487,9 +487,75 @@ def test_proton_log_modes(d):
     assert len(pulls) == 1 and "/*/steam-*.log" not in pulls[0], pulls
     a, pro, pulls = run(["run"], {"BENCH_PROTON_LOG": "off"})
     assert "PROTON_LOG_MODE=off\n" in pro[0], pro
+    assert "PROTON_SEH=0\n" in pro[0], pro
+    assert "BENCH_PROTON_SEH" not in a[2], a[2]
+    a, pro, pulls = run(["run"], {"BENCH_PROTON_SEH": "1"})
+    assert "PROTON_LOG_MODE=cap\n" in pro[0] and "PROTON_SEH=1\n" in pro[0], pro
+    assert "BENCH_PROTON_SEH" not in a[2], a[2]
+    # With Proton's log off, SEH has nothing to trace: one warning, the run goes on.
+    a, pro, pulls = run(["run"], {"BENCH_PROTON_SEH": "1", "BENCH_PROTON_LOG": "off"})
+    assert "PROTON_LOG_MODE=off\n" in pro[0] and "PROTON_SEH=1\n" in pro[0], pro
+    assert "warning: BENCH_PROTON_SEH=1 does nothing with BENCH_PROTON_LOG=off" in a[2], a[2]
+    a, pro, pulls = run(["run"], {"BENCH_PROTON_SEH": "yes"})
+    assert a[0] == 1 and "BENCH_PROTON_SEH=yes: use 0 or 1" in a[2], a[2]
+    assert not pro and not pulls, (pro, pulls)
     a, pro, pulls = run(["run"], {"BENCH_PROTON_LOG": "all"})
     assert a[0] == 1 and "BENCH_PROTON_LOG=all: use one of cap, full, off" in a[2], a[2]
     assert not pro and not pulls, (pro, pulls)
+
+
+def proton_env_block():
+    """run_game.sh from PROTON_LOG's switch to the WINEDEBUG it sets: the
+    game's env is applied in between, so a WINEDEBUG there must win."""
+    with open(os.path.join(HOST, "run_game.sh"), encoding="utf-8") as f:
+        text = f.read()
+    m = re.search(
+        r'^if \[ "\$PROTON_LOG_MODE" = off \]; then\n.*?^    export WINEDEBUG=.*?\n^fi\n',
+        text,
+        re.M | re.S,
+    )
+    assert m, "no PROTON_LOG/WINEDEBUG block in run_game.sh"
+    return m.group(0)
+
+
+def test_host_scripts_parse():
+    """Every host script parses in bash (an apostrophe in a ${VAR-word}
+    inside double quotes once broke run_game.sh on the host)."""
+    for name in sorted(os.listdir(HOST)):
+        if name.endswith(".sh"):
+            r = subprocess.run(
+                ["bash", "-n", os.path.join(HOST, name)], capture_output=True, text=True
+            )
+            assert r.returncode == 0, (name, r.stderr)
+
+
+def test_run_game_winedebug():
+    """With Proton's log on, the bench's WINEDEBUG (no +seh, no +unwind:
+    logging-switch D7) unless the run's env sets one or BENCH_PROTON_SEH=1
+    asks for Proton's own; with the log off, none. The loader trace stays,
+    as symbolize's fallback for the exe's load address needs it."""
+    if SKIP:
+        print("skip: %s" % SKIP)
+        return
+    block = proton_env_block()
+    ours = "+timestamp,+pid,+tid,+threadname,+loaddll,+mscoree"
+    assert "+loaddll" in ours.split(",")
+
+    def run(mode, game_env="", seh=0):
+        script = (
+            "set -euo pipefail\nunset WINEDEBUG PROTON_LOG\nLOG=log\nPROTON_LOG_MODE=%s\n"
+            'PROTON_SEH=%d\nGAME_ENV=(%s)\n%secho "${PROTON_LOG-unset} ${WINEDEBUG-unset}"\n'
+        ) % (mode, seh, game_env, block)
+        out = subprocess.run(["bash", "-c", script], capture_output=True, text=True, check=True)
+        return out.stdout.rstrip("\n")
+
+    for mode in ("cap", "full"):
+        assert run(mode) == "1 " + ours, mode
+        assert run(mode, "WINEDEBUG=+seh,+relay RECOMP_TRACE=flip") == "1 +seh,+relay", mode
+        assert run(mode, "WINEDEBUG=") == "1 ", mode
+        assert run(mode, seh=1) == "1 unset", mode
+        assert run(mode, "WINEDEBUG=-all", seh=1) == "1 -all", mode
+    assert run("off") == "unset unset"
 
 
 def cap_log_fn():

@@ -19,7 +19,9 @@ SCEN: golden.json's scenarios (default: all, in its order). Per scenario:
          dump_format=bmp with --bmp-frames), dump_budget_mb=0 with --big-ok (no
          cap on the bytes the run dumps; the Mac's default is 2 GiB, and a run
          that reaches it says so after its check), then the VAR=val arguments
-         (RECOMP_TRACE and RECOMP_DEBUG add up, comma-joined)
+         (RECOMP_TRACE and RECOMP_DEBUG add up, comma-joined), then
+         RECOMP_LOG=info, RECOMP_LOG_KERNEL_FILE=1 and RECOMP_LOG_MAX_MB=0
+         where none of those set them (harness_log.HARNESS_LOG)
   lock   ~/.recomp-mac-run.lock, as the workspace's mac-run-lock.sh takes
          it (a directory with pid and cmd; a dead holder's lock is taken
          over; waits --lock-wait seconds, default 3600, then exit 75). A
@@ -64,6 +66,8 @@ import subprocess
 import sys
 import tempfile
 import time
+
+from .harness_log import harness_log
 
 LOCK = os.path.join(os.path.expanduser("~"), ".recomp-mac-run.lock")
 WINDOW = 2  # check's default --window
@@ -281,7 +285,7 @@ def run_env(base, scen_env, backend, run_dir, dumpat, extra, bmp=False, big_ok=F
             add_list(env, k, v)
         else:
             env[k] = v
-    return env
+    return harness_log(env)
 
 
 def seed_hdd(env, root, run_dir, game_files=None):
@@ -798,7 +802,7 @@ def play_env(
             env[k] = v
     if not env["RECOMP_DEBUG"]:
         env.pop("RECOMP_DEBUG")
-    return env
+    return harness_log(env)
 
 
 def parse_play(args):

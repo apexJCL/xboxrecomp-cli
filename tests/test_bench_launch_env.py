@@ -30,6 +30,8 @@ DEFAULTS = (
     "PROTONPATH=GE-Proton\n"
     "RECOMP_NOTE=two words\n"
 )
+# What every bench run adds (harness_log.HARNESS_LOG), after the defaults.
+HARNESS = ["RECOMP_LOG=info", "RECOMP_LOG_KERNEL_FILE=1", "RECOMP_LOG_MAX_MB=0"]
 
 
 def write(path, text):
@@ -133,7 +135,7 @@ def defaults_file(d):
 @with_tree
 def test_run_and_all_start_from_the_defaults(d):
     rc, out, err, calls = bench_side(d, ["run"])
-    assert run_envs(calls) == [[]]
+    assert run_envs(calls) == [HARNESS]
     assert "no packaging/launch.env.default.windows" in err, err
     assert "RECOMP_PB_BACKEND is not set" in err, err
     write(defaults_file(d), DEFAULTS)
@@ -145,6 +147,7 @@ def test_run_and_all_start_from_the_defaults(d):
                 "RECOMP_PB_BACKEND=d3d11",
                 "RECOMP_AC97_READY=1",
                 "RECOMP_NOTE=two words",
+                *HARNESS,
                 "RECOMP_TRACE=flip",
                 "WINEDEBUG=+seh",
             ]
@@ -155,7 +158,7 @@ def test_run_and_all_start_from_the_defaults(d):
     assert "RECOMP_PB_BACKEND=d3d11" not in run_envs(calls)[0]
     write(defaults_file(d), "LOG_KEEP=10\nRECOMP_AC97_READY=1\n")
     rc, out, err, calls = bench_side(d, ["run"])
-    assert run_envs(calls) == [["RECOMP_AC97_READY=1"]]
+    assert run_envs(calls) == [["RECOMP_AC97_READY=1", *HARNESS]]
     assert err.count("RECOMP_PB_BACKEND is not set") == 1, err
 
 
@@ -249,4 +252,24 @@ def test_run_sends_odd_values_unchanged(d):
     envs = run_envs(calls)
     assert len(envs) == 1, (rc, out, err)
     # declare -p escapes " $ ` and \ inside its double quotes.
-    assert [re.sub(r'\\([\\"$`])', r"\1", w) for w in envs[0]] == ODD_WORDS
+    assert [re.sub(r'\\([\\"$`])', r"\1", w) for w in envs[0]] == HARNESS + ODD_WORDS
+
+
+@with_tree
+def test_runs_log_at_the_harness_level(d):
+    """Every bench run logs at info with xbox_kernel.log (logging-switch D8)
+    unless BENCH_ENV or the scenario sets the key; launch.env.default's level
+    is the player's and never replaces the harness's."""
+    for argv in (["run"], ["golden"], ["pacing", "--runs", "1", "A=1", "B=2"]):
+        envs = run_envs(bench_side(d, argv)[3])
+        assert envs, argv
+        for e in envs:
+            assert all(e.count(k) == 1 for k in HARNESS), (argv, e)
+    write(defaults_file(d), "RECOMP_LOG=quiet\nRECOMP_LOG_KERNEL_FILE=0\nRECOMP_LOG_MAX_MB=32\n")
+    assert run_envs(bench_side(d, ["run"])[3]) == [HARNESS]
+    env = {"BENCH_ENV": "RECOMP_LOG=kernel:debug"}
+    for argv in (["run"], ["golden"]):
+        for e in run_envs(bench_side(d, argv, env)[3]):
+            assert "RECOMP_LOG=info" not in e and "RECOMP_LOG=quiet" not in e, (argv, e)
+            assert e.count("RECOMP_LOG=kernel:debug") == 1, (argv, e)
+            assert "RECOMP_LOG_KERNEL_FILE=1" in e, (argv, e)

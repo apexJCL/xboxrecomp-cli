@@ -1080,8 +1080,21 @@ environment). Quote a host path that starts with `~`.
 | `BENCH_TIMEOUT` | stop the game with SIGINT after this many seconds |
 | `BENCH_FRAMES` | `1`: frame dumps into `bench-logs/<stamp>/frames/` on the host |
 | `BENCH_HOLD_MAX` | pacing: the longest hold of the run lock if the command dies (14400 s) |
+| `BENCH_PROTON_LOG` | Proton's log, `steam-default.log`: `cap` keeps its first and last 8 MiB, `full` all of it (`--proton-log`), `off` none (symbolize then needs the crash report's own load address) (`cap`) |
+| `BENCH_PROTON_SEH` | `1` leaves `WINEDEBUG` to Proton, with `+seh` and `+unwind` (a line per guest exception, gigabytes on a title that traps often) and `+debugstr` (the game's `OutputDebugString` lines). Pair it with `BENCH_PROTON_LOG=cap` or `full` (`0`) |
 | `BENCH_GAME_DIR` | the project tree to drive (this checkout) |
 | `XBOXRECOMP_DIR` | the local toolkit checkout (`external/xboxrecomp`, else `../xboxrecomp`) |
+
+What the harness adds to the game's env, unless `BENCH_ENV` or the
+scenario sets the key. `golden run`, `golden play`, `hud-map`, `report
+replay` and `bench-matrix` add the same log keys:
+
+| Variable | Value | Why |
+|---|---|---|
+| `RECOMP_LOG` | `info` | the toolkit's log level: every line the checks read. A player's default is quieter; a toolkit older than the key ignores it |
+| `RECOMP_LOG_KERNEL_FILE` | `1` | `xbox_kernel.log`, which `run_game.sh` pulls and benchdb ingests; players get none |
+| `RECOMP_LOG_MAX_MB` | `0` | no cap on the log's size, so a long run keeps its last lines |
+| `WINEDEBUG` | `+timestamp,+pid,+tid,+threadname,+loaddll,+mscoree` | Proton hosts, with Proton's log on and `BENCH_PROTON_SEH` not `1`: Proton's own adds `+seh` and `+unwind` (a line per guest exception) and `+debugstr` (`OutputDebugString` lines), which the bench drops. `+loaddll` keeps the exe's load address for symbolize. `run-info.txt`'s `wine:` line records it |
 
 The run lock (`~/.recomp-run.lock` on the host) is taken by the host-side
 scripts themselves: shared for builds, exclusive for runs and tests, waiting

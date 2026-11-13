@@ -2,7 +2,7 @@
 #@ moved from a blinx2-recomp scripts/bench.sh heredoc. The #@ lines this file starts
 #@ with are this note and are not sent. Runs as: remote (run, golden, pacing, all). After the prologue and STAMP, PROTONPATH,
 #@ GAME_ARGS (array), GAME_ENV (array, BENCH_ENV split into words, each quoted), TIMEOUT, FRAMES,
-#@ KILL_GAME, LOCK_HELD, PROTON_LOG_MODE (cap, full or off), PROTON_LOG_CAP (bytes),
+#@ KILL_GAME, LOCK_HELD, PROTON_LOG_MODE (cap, full or off), PROTON_LOG_CAP (bytes), PROTON_SEH (0 or 1),
 #@ EXPECT_SHA (BENCH_BUILD=local only: the shipped exe's sha256).
 #@ Takes the run lock on fd 9 itself.
 cd "$REMOTE_GAME"
@@ -83,7 +83,8 @@ export WINEPREFIX="$BENCH_PREFIX" GAMEID=umu-default PROTONPATH
 # was loaded (symbolize's fallback), but with +seh on, a run that traps
 # often writes gigabytes of it. The game's evidence is game-stdio.log, so
 # by default only its head and tail are kept (cap_log, after the run);
-# BENCH_PROTON_LOG=full keeps all of it, =off does not write it.
+# BENCH_PROTON_LOG=full keeps all of it, =off does not write it. Its
+# WINEDEBUG is set after the game's env, below.
 if [ "$PROTON_LOG_MODE" = off ]; then
     unset PROTON_LOG PROTON_LOG_DIR
 else
@@ -101,6 +102,16 @@ for kv in ${GAME_ENV[@]+"${GAME_ENV[@]}"}; do
         *) export "$kv" ;;
     esac
 done
+# Proton's WINEDEBUG when PROTON_LOG is set and WINEDEBUG is not adds +seh
+# and +unwind: a line per guest exception, 163 MB in 90 s of JSRF, 772 MB
+# in one Burnout 3 run (logging-switch D7). It also adds +debugstr, the
+# game's OutputDebugString lines. The bench's keeps the loader trace
+# symbolize needs and Wine's err/fixme lines, and drops those three;
+# BENCH_PROTON_SEH=1 leaves Proton's, and a WINEDEBUG in the run's env
+# (BENCH_ENV, a scenario) wins over both.
+if [ -n "${PROTON_LOG:-}" ] && [ "${PROTON_SEH:-0}" != 1 ] && [ -z "${WINEDEBUG+set}" ]; then
+    export WINEDEBUG=+timestamp,+pid,+tid,+threadname,+loaddll,+mscoree
+fi
 # RECOMP_SAVE_DIR=@run: the title's UDATA/TDATA go to a fresh, empty save/
 # in this run's log dir (a Z: path for Wine), so every story run starts with
 # no save game. Nothing outside $LOG is created or deleted.
@@ -270,6 +281,10 @@ fi
 {
     echo "host:   $(uname -n)  $(date -Is)"
     echo "proton: $PROTONPATH  prefix: $WINEPREFIX"
+    # Proton's log and what it traces. With PROTON_LOG on, an unset
+    # WINEDEBUG means Proton's default (+seh, +unwind, +debugstr); with it
+    # off, Wine's own default.
+    echo "wine:   PROTON_LOG=${PROTON_LOG:-(off)}  WINEDEBUG=${WINEDEBUG-(unset: the Proton default)}"
     echo "env:    ${GAME_ENV[*]:-(none)}"
     echo "args:   ${GAME_ARGS[*]:-(none)}"
     echo "limit:  ${TIMEOUT:-none}${TIMEOUT:+ s (SIGINT)}"

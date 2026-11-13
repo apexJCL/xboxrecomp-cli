@@ -132,6 +132,13 @@ def test_config_toml_and_env(scene):
     deck = dict(scene["hosts"]["deck"], _name="deck")
     a = B.find_arm(scene, "deck", "s2-dsp1-169")
     assert ",prof=100," in B.run_env(scene, a, True, "/x/p.txt", deck)["RECOMP_TRACE"]
+    # The harness's log keys, so benchdb finds the [MEM] exit line; an
+    # arm's own level wins.
+    env = B.run_env(scene, a)
+    assert env["RECOMP_LOG"] == "info" and env["RECOMP_LOG_KERNEL_FILE"] == "1"
+    assert env["RECOMP_LOG_MAX_MB"] == "0"
+    a = dict(a, env=dict(a["env"], RECOMP_LOG="mem:debug"))
+    assert B.run_env(scene, a)["RECOMP_LOG"] == "mem:debug"
 
 
 def test_scene_errors(tmp_path):

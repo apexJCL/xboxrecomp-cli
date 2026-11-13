@@ -349,6 +349,10 @@ def test_replay_dry_path(tmp_path, monkeypatch):
     assert env["RECOMP_HDD_DIR"] == env["RECOMP_SAVE_DIR"] == os.path.join(run_dir, "hdd")
     assert env["RECOMP_DEBUG"] == "pad_quit" and env["RECOMP_TRACE"] == "input"
     assert env["RECOMP_CONFIG"] == os.path.join(run_dir, "config.toml")
+    # The harness's log level, so a player-quiet build still prints the
+    # [PADREC] play ... ended line the verdict reads.
+    assert env["RECOMP_LOG"] == "info" and env["RECOMP_LOG_KERNEL_FILE"] == "1"
+    assert env["RECOMP_LOG_MAX_MB"] == "0"
     assert '"debug_menu.enable" = "on"' in seen["config"]
     assert "debug_menu = true" in seen["config"]
     assert "the run's config.toml turns on: debug_menu" in out

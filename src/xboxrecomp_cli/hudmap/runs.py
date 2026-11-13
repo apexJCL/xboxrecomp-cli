@@ -84,7 +84,10 @@ def run_config(path, aspect, mod, on):
 
 def base_env(environ, scen_env, run_dir, config):
     """The process environment without inherited RECOMP_ variables, then
-    the scenario's, headless and silent, a config and a save of its own."""
+    the scenario's, headless and silent, a config and a save of its own,
+    and the harness's log level (harness_log.HARNESS_LOG)."""
+    from ..harness_log import harness_log
+
     env = {k: v for k, v in environ.items() if not k.startswith("RECOMP_")}
     env.update(scen_env)
     env.update(
@@ -93,7 +96,7 @@ def base_env(environ, scen_env, run_dir, config):
         SDL_AUDIODRIVER="dummy",
         RECOMP_CONFIG=config,
     )
-    return env
+    return harness_log(env)
 
 
 def _no_comma(what, path):
