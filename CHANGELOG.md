@@ -7,7 +7,16 @@ a release by its tag in `game.toml`'s `[cli]` table.
 
 ## [Unreleased]
 
+## [0.23.0] - 2026-11-13
+
 ### Added
+- The `linux` build and package target: a native Linux exe (dxvk-native,
+  no Proton) cross-built with clang and lld against a Steam Runtime sniper
+  sysroot, packaged with its libraries in `lib/` (RUNPATH `$ORIGIN/lib`)
+  and a `launch.sh` that puts them ahead of Steam's `LD_LIBRARY_PATH`. An
+  ELF check refuses an unknown or GPL-only dependency, a non-`$ORIGIN`
+  RPATH entry or an unreachable library; `doctor` and `setup` report the
+  sysroot and vkd3d-shader. A game turns it on in `[build]` and `[package]`.
 - `BENCH_PROTON_SEH=1`: Proton's log with Proton's own `WINEDEBUG`
   (`+seh`, `+unwind`, `+debugstr`), the old default.
 - CRI ADX detection: `xbr new` and `analyze` look for CRI's ADX manager
