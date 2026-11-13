@@ -383,7 +383,7 @@ def doctor_report():
         problems.append("no %s" % xbe_rel)
     PROBLEMS[:] = problems
     ok = not problems
-    why = "; ".join(problems)
+    why = problems_why = "; ".join(problems)
     if not ok:
         blocked["steamos"] = why
     mk = makensis_path()
@@ -404,8 +404,20 @@ def doctor_report():
         elif not ok:
             blocked["macos"] = why
     wanted = g.m["package"]["targets"] if "package" in g.m else []
+    if "linux" in wanted or "linux" in g.m["build"]["targets"]:
+        if os_name == "windows":
+            blocked["linux"] = "needs a macOS or Linux host (docker builds its sysroot)"
+        else:
+            from . import linux_sdk
+
+            ll, why = linux_sdk.doctor_lines(toolkit.toolkit_dir())
+            lines.extend(ll)
+            if why or not ok:
+                blocked["linux"] = why or problems_why
     blocked = {t: w for t, w in blocked.items() if t in wanted}
-    targets = [t for t in ("windows", "steamos", "macos") if t in wanted and t not in blocked]
+    targets = [
+        t for t in ("windows", "steamos", "macos", "linux") if t in wanted and t not in blocked
+    ]
     if "package" not in g.m:
         lines.append("package:    game.toml has no [package]: nothing to package")
     lines.append("next:       " + next_step(problems, gen_ok, gf_rel))

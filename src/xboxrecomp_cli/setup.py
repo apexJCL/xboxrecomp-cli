@@ -65,7 +65,7 @@ def setup_needs(target, system_tools=False):
         # A clone an older CLI made under core.autocrlf=true: its CRLF
         # shaders and scripts fail the bundle's LF check.
         needs.append("toolkit line endings")
-    if target in ("windows", "steamos"):
+    if target in ("windows", "steamos", "linux"):
         try:
             fetch.mingw_root()
         except CliError:
@@ -95,4 +95,13 @@ def host_blockers(target, importing=False):
                 out.append("Homebrew: brew install %s" % " ".join(missing))
     if target == "windows" and os_name != "windows" and not doctor.makensis_path():
         out.append("makensis: " + doctor.makensis_hint())
+    if target == "linux":
+        if os_name == "windows":
+            out.append("the linux target needs a macOS or Linux host (docker builds its sysroot)")
+        else:
+            from . import linux_sdk
+
+            _, why = linux_sdk.doctor_lines(toolkit.toolkit_dir())
+            if why:
+                out.append(why)
     return out

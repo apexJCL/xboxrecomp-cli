@@ -80,8 +80,12 @@ def test_package_defaults():
         (lambda t: t.replace('gen = "src/gen"', 'gen = "/abs/gen"'), "pipeline.gen: a path"),
         (lambda t: t.replace('gen = "src/gen"', 'gen = "../gen"'), "pipeline.gen: must stay"),
         (
-            lambda t: t.replace("[build]\n", '[build]\ntargets = ["linux"]\n'),
-            "build.targets: 'linux'",
+            lambda t: t.replace("[build]\n", '[build]\ntargets = ["steamos"]\n'),
+            "build.targets: 'steamos'",
+        ),
+        (
+            lambda t: t + '[package]\napp = "A"\ntargets = ["linux"]\n',
+            "package.targets: linux needs build.targets",
         ),
         (
             lambda t: t + '[package]\napp = "A"\ntargets = ["macos"]\n',

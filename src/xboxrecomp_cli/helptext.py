@@ -72,7 +72,8 @@ Commands:
 Developer commands:
   @slug@ analyze | recomp | all         the pipeline (parse disasm funcid abi names
                                         recomp; ghidra is optional)
-  @slug@ build [windows|macos]          compile @windows_dir@/ or @macos_dir@/
+  @slug@ build [windows|macos|linux]    compile @windows_dir@/, @macos_dir@/ or
+                                        build-linux/ (linux: DXVK-native)
   @slug@ pins refresh                   maintainers: re-pin the downloads
   @slug@ wizard build [--tag TAG]       the player's build wizard for a release
                                         (dist/wizard/; config, check)

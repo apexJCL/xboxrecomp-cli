@@ -354,7 +354,11 @@ def test_credits_lists_pass_the_game_rules():
         assert manifest.credit_errors("credits[%d]" % i, c) == [], c
     urls = [c["url"] for c in credits.OURS + credits.THIRD_PARTY]
     assert len(set(urls)) == len(urls)
-    assert all(u.startswith("https://github.com/") for u in urls if "nsis" not in u)
+    # NSIS and vkd3d (WineHQ's GitLab) have no GitHub home.
+    off_github = ("nsis", "gitlab.winehq.org")
+    assert all(
+        u.startswith("https://github.com/") for u in urls if not any(o in u for o in off_github)
+    )
 
 
 def test_credits_generic_order():

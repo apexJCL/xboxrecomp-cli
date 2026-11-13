@@ -189,7 +189,20 @@ def toolchain(btarget, system_tools):
     setup): a change here also resets the CMake cache."""
     env = host.build_env()
     tc = dict(cmake_version(system_tools))
-    if btarget == "windows":
+    if btarget == "linux":
+        from .. import linux_sdk
+
+        tk = toolkit.toolkit_dir()
+        tc.update(
+            {
+                "llvm_mingw": fetch.mingw_tag(),
+                "clang": _first(_out([fetch.mingw_tool("clang"), "--version"], env)),
+                "toolchain_file": _sha(linux_sdk.toolchain_file(tk)),
+                "sysroot": list(linux_sdk.sysroot_pin(tk) or ()),
+                "vkd3d": list(linux_sdk.vkd3d_pin(tk) or ()),
+            }
+        )
+    elif btarget == "windows":
         tag = fetch.mingw_tag()
         root = fetch.mingw_root()
         tc.update(
@@ -303,7 +316,7 @@ def present_shader_files(target, exe):
 def stage_inputs(target, version, enhance, seed, hud_sha, lib, exe_sha, exe=None):
     G = g()
     shader_lib, shaders = present_shader_files(target, exe)
-    return {
+    inputs = {
         "target": target,
         # README.txt and the launcher carry it.
         "version": version,
@@ -321,6 +334,12 @@ def stage_inputs(target, version, enhance, seed, hud_sha, lib, exe_sha, exe=None
         # stamp_env or verdict must restage.
         "xbe_stamp": fingerprint.stamp_line(),
     }
+    if target == "linux" and exe and os.path.isfile(exe):
+        # lib/ comes from outside the build tree (package/linux.py).
+        from . import linux, linux_cache
+
+        inputs["libs"] = linux.lib_inputs(exe, linux_cache())
+    return inputs
 
 
 def skip_manifest(rel):
@@ -706,6 +725,7 @@ def bundle_patterns(target, app):
         "steamos": [a + "-*-steamos.tar"],
         "windows": [a + "-*-windows"],
         "macos": [a + "-*.dmg"],
+        "linux": [a + "-*-linux.tar"],
     }[target]
 
 
@@ -717,6 +737,8 @@ def patch_patterns(target, app):
         "steamos": [a + "-*-steamos-patch-from-*.tar"],
         "windows": [a + "-*-windows-patch-from-*"],
         "macos": [a + "-*-patch-from-*.dmg"],
+        # Full bundles only (package/linux.py).
+        "linux": [],
     }[target]
 
 

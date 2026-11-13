@@ -55,7 +55,7 @@ def _cfg_build(p):
     p.add_argument(
         "target",
         nargs="?",
-        choices=("windows", "macos"),
+        choices=("windows", "macos", "linux"),
         help=_build_target_help(),
     )
     p.add_argument(
@@ -81,9 +81,10 @@ def _cfg_build(p):
 
 def _help_build():
     b = host.g().m["build"]
-    return "compile the executable: %s/ (windows) or %s/ (macos)" % (
+    return "compile the executable: %s/ (windows), %s/ (macos) or %s/ (linux)" % (
         b["windows_dir"],
         b["macos_dir"],
+        b["linux_dir"],
     )
 
 
@@ -275,7 +276,7 @@ def _cfg_package(p):
 
     b = host.g().m["build"]
     nonstock = pkg_lib.nonstock_help(b["nonstock_vars"], b["stock_cmake"])
-    p.add_argument("target", choices=("windows", "steamos", "macos"))
+    p.add_argument("target", choices=("windows", "steamos", "macos", "linux"))
     p.add_argument(
         "--dump",
         metavar="PATH",
@@ -689,7 +690,7 @@ def register():
     command("pins", "maintainers: rewrite config/setup-pins.json and uv.lock", _cfg_pins)(cmd_pins)
     command(
         "package",
-        "a private bundle for windows, steamos or macos in dist/; runs setup, "
+        "a private bundle for windows, steamos, macos or linux in dist/; runs setup, "
         "generation and the build first when they are needed",
         _cfg_package,
     )(cmd_package)
@@ -866,7 +867,7 @@ def native_target(os_name=None):
     if not targets or native in targets:
         return native
     for t in targets:
-        if t != "macos" or os_name == "macos":
+        if (t != "macos" or os_name == "macos") and (t != "linux" or os_name != "windows"):
             return t
     return native
 

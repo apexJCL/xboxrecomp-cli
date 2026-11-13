@@ -195,6 +195,7 @@ def baseline_samples(game):
         m["pipeline"]["out"] + "/x",
         b["windows_dir"] + "/x",
         b["macos_dir"] + "/x",
+        b["linux_dir"] + "/x",
         "build-x/x",
         "build-logs/x",
         ".venv/x",
@@ -530,7 +531,12 @@ def content_skip(game):
     data extensions, as the baseline ignores them. The folder's .gitignore
     then drops the rest."""
     m = game.m
-    tops = {m["pipeline"]["out"], m["build"]["windows_dir"], m["build"]["macos_dir"]}
+    tops = {
+        m["pipeline"]["out"],
+        m["build"]["windows_dir"],
+        m["build"]["macos_dir"],
+        m["build"]["linux_dir"],
+    }
     tops = {t[2:] if t.startswith("./") else t for t in tops}
 
     def skip(rel, is_dir):

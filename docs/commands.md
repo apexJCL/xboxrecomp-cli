@@ -57,7 +57,7 @@ has no bundle for the host). Runs `setup`, the pipeline and the build first
 when something is missing or out of date, after printing a plan of the
 steps and why each runs.
 
-### `mygame package <windows|steamos|macos>`
+### `mygame package <windows|steamos|macos|linux>`
 
 A private bundle for one target in `dist/`. Needs `[package]` in `game.toml`.
 
@@ -88,7 +88,8 @@ A private bundle for one target in `dist/`. Needs `[package]` in `game.toml`.
 | `--jobs N` | compile N jobs at once, and N HUD workers (default: as many as the free memory and the cores allow; see Build jobs below) |
 | `--ignore-disk-space` | build even when a volume looks too small: a warning instead of the `disk` refusal (for a filesystem that compresses or deduplicates) |
 
-`package` builds in its own tree (`build-pkg-win/`, `build-pkg-macos/`) with
+`package` builds in its own tree (`build-pkg-win/`, `build-pkg-macos/`,
+`build-pkg-linux/`) with
 the stock options from `build.stock_cmake`, so the developer's `build/`
 keeps its settings. It refuses a missing or foreign dump (`xbe.title_id`),
 an empty `gen/` (and, with `--no-build`, one being regenerated), and a Debug
@@ -709,11 +710,22 @@ new code built on the old toolkit with no warning.
   another toolkit checkout. You can also delete the clone's `.xbr-pin`
   to keep it as your own checkout.
 
-### `mygame build [windows|macos]`
+### `mygame build [windows|macos|linux]`
 
 Configure once, then compile incrementally: `build.windows_dir` (default
-`build-win/`) or `build.macos_dir` (default `build/`). Default target: macos
-on a macOS host, windows elsewhere.
+`build-win/`), `build.macos_dir` (default `build/`) or `build.linux_dir`
+(default `build-linux/`). Default target: macos on a macOS host, windows
+elsewhere.
+
+`linux` cross-builds from a Mac or Linux host with llvm-mingw's clang and
+lld against the Steam Runtime 3.0 (sniper) sysroot and the toolkit's
+`tools/linux/sniper-clang.cmake`, with `XBOXRECOMP_DXVK_NATIVE=ON`. Its
+first build makes what is missing: the sysroot
+(`third_party/sysroot-sniper-<digest>`, from the toolkit's
+`tools/linux/Dockerfile.sysroot` through `docker build --output`) and
+vkd3d-shader (`third_party/vkd3d-<version>-sniper`); `SNIPER_SYSROOT` and
+`XBOXRECOMP_VKD3D_SHADER_DIR` name existing ones instead, taken as they
+are. `doctor` reports both.
 
 | Option | Effect |
 |---|---|

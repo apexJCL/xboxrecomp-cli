@@ -123,6 +123,10 @@ SPEC = {
         "targets": (STRS, ["windows"]),
         "windows_dir": (STR, "build-win"),
         "macos_dir": (STR, "build"),
+        # The linux target: a native x86-64 build against the Steam Linux
+        # Runtime (sniper) with DXVK-native, cross-built on a Mac or a Linux
+        # host (linux_sdk.py).
+        "linux_dir": (STR, "build-linux"),
         "toolchain_file": (STR, ""),
         "stock_cmake": (STRS, ["-DXBOXRECOMP_ENHANCE=ON", "-DXBOXRECOMP_APU_DSP=ON"]),
         "nonstock_vars": (STRS, []),
@@ -610,8 +614,8 @@ OPTIONAL_ENTRY = None
 RANGE_KEYS = ("min", "max", "step", "labels")
 RANGE_SPAN_MAX = 10000  # the binary's own cap (gamecfg.go)
 WIZARD_HOSTS = ("windows", "macos", "linux")
-TARGETS = ("windows", "steamos", "macos")
-BUILD_TARGETS = ("windows", "macos")
+TARGETS = ("windows", "steamos", "macos", "linux")
+BUILD_TARGETS = ("windows", "macos", "linux")
 # The windows target's toolchain file when build.toolchain_file is unset.
 CLI_TOOLCHAIN = os.path.join(
     os.path.dirname(os.path.abspath(__file__)), "cmake", "llvm-mingw-x86_64.cmake"
@@ -640,7 +644,7 @@ SLUG = re.compile(r"^[a-z0-9][a-z0-9-]*$")
 LINE_KEYS = {
     "cli": ("tag", "commit", "url"),
     "game": ("name", "slug"),
-    "build": ("windows_dir", "macos_dir"),
+    "build": ("windows_dir", "macos_dir", "linux_dir"),
 }
 
 
@@ -1437,8 +1441,9 @@ def _check_values(m):
                 "filesystem (Windows, macOS); pick another app name"
                 % (m["package"]["app"], m["build"]["exe"])
             )
-        if "macos" in m["package"]["targets"] and "macos" not in m["build"]["targets"]:
-            errors.append("package.targets: macos needs build.targets to hold macos")
+        for t in ("macos", "linux"):
+            if t in m["package"]["targets"] and t not in m["build"]["targets"]:
+                errors.append("package.targets: %s needs build.targets to hold %s" % (t, t))
         for c in m["package"]["dylib_companions"]:
             if "=" not in c:
                 errors.append("package.dylib_companions: %r is not NAME=brew:FORMULA" % c)
@@ -1796,7 +1801,7 @@ def _paths(m):
         if p[k]:
             out.append(("pipeline." + k, p[k]))
     b = m["build"]
-    out += [("build." + k, b[k]) for k in ("windows_dir", "macos_dir") if b[k]]
+    out += [("build." + k, b[k]) for k in ("windows_dir", "macos_dir", "linux_dir") if b[k]]
     for k in ("exe_dir", "toolchain_file"):
         if b[k]:
             out.append(("build." + k, b[k]))
@@ -1938,7 +1943,13 @@ class Game:
 
     def build_dir(self, target):
         b = self.m["build"]
-        return self.path(b["windows_dir"] if target == "windows" else b["macos_dir"])
+        return self.path(
+            b["windows_dir"]
+            if target == "windows"
+            else b["linux_dir"]
+            if target == "linux"
+            else b["macos_dir"]
+        )
 
     def exe(self, bdir, target):
         d = (

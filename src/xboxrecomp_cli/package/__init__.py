@@ -1,4 +1,4 @@
-"""package: a private bundle of the game for windows, steamos or macos.
+"""package: a private bundle of the game for windows, steamos, macos or linux.
 
 The plan (setup, generate, build, package) is judged before anything runs;
 the payload is staged, checked and wrapped per target (windows.py,
@@ -70,6 +70,7 @@ TARGET_NAMES = {
     "windows": "windows-x86_64",
     "steamos": "steamos-x86_64-proton",
     "macos": "macos-arm64",
+    "linux": "linux-x86_64",
 }
 
 
@@ -160,9 +161,8 @@ def template(target, name, content=False):
 # doctor's layout block names what a package run would miss.
 def launch_env_path(target, G=None):
     G = G or g()
-    return os.path.join(
-        G.content, "launch.env.default." + ("macos" if target == "macos" else "windows")
-    )
+    suffix = target if target in ("macos", "linux") else "windows"
+    return os.path.join(G.content, "launch.env.default." + suffix)
 
 
 def config_default_path(G=None):
@@ -170,10 +170,11 @@ def config_default_path(G=None):
 
 
 def readme_part_path(target, G=None):
-    """<content>/<target>/README.part; steamos falls back on the CLI's."""
+    """<content>/<target>/README.part; steamos and linux fall back on the
+    CLI's."""
     G = G or g()
-    if target == "steamos":
-        return template("steamos", "README.part", content=True)
+    if target in ("steamos", "linux"):
+        return template(target, "README.part", content=True)
     return os.path.join(G.content, target, "README.part")
 
 
@@ -193,7 +194,7 @@ def required_files(G):
     for t in pkg["targets"]:
         why = "packaging the %s target" % t
         out.append((launch_env_path(t, G), why))
-        if t != "steamos":
+        if t not in ("steamos", "linux"):
             out.append((readme_part_path(t, G), why))
         if t == "macos":
             if not G.templates:
@@ -218,6 +219,8 @@ def data_paths(target):
         "windows": "  %s\\   (hdd, config, logs)" % d["windows"],
         "steamos": "  %s/   (hdd, config, logs; the program is in versions/)" % d["steamos"],
         "macos": "  %s/   (hdd, config, logs)" % d["macos"],
+        "linux": "  the unpacked folder, or $%s_ROOT   (hdd, config, logs)"
+        % g().m["game"]["slug"].upper().replace("-", "_"),
     }[target]
 
 
@@ -416,6 +419,10 @@ def readme(target, version, lib, dst, enhance=True):
         from . import steamos
 
         part_values.update(steamos.steamos_values(lib))
+    elif target == "linux":
+        from . import linux
+
+        part_values.update(linux.linux_values(lib))
     part = read_template(part_path, caps)
     for k, v in part_values.items():
         part = part.replace("@%s@" % k, v)
@@ -442,7 +449,7 @@ def stock_refusal(target, bdir, bad):
 
 
 def build_target(target):
-    return "macos" if target == "macos" else "windows"
+    return target if target in ("macos", "linux") else "windows"
 
 
 def exe_icon_args(btarget, icon_dir):
@@ -464,6 +471,13 @@ def config_layer(enhance, lib, target):
     return enhance, cache
 
 
+def linux_cache():
+    """The linux packaging build's CMakeCache, as lib.read_cache reads it:
+    where its DXVK, vkd3d-shader and sysroot are."""
+    path = os.path.join(build_mod.pkg_build_dir("linux"), "CMakeCache.txt")
+    return lib_mod.read_cache(path) if os.path.isfile(path) else {}
+
+
 def stage_payload(target, a, lib, seed=None, hud_pack=None):
     """Build, check, and stage the payload common to every target. seed
     and hud_pack, when given, put the -o options digest in the version.
@@ -473,6 +487,11 @@ def stage_payload(target, a, lib, seed=None, hud_pack=None):
     if target == "macos" and host.host_os() != "macos":
         raise CliError(
             "package macos needs a macOS host (Apple clang, codesign, hdiutil); "
+            "this host can package: windows, steamos"
+        )
+    if target == "linux" and host.host_os() == "windows":
+        raise CliError(
+            "package linux cross-builds against the sniper sysroot from macOS or Linux; "
             "this host can package: windows, steamos"
         )
     host.require(G.xbe, pipeline.dump_hint())
@@ -1171,7 +1190,7 @@ def stage_files(a, stage, payload, version, exe, lib, hud_pack, seed, enhance):
     otherwise the program files are made in stage/.next and synced in
     (equal bytes left as they are), and game_files/ synced by size and
     mtime. Returns write_common's answer (the pacing paragraph)."""
-    from . import steamos, windows
+    from . import linux, steamos, windows
 
     global HUD_PACK
     G = g()
@@ -1204,8 +1223,13 @@ def stage_files(a, stage, payload, version, exe, lib, hud_pack, seed, enhance):
     nxt = os.path.join(stage, ".next")
     os.makedirs(nxt)
     pacing = write_common(nxt, target, version, lib, hud_pack, seed, enhance, game_files=False)
-    stage_present_shaders(nxt, target, exe)
-    if target != "macos":
+    if target == "linux":
+        # No librashader for Linux yet: present.shader's presets would be
+        # files nothing reads.
+        linux.stage_linux(nxt, exe, linux_cache(), lib)
+    else:
+        stage_present_shaders(nxt, target, exe)
+    if target not in ("macos", "linux"):
         shutil.copy2(exe, os.path.join(nxt, G.exe_name + ".exe"))
         pdb = os.path.join(os.path.dirname(exe), G.exe_name + ".pdb")
         if os.path.isfile(pdb):
@@ -1244,7 +1268,7 @@ def wrap(a, stage, payload, version, exe, overrides, lib):
     (a rebase that keeps the files still names new commits); the wrap is
     skipped when its key (that manifest's sha256 and the wrapper's tools)
     is the bundle's on disk. Returns the bundle's path."""
-    from . import macos, steamos, windows
+    from . import linux, macos, steamos, windows
 
     st = a.state
     target = a.target
@@ -1355,6 +1379,19 @@ def wrap(a, stage, payload, version, exe, overrides, lib):
         extra = {"root": windows.root_block(stage)}
     write_manifest(payload, target, version, overrides, lib, extra=extra)
     man_path = os.path.join(payload, "manifest.json")
+    if target == "linux":
+        # Full bundles only: no install records a base to patch.
+        if getattr(a, "patch_from", None):
+            raise CliError("package linux makes full bundles only (no --patch-from)")
+        choice = patch.Choice("full", "the linux target makes full bundles")
+        RECORD["kind"] = choice.kind
+        result = linux.bundle_path(a.out, version)
+        ok, key, inputs = current(man_path, result, choice)
+        if not ok:
+            host.step("tar")
+            result = linux.wrap_linux(payload, version, exe, a.out)
+        done(ok, key, inputs, [result], man_path)
+        return result
     if target == "steamos":
         choice = choose(man_path)
         if choice.kind == "patch":

@@ -1,5 +1,6 @@
 """build: configure once, then compile incrementally, for the windows target
-(llvm-mingw) or the macos one (Apple clang)."""
+(llvm-mingw), the macos one (Apple clang) or the linux one (llvm-mingw's
+clang against the sniper sysroot, linux_sdk)."""
 
 import glob
 import os
@@ -7,7 +8,7 @@ import re
 import shutil
 import sys
 
-from . import fetch, host, names, pad_setups, pipeline, resources, toolkit
+from . import fetch, host, linux_sdk, names, pad_setups, pipeline, resources, toolkit
 from .host import CliError
 from .saves import signing_file
 
@@ -52,6 +53,11 @@ def check_build_target(target, os_name=None):
             "the macos target needs a macOS host (Apple clang, codesign, "
             "hdiutil); this host can build: windows (and package windows, steamos)"
         )
+    if target == "linux" and os_name == "windows":
+        raise CliError(
+            "the linux target builds on a macOS or Linux host (its sysroot and "
+            "vkd3d-shader come from docker); this host can build: windows"
+        )
 
 
 def build_dir(target):
@@ -61,7 +67,9 @@ def build_dir(target):
 def pkg_build_dir(target):
     """package's own build tree: a developer's build/ and build-win/ (with
     whatever options they keep there) are never read or changed by it."""
-    return host.g().path("build-pkg-win" if target == "windows" else "build-pkg-macos")
+    return host.g().path(
+        {"windows": "build-pkg-win", "linux": "build-pkg-linux"}.get(target, "build-pkg-macos")
+    )
 
 
 def stock_cmake_args():
@@ -326,6 +334,8 @@ def build(
     check_game_args(tk)
     if target == "windows":
         reset_stale_toolchain(bdir, toolchain_file())
+    elif target == "linux":
+        reset_stale_toolchain(bdir, linux_sdk.toolchain_file(tk))
     reset_stale_toolkit(bdir, tk)
     if reconfigure:
         start_afresh(bdir)
@@ -393,6 +403,8 @@ def configure_and_compile(
                 "-DCMAKE_TOOLCHAIN_FILE=" + toolchain_file(),
                 "-DLLVM_MINGW_ROOT=" + fetch.mingw_root(),
             ]
+        elif target == "linux":
+            cfg += linux_sdk.cmake_args(tk, fetch.mingw_root())
         timer.timed("configure", lambda: host.run(cfg + list(cmake_args) + extra, env=env))
     elif cmake_args or (extra and pool_moved(bdir, extra)):
         # A new pool depth regenerates build.ninja only: no compile command
@@ -469,11 +481,13 @@ def toolchain_line(target, cmake, ninja):
     import subprocess
 
     parts = []
-    if target == "windows":
+    if target in ("windows", "linux"):
         try:
             parts.append("llvm-mingw %s" % fetch.mingw_tag())
         except Exception:  # noqa: BLE001 (a record field, never a failure)
             parts.append("llvm-mingw ?")
+        if target == "linux":
+            parts.append("sniper sysroot")
     elif sys.platform == "darwin":
         dev = os.environ.get("DEVELOPER_DIR", "")
         if not dev:
@@ -507,7 +521,7 @@ def build_timer(g, target, bdir, tk, cmake, ninja, command, lineage, configured)
         command,
         # The host's own OS: a windows exe built on a Mac is a cross build.
         cwd=g.root,
-        cross=int(target != ("macos" if host.host_os() == "macos" else "windows")),
+        cross=int(target != {"macos": "macos", "linux": "linux"}.get(host.host_os(), "windows")),
         toolchain=toolchain_line(target, cmake, ninja),
         trees=live.trees(g.root, tk, cli_dir()),
     )

@@ -30,7 +30,7 @@ from .progress import load_timings
 HUD_DEFAULT_S = 6.0
 TIMING_HUD = "enhance hud"
 GENERATE_STEPS = ("parse", "disasm", "funcid", "abi", "ghidra", "names", "recomp")
-WRAP_STEPS = {"steamos": "tar", "windows": "installer", "macos": "app and dmg"}
+WRAP_STEPS = {"steamos": "tar", "windows": "installer", "macos": "app and dmg", "linux": "tar"}
 
 
 def g():

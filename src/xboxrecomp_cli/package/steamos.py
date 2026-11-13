@@ -112,7 +112,7 @@ def tar_rel(dirpath, payload, path=os.path):
     return path.relpath(dirpath, payload).replace(path.sep, "/")
 
 
-def wrap_steamos(payload, version, exe, out, top=None, choice=None):
+def wrap_steamos(payload, version, exe, out, top=None, choice=None, dst=None, execs=None):
     """One tar, written by tarfile with explicit modes, uid/gid 0 and no
     owner names (no account name leaks), the exe's mtime on every member and
     no symlinks: the same file from any build host, NTFS included. top: the
@@ -120,7 +120,8 @@ def wrap_steamos(payload, version, exe, out, top=None, choice=None):
     fixed name, so the next run finds it). choice: a patch (patch.Choice):
     the tar holds only the changed and new files, the applier, the full
     manifest and SHA256SUMS, and patch.json; it is as deterministic as the
-    full tar."""
+    full tar. dst and execs: another target's full tar (linux) and its
+    top-level executables."""
     from . import patch
 
     if choice is not None and choice.kind == "patch":
@@ -131,12 +132,12 @@ def wrap_steamos(payload, version, exe, out, top=None, choice=None):
         extra = {patch.PATCH_JSON: (json.dumps(doc, indent=1) + "\n").encode()}
         top = os.path.basename(dst)[: -len(".tar")]
     else:
-        dst = bundle_path(out, version)
+        dst = dst or bundle_path(out, version)
         only, extra = None, {}
         top = top or "%s-%s-steamos" % (app(), version)
     part = dst + ".part"
     mtime = int(os.path.getmtime(exe))
-    execs = {"install.sh", "launch.sh"}
+    execs = execs or {"install.sh", "launch.sh"}
 
     def info(arc, path, isdir, size=None):
         ti = tarfile.TarInfo(arc)

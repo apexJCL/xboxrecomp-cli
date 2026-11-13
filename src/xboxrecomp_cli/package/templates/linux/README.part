@@ -1,0 +1,62 @@
+Run (Linux: a Steam Deck, or an x86-64 PC with Vulkan)
+------------------------------------------------------
+This bundle is the native Linux build: the game draws through Direct3D 11
+over Vulkan (DXVK-native), with no Proton or Wine. It needs an x86-64 Linux
+with glibc 2.31 or newer and a Vulkan driver; a Steam Deck on stock SteamOS
+has both. lib/ holds the libraries it brings (DXVK, vkd3d-shader, SDL3,
+libepoxy, OpenSSL 1.1); the system gives the rest.
+
+Unpack @APP@-@VERSION@-linux.tar where the game should live (Dolphin:
+right-click > Extract > Extract archive here, or
+`tar -xf @APP@-@VERSION@-linux.tar`) and start it with
+`./launch.sh` in the unpacked @APP@-@VERSION@-linux folder. If it says
+"permission denied" (an unpacker that dropped the modes), run
+`bash launch.sh` instead.
+
+Saves, settings and logs go in that folder (hdd/, config/, logs/), unless
+@ROOT_ENV@ names another folder, which keeps them when a newer bundle is
+unpacked beside this one:
+  @ROOT_ENV@=~/Games/@APP@-data ./launch.sh
+The game files may live there too (<that folder>/game_files/); otherwise
+the bundle's own are used.
+
+To play from Steam's Game Mode, add launch.sh as a non-Steam game (Steam,
+Desktop Mode > Games > Add a Non-Steam Game to My Library > Browse). Leave
+"Force the use of a specific Steam Play compatibility tool" OFF: the game
+is a Linux program.
+
+One launch at a time: launching the game again while it runs only says so
+("already starting or running").
+
+Troubleshooting
+---------------
+- Nothing on screen: the game's log is the newest logs/game-*.log. A
+  missing Vulkan driver shows there as a DXVK error.
+@if enhance@
+- Steam's scaling filter (FSR): under gamescope (Game Mode) the launcher
+  sets RECOMP_HOST_GAMESCOPE=1 and the game hands gamescope the frame at
+  its internal resolution to scale. RECOMP_HOST_GAMESCOPE=0 in
+  config/launch.env goes back to a window the size of the screen.
+@endif@
+- Settings go in config/launch.env (KEY=value lines). At each launch, a
+  log in logs/ over LOG_MAX_MB (64) is cut to its first and last halves;
+  LOG_MAX_MB=0 keeps them whole.
+
+Controls
+--------
+A controller works as player 1. On a Steam Deck in Game Mode, pick the
+Gamepad template in the game's controller settings: the Deck's own
+@if enhance@
+controls then drive player 1. When the game turns them on, the keyboard
+and the mouse work too, merged with a pad on player 1, while the game
+window has the focus.@INPUT_BINDINGS@
+
+By default, focusing the window grabs the mouse and F9 frees the cursor
+and grabs it again. To change a key, put the control under
+[input.bindings] in config/config.toml, for example
+  a = ["Space", "J"]
+keyboard = false or mouse = false under [input] there turns either off.
+@endif@
+@if !enhance@
+controls then drive player 1.
+@endif@

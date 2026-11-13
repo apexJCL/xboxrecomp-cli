@@ -64,7 +64,7 @@ MARK_NAME = "wizard.json"
 # the marker `import` writes (it names a path on the player's machine).
 GAME_FILES_EXCLUDE = (".DS_Store", ".xbr-dump.json")
 
-TARGETS = ("windows-x86_64", "steamos-x86_64-proton", "macos-arm64")
+TARGETS = ("windows-x86_64", "steamos-x86_64-proton", "macos-arm64", "linux-x86_64")
 
 
 def configure(

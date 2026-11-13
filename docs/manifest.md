@@ -185,8 +185,8 @@ section = ".text"
 |---|---|---|
 | `exe` | required | The CMake target and file name (`.exe` on Windows). |
 | `exe_dir` | `""` | Where the exe lands inside the build dir, if not at its top. |
-| `targets` | `["windows"]` | The build targets this game supports: `windows`, `macos`. `build` with no target builds this host's own (`macos` on a Mac, else `windows`) when it is listed, else the first listed. |
-| `windows_dir`, `macos_dir` | `"build-win"`, `"build"` | The developer build dirs. |
+| `targets` | `["windows"]` | The build targets this game supports: `windows`, `macos`, `linux`. `build` with no target builds this host's own (`macos` on a Mac, else `windows`) when it is listed, else the first listed. `linux` is the native Linux build (Direct3D 11 over Vulkan through DXVK-native), cross-built against the Steam Runtime 3.0 (sniper) sysroot; see `linux` below. |
+| `windows_dir`, `macos_dir`, `linux_dir` | `"build-win"`, `"build"`, `"build-linux"` | The developer build dirs. |
 | `toolchain_file` | `""` | The CMake toolchain file for the windows target. Empty uses the CLI's own `src/xboxrecomp_cli/cmake/llvm-mingw-x86_64.cmake`, locally and on the bench host. |
 | `stock_cmake` | `["-DXBOXRECOMP_ENHANCE=ON", "-DXBOXRECOMP_APU_DSP=ON"]` | Passed on every packaging configure, so that a cache cannot keep a non-stock value. It is also the stock rule: `package` refuses a cache whose `VAR` differs from a `-DVAR=VALUE` here (booleans by CMake's truth), without `--allow-nonstock`. Without `-DXBOXRECOMP_ENHANCE=ON` here the game is built without the enhancements layer even on a toolkit that has it: `package` then stages no `config.default.toml` (none is needed) and the wizard offers no config options. `-DXBOXRECOMP_APU_DSP=ON` builds the APU's DSP JIT (dsp56300), which the exe runs by default; the toolkit then downloads its pinned archive on the first configure, into `third_party/dsp56300`, which the CLI names on a packaging configure and on a tree's first configure, so every build dir it configured that way shares it; a tree configured before (or by hand) keeps its own `_deps/dsp56300` until its next packaging or fresh configure. A configure without network fails there unless `XBOXRECOMP_DSP56300_ARCHIVE` names an offline copy. |
 | `nonstock_vars` | `[]` | Cache variables `package` refuses without `--allow-nonstock`. |
@@ -216,7 +216,7 @@ raise them, never lower.
 | `game_files_exclude` | `["default_analysis.json", "UDATA", "TDATA"]` | Left out of a bundle; an import carries them into the new tree. |
 | `reference_files` | `0` | The reference dump's file count, without `game_files_exclude` names: `doctor` prints the dump's count against it (`assets:`), for information only. `0`: no line. |
 | `dir_env` | `<APP>_DATA_DIR` | The variable that moves the player's data. |
-| `windows`, `steamos`, `macos` | `%LOCALAPPDATA%\<app>`, `~/Games/<app>`, `~/Library/Application Support/<app>` | The data folder on each target, as the bundle's README names it. |
+| `windows`, `steamos`, `macos` | `%LOCALAPPDATA%\<app>`, `~/Games/<app>`, `~/Library/Application Support/<app>` | The data folder on each target, as the bundle's README names it. The linux bundle keeps its data in the unpacked folder, or the folder `<SLUG>_ROOT` names. |
 
 `import` writes `.xbr-dump.json` into `game_files` (where the dump came
 from, its size and its XBE's sha256): it is never bundled, and like
@@ -251,10 +251,10 @@ This table is optional. Without it, `package` says so.
 |---|---|---|
 | `app` | required | The file, app and folder name (`BLiNX2`). |
 | `product` | `<slug>-recomp` | `manifest.json`'s `product`. |
-| `targets` | `["windows", "steamos"]` | The bundles: `windows`, `steamos`, `macos`. `macos` needs `build.targets` to include it. The command with no arguments packages this host's own bundle when it is listed, else the first listed one this host can make. |
+| `targets` | `["windows", "steamos"]` | The bundles: `windows`, `steamos`, `macos`, `linux`. `macos` and `linux` need `build.targets` to include them. The command with no arguments packages this host's own bundle when it is listed, else the first listed one this host can make. |
 | `brew` | `[]` | The Homebrew formulae the macos target links. `doctor` checks them. |
 | `dylib_companions` | `[]` | `NAME=brew:FORMULA`: libraries loaded with dlopen, bundled too. |
-| `content` | `"packaging"` | The game's own packaging content: `launch.env.default.<windows\|macos>`, `config.default.toml` (the option defaults the game reads beside its executable; a game that still has `enhance.toml.default` is refused until it renames it; `[present] pacing = "sleep"` there, in a game with `[pipeline] spin_waits`, adds the frame pacing paragraph to README.txt and the note to `package`'s output; not staged, nor needed, when the toolkit at the pin has no enhancements layer, see "Capability blocks" below), `<target>/README.part` for windows and macos, and optionally `README.intro`. |
+| `content` | `"packaging"` | The game's own packaging content: `launch.env.default.<windows\|macos\|linux>`, `config.default.toml` (the option defaults the game reads beside its executable; a game that still has `enhance.toml.default` is refused until it renames it; `[present] pacing = "sleep"` there, in a game with `[pipeline] spin_waits`, adds the frame pacing paragraph to README.txt and the note to `package`'s output; not staged, nor needed, when the toolkit at the pin has no enhancements layer, see "Capability blocks" below), `<target>/README.part` for windows and macos, and optionally `README.intro`. |
 | `templates` | `""` | The game's own packaging templates: the macos ones (required for `macos`), and any copy of a CLI template that must differ, at the same path (`README.txt.in`, `windows/launcher.c`, `steamos/launch.sh`, ...), which then wins. |
 | `icon` | `"xbe"` | The XBE's title image, or the generic icon. |
 | `stamp_env` | `""` | A launch.env key: `package` ends the staged `launch.env.default` with `<key>=<sha256> <verdict>[ <sections>]`, the XBE the build was made from, for the game to print at boot. `""`: no line. |
@@ -297,6 +297,22 @@ under `package.content`).
   missing) and on a distribution that ships umu-run. The bundle also gets
   the CLI's `running_game.py` with `build.exe` baked in, for
   `install.sh status`.
+- **linux** (`launch.sh`, `README.part`, `LICENSES/`): a folder that runs
+  where it is unpacked, and its tar `<app>-<version>-linux.tar` (always a
+  full bundle; no `--patch-from`). It holds `build.exe` (RUNPATH
+  `$ORIGIN/lib`), `lib/` with DXVK-native, vkd3d-shader and the sniper
+  libraries a SteamOS host lacks (SDL3, libepoxy, OpenSSL 1.1), taken from
+  where the build linked them, and `launch.sh`, which sets the same
+  environment as the steamos one below the folder (or `<SLUG>_ROOT`) and
+  `DXVK_WSI_DRIVER=SDL3`, and puts `lib/` first in `LD_LIBRARY_PATH`
+  (Steam sets one, and it outranks a RUNPATH). Staging reads every ELF in
+  the folder (`package/elfcheck.py`, no readelf needed): a dependency that
+  is neither a host library nor in `package/linux.py`'s `BUNDLED`, a
+  library with no licence or credits entry, a RUNPATH entry not under
+  `$ORIGIN`, a truncated ELF, or a GPL-only licence stops the package, as
+  does a vkd3d-shader build with no valid `SOURCE` file.
+  `LICENSES/BUNDLED-LIBRARIES.md` names each library's version, licence
+  and exact source.
 - **macos**: still the game's own, in `<package.templates>/macos/`.
 
 ### Capability blocks
