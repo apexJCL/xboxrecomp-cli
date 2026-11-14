@@ -7,14 +7,22 @@ Each DT_NEEDED name is either a host library (the system gives it: glibc,
 libgcc, the window system and sound) or one the bundle ships in lib/
 (package/linux.py BUNDLED). A name in neither table stops the package, as
 does a GPL licence with no linking exception: a new dependency is looked at,
-and licensed, before it ships."""
+and licensed, before it ships. A library at the payload's top (librashader.so,
+which the game dlopens beside the exe) is checked as the exe's libraries are.
+
+Every ELF's symbol versions (DT_VERNEED) stay within the Steam Linux Runtime
+sniper's glibc (GLIBC_MAX), and none needs libstdc++'s: the bundle ships no
+libstdc++, so its C++ code links that runtime statically."""
 
 import os
 import struct
 
 PT_LOAD, PT_DYNAMIC = 1, 2
 DT_NULL, DT_NEEDED, DT_STRTAB, DT_SONAME, DT_RPATH, DT_RUNPATH = 0, 1, 5, 14, 15, 29
+DT_VERNEED, DT_VERNEEDNUM = 0x6FFFFFFE, 0x6FFFFFFF
 EM_X86_64 = 62
+# sniper's glibc: the oldest the game supports (linux_sdk.py builds there).
+GLIBC_MAX = (2, 31)
 
 
 class ElfError(ValueError):
@@ -22,8 +30,9 @@ class ElfError(ValueError):
 
 
 def read_dynamic(path):
-    """{"needed": [...], "soname", "rpath", "runpath"} of a 64-bit
-    little-endian x86-64 ELF (absent strings are None). A truncated or
+    """{"needed": [...], "soname", "rpath", "runpath", "versions"} of a
+    64-bit little-endian x86-64 ELF (absent strings are None; versions is
+    {library: [version names]} from DT_VERNEED). A truncated or
     corrupt file raises ElfError, never struct.error or ValueError."""
     with open(path, "rb") as f:
         data = f.read()
@@ -54,7 +63,7 @@ def _read_dynamic(path, data):
             loads.append((vaddr, off, filesz))
         elif p_type == PT_DYNAMIC:
             dyn = (off, filesz)
-    out = {"needed": [], "soname": None, "rpath": None, "runpath": None}
+    out = {"needed": [], "soname": None, "rpath": None, "runpath": None, "versions": {}}
     if dyn is None:
         return out  # a static binary
     tags = []
@@ -66,7 +75,11 @@ def _read_dynamic(path, data):
     strtab = next((v for t, v in tags if t == DT_STRTAB), None)
     if strtab is None:
         raise ElfError("%s: dynamic section without a string table" % path)
-    base = next((off + strtab - va for va, off, sz in loads if va <= strtab < va + sz), None)
+
+    def offset(addr):
+        return next((off + addr - va for va, off, sz in loads if va <= addr < va + sz), None)
+
+    base = offset(strtab)
     if base is None:
         raise ElfError("%s: the string table is outside every PT_LOAD" % path)
 
@@ -83,6 +96,43 @@ def _read_dynamic(path, data):
             out["rpath"] = string(val)
         elif tag == DT_RUNPATH:
             out["runpath"] = string(val)
+    verneed = next((v for t, v in tags if t == DT_VERNEED), None)
+    if verneed is not None:
+        at = offset(verneed)
+        if at is None:
+            raise ElfError("%s: DT_VERNEED is outside every PT_LOAD" % path)
+        for _ in range(next((v for t, v in tags if t == DT_VERNEEDNUM), 0)):
+            _ver, cnt, file, aux, nxt = struct.unpack_from("<HHIII", data, at)
+            names, a = out["versions"].setdefault(string(file), []), at + aux
+            for _ in range(cnt):
+                _hash, _flags, _other, name, anext = struct.unpack_from("<IHHII", data, a)
+                names.append(string(name))
+                a += anext
+            if not nxt:
+                break
+            at += nxt
+    return out
+
+
+def version_problems(who, versions):
+    """who's symbol versions past GLIBC_MAX or from libstdc++ (GLIBCXX_,
+    CXXABI_): the loader refuses a library that needs a newer glibc than
+    the host has, and the bundle ships no libstdc++."""
+    out = []
+    for lib, names in sorted(versions.items()):
+        for v in names:
+            if v.startswith(("GLIBCXX_", "CXXABI_")):
+                out.append("%s needs %s from %s: libstdc++ is not shipped" % (who, v, lib))
+            elif v.startswith("GLIBC_") and v[6:7].isdigit():
+                try:
+                    n = tuple(int(x) for x in v[6:].split("."))
+                except ValueError:
+                    continue
+                if n > GLIBC_MAX:
+                    out.append(
+                        "%s needs %s from %s, newer than sniper's GLIBC_%d.%d"
+                        % ((who, v, lib) + GLIBC_MAX)
+                    )
     return out
 
 
@@ -144,7 +194,9 @@ def check(root, exe, bundled, host=None):
     lib/ listed in bundled (soname -> {"license": SPDX, "file": licence
     file under LICENSES/}), the exe's RUNPATH must be $ORIGIN/lib and no
     library may name a build host's path, every bundled licence must be
-    staged, and no licence may be GPL-only."""
+    staged, and no licence may be GPL-only. A *.so at root is a plugin
+    the exe dlopens (librashader.so) and gets the same checks; every ELF's
+    symbol versions must pass version_problems."""
     host = HOST if host is None else host
     out = []
     lib = os.path.join(root, "lib")
@@ -157,8 +209,38 @@ def check(root, exe, bundled, host=None):
         out.append("%s: RUNPATH is %r, not '$ORIGIN/lib'" % (exe, e["runpath"]))
     if e["rpath"]:
         out.append("%s: has an RPATH (%s)" % (exe, e["rpath"]))
+    out += version_problems(exe, e["versions"])
     seen = {}
     todo = [(exe, n) for n in e["needed"]]
+    for name in sorted(os.listdir(root)):
+        p = os.path.join(root, name)
+        if not name.endswith(".so") or not os.path.isfile(p):
+            continue
+        try:
+            d = read_dynamic(p)
+        except ElfError as err:
+            out.append(str(err))
+            continue
+        out += version_problems(name, d["versions"])
+        for k in ("rpath", "runpath"):
+            if d[k] and not origin_only(d[k]):
+                out.append("%s: %s %s names a build host's path" % (name, k.upper(), d[k]))
+        # dlopen'd after the exe started, so a bundled library is found by
+        # soname when the exe already loaded it, else only through the
+        # plugin's own $ORIGIN/lib RUNPATH.
+        own = any(
+            p2.startswith(("$ORIGIN/lib", "${ORIGIN}/lib"))
+            for k in ("runpath", "rpath")
+            if d[k]
+            for p2 in d[k].split(":")
+        )
+        for n in d["needed"]:
+            if n in bundled and n not in e["needed"] and not own:
+                out.append(
+                    "%s needs %s, which the loader cannot find in lib/ (the exe does not "
+                    "need it and %s has no $ORIGIN/lib RUNPATH)" % (name, n, name)
+                )
+        todo += [(name, n) for n in d["needed"]]
     while todo:
         who, name = todo.pop(0)
         if name in seen:
@@ -185,6 +267,7 @@ def check(root, exe, bundled, host=None):
             continue
         if d["soname"] != name:
             out.append("lib/%s: its SONAME is %r" % (name, d["soname"]))
+        out += version_problems("lib/" + name, d["versions"])
         for k in ("rpath", "runpath"):
             if d[k] and not origin_only(d[k]):
                 out.append("lib/%s: %s %s names a build host's path" % (name, k.upper(), d[k]))

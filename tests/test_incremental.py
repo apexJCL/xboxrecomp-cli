@@ -427,6 +427,10 @@ def test_present_shader_files(d):
     lib, _ = incr.present_shader_files("macos", exe)
     assert lib == os.path.join(d, "bin", "librashader.dylib")
     assert incr.present_shader_files("macos", None) == (None, None)
+    # The dxvk-native build's D3D11 runtime.
+    write(os.path.join(d, "bin", "librashader.so"), "so")
+    lib, _ = incr.present_shader_files("linux", os.path.join(d, "bin", "game"))
+    assert lib == os.path.join(d, "bin", "librashader.so")
 
 
 def test_stale_crlf_shader_copies_take_the_toolkit_bytes(d):

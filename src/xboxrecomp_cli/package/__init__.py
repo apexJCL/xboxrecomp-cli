@@ -1138,14 +1138,25 @@ def run_plan_prefix(a, plan):
             host.say("gen/ is current")
 
 
-def stage_present_shaders(payload, target, exe):
+def stage_present_shaders(payload, target, exe, enhance=False):
     """present.shader's files from beside the exe into the payload:
     shaders/ (the presets and librashader's licence) at the payload's top,
-    which is the exe's directory on Windows and SteamOS and Resources/ on
-    macOS, where the runtime looks too; the Windows library beside the
-    exe. The macOS dylib goes to Frameworks/ with the other dylibs
-    (macos.companions)."""
+    which is the exe's directory on Windows, SteamOS and Linux and
+    Resources/ on macOS, where the runtime looks too; the Windows and
+    Linux library beside the exe. The macOS dylib goes to Frameworks/ with
+    the other dylibs (macos.companions).
+
+    A linux bundle with the enhancements layer refuses to stage without
+    librashader.so: its README says the library is there, and the build
+    only warns when the toolkit could not download it."""
     shader_lib, shaders = incr.present_shader_files(target, exe)
+    if target == "linux" and enhance and not shader_lib:
+        raise CliError(
+            "no %s beside %s: the toolkit's configure could not download the "
+            "librashader zip (see its warning), so present.shader would have no "
+            "library while README.txt names it; fetch the zip and rebuild"
+            % (incr.SHADER_LIBS[target], exe)
+        )
     if shaders:
         shutil.copytree(shaders, os.path.join(payload, incr.SHADER_DIR))
         refresh_shader_line_endings(os.path.join(payload, incr.SHADER_DIR))
@@ -1223,12 +1234,10 @@ def stage_files(a, stage, payload, version, exe, lib, hud_pack, seed, enhance):
     nxt = os.path.join(stage, ".next")
     os.makedirs(nxt)
     pacing = write_common(nxt, target, version, lib, hud_pack, seed, enhance, game_files=False)
+    # Before stage_linux, whose elfcheck reads librashader.so too.
+    stage_present_shaders(nxt, target, exe, enhance)
     if target == "linux":
-        # No librashader for Linux yet: present.shader's presets would be
-        # files nothing reads.
         linux.stage_linux(nxt, exe, linux_cache(), lib)
-    else:
-        stage_present_shaders(nxt, target, exe)
     if target not in ("macos", "linux"):
         shutil.copy2(exe, os.path.join(nxt, G.exe_name + ".exe"))
         pdb = os.path.join(os.path.dirname(exe), G.exe_name + ".pdb")

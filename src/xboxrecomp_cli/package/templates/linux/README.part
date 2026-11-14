@@ -5,6 +5,14 @@ over Vulkan (DXVK-native), with no Proton or Wine. It needs an x86-64 Linux
 with glibc 2.31 or newer and a Vulkan driver; a Steam Deck on stock SteamOS
 has both. lib/ holds the libraries it brings (DXVK, vkd3d-shader, SDL3,
 libepoxy, OpenSSL 1.1); the system gives the rest.
+@if enhance@
+librashader.so beside the game runs the present shaders (the menu's Shaders
+page, as on Windows); shaders/ holds the presets, its licence and its
+source link. In Steam's Game Mode a preset draws at the game's frame size
+and gamescope scales the result, so CRT presets show moire there;
+RECOMP_PRESENT_SURFACE=window in config/launch.env draws them at the
+window's size instead.
+@endif@
 
 Unpack @APP@-@VERSION@-linux.tar where the game should live (Dolphin:
 right-click > Extract > Extract archive here, or

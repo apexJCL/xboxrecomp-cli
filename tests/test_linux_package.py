@@ -15,16 +15,37 @@ from xboxrecomp_cli.package import elfcheck, linux, steamos
 BASE = 0x400000
 
 
-def elf(path, needed=(), soname=None, runpath=None, rpath=None, machine=elfcheck.EM_X86_64):
+def elf(
+    path,
+    needed=(),
+    soname=None,
+    runpath=None,
+    rpath=None,
+    machine=elfcheck.EM_X86_64,
+    versions=None,
+):
     """A minimal x86-64 ELF: one PT_LOAD over the whole file and a
-    PT_DYNAMIC naming these strings."""
+    PT_DYNAMIC naming these strings, with a DT_VERNEED table of versions
+    ({library: [version names]}) when given."""
+    versions = versions or {}
     strs, offs = b"\0", {}
-    for s in [*needed, soname, runpath, rpath]:
+    names = [*needed, soname, runpath, rpath]
+    for lib_, vers in versions.items():
+        names += [lib_, *vers]
+    for s in names:
         if s is not None and s not in offs:
             offs[s] = len(strs)
             strs += s.encode() + b"\0"
     strtab = 64 + 2 * 56
-    dyn_off = (strtab + len(strs) + 7) & ~7
+    vn_off = (strtab + len(strs) + 7) & ~7
+    vn = b""
+    for i, (lib_, vers) in enumerate(versions.items()):
+        last = i == len(versions) - 1
+        size = 16 + 16 * len(vers)
+        vn += struct.pack("<HHIII", 1, len(vers), offs[lib_], 16, 0 if last else size)
+        for j, v in enumerate(vers):
+            vn += struct.pack("<IHHII", 0, 0, 2 + j, offs[v], 0 if j == len(vers) - 1 else 16)
+    dyn_off = vn_off + len(vn)
     tags = [(elfcheck.DT_NEEDED, offs[n]) for n in needed]
     for tag, s in (
         (elfcheck.DT_SONAME, soname),
@@ -33,6 +54,8 @@ def elf(path, needed=(), soname=None, runpath=None, rpath=None, machine=elfcheck
     ):
         if s is not None:
             tags.append((tag, offs[s]))
+    if versions:
+        tags += [(elfcheck.DT_VERNEED, BASE + vn_off), (elfcheck.DT_VERNEEDNUM, len(versions))]
     tags += [(elfcheck.DT_STRTAB, BASE + strtab), (elfcheck.DT_NULL, 0)]
     dyn = b"".join(struct.pack("<qQ", t, v) for t, v in tags)
     size = dyn_off + len(dyn)
@@ -43,7 +66,7 @@ def elf(path, needed=(), soname=None, runpath=None, rpath=None, machine=elfcheck
         "<IIQQQQQQ", elfcheck.PT_DYNAMIC, 6, dyn_off, BASE + dyn_off, 0, len(dyn), len(dyn), 8
     )
     body = head + ph + strs
-    body += bytes(dyn_off - len(body)) + dyn
+    body += bytes(vn_off - len(body)) + vn + dyn
     with open(path, "wb") as f:
         f.write(body)
     return path
@@ -57,7 +80,31 @@ def test_read_dynamic(tmp_path):
         "soname": "liba.so.1",
         "rpath": None,
         "runpath": "$ORIGIN",
+        "versions": {},
     }
+
+
+def test_read_dynamic_versions(tmp_path):
+    vers = {"libc.so.6": ["GLIBC_2.2.5", "GLIBC_2.31"], "libm.so.6": ["GLIBC_2.29"]}
+    p = elf(tmp_path / "a", ["libc.so.6", "libm.so.6"], versions=vers)
+    assert elfcheck.read_dynamic(p)["versions"] == vers
+
+
+@pytest.mark.parametrize(
+    "version, bad",
+    [
+        ("GLIBC_2.2.5", None),
+        ("GLIBC_2.31", None),
+        ("GLIBC_PRIVATE", None),
+        ("GLIBC_2.32", "newer than sniper's GLIBC_2.31"),
+        ("GLIBC_2.34", "newer than sniper's GLIBC_2.31"),
+        ("GLIBCXX_3.4.21", "libstdc++ is not shipped"),
+        ("CXXABI_1.3", "libstdc++ is not shipped"),
+    ],
+)
+def test_version_problems(version, bad):
+    out = elfcheck.version_problems("x.so", {"libc.so.6": [version]})
+    assert (out == []) if bad is None else (bad in out[0] and version in out[0])
 
 
 def test_read_dynamic_refuses(tmp_path):
@@ -186,6 +233,51 @@ def test_check_bundled_dependency_unreachable(tmp_path):
     # With $ORIGIN in its own RUNPATH the library finds it.
     elf(root / "lib" / "libdep.so.1", ["libsub.so.2"], soname="libdep.so.1", runpath="$ORIGIN")
     assert elfcheck.check(str(root), "game", BUNDLED) == []
+
+
+def test_check_plugin(tmp_path):
+    """A .so at the top (librashader.so, dlopened beside the exe) gets the
+    library checks: its needs are host or bundled, a bundled one is
+    reachable, and its symbol versions stay within sniper's."""
+    root = payload(tmp_path, ["libc.so.6", "libdep.so.1"], {"libdep.so.1": []})
+    plugin = root / "librashader.so"
+    elf(plugin, ["libc.so.6", "libdep.so.1"], versions={"libc.so.6": ["GLIBC_2.31"]})
+    assert elfcheck.check(str(root), "game", BUNDLED) == []
+    elf(
+        plugin,
+        ["libc.so.6", "libsub.so.2", "libstdc++.so.6", "libdep.so.1"],
+        versions={"libc.so.6": ["GLIBC_2.34"], "libstdc++.so.6": ["GLIBCXX_3.4.29"]},
+        runpath="/opt/build",
+    )
+    out = "\n".join(elfcheck.check(str(root), "game", BUNDLED))
+    assert "librashader.so needs libstdc++.so.6, which is neither a host library" in out
+    assert "librashader.so needs libsub.so.2, which the loader cannot find in lib/" in out
+    assert "librashader.so needs GLIBC_2.34 from libc.so.6, newer than sniper's" in out
+    assert "librashader.so needs GLIBCXX_3.4.29" in out
+    assert "librashader.so: RUNPATH /opt/build names a build host's path" in out
+    # libsub shipped and reachable through the plugin's own $ORIGIN/lib.
+    elf(plugin, ["libsub.so.2"], runpath="$ORIGIN/lib")
+    elf(root / "lib" / "libsub.so.2", ["libc.so.6"], soname="libsub.so.2")
+    assert elfcheck.check(str(root), "game", BUNDLED) == []
+
+
+def test_check_versions_of_exe_and_libraries(tmp_path):
+    root = payload(tmp_path, ["libc.so.6", "libdep.so.1"], {"libdep.so.1": []})
+    elf(
+        root / "game",
+        ["libc.so.6", "libdep.so.1"],
+        runpath="$ORIGIN/lib",
+        versions={"libc.so.6": ["GLIBC_2.32"]},
+    )
+    elf(
+        root / "lib" / "libdep.so.1",
+        [],
+        soname="libdep.so.1",
+        versions={"libc.so.6": ["GLIBC_2.35"]},
+    )
+    out = "\n".join(elfcheck.check(str(root), "game", BUNDLED))
+    assert "game needs GLIBC_2.32 from libc.so.6" in out
+    assert "lib/libdep.so.1 needs GLIBC_2.35 from libc.so.6" in out
 
 
 def test_check_problems(tmp_path):
@@ -523,3 +615,23 @@ def test_setup_host_blockers_linux(monkeypatch):
     assert "docker: down" in setup.host_blockers("linux", importing=True)
     monkeypatch.setattr(linux_sdk, "doctor_lines", lambda tk, env=None: ([], None))
     assert setup.host_blockers("linux", importing=True) == []
+
+
+def test_linux_bundle_refuses_without_librashader(tmp_path):
+    """With the enhancements layer the README names librashader.so, so a
+    build whose configure could not download it must not package; without
+    the layer nothing reads it."""
+    from xboxrecomp_cli import package
+
+    exe = tmp_path / "bin" / "game"
+    exe.parent.mkdir()
+    exe.write_bytes(b"")
+    out = tmp_path / "payload"
+    out.mkdir()
+    with pytest.raises(CliError, match="no librashader.so beside"):
+        package.stage_present_shaders(str(out), "linux", str(exe), enhance=True)
+    package.stage_present_shaders(str(out), "linux", str(exe), enhance=False)
+    assert os.listdir(out) == []
+    (exe.parent / "librashader.so").write_bytes(b"so")
+    package.stage_present_shaders(str(out), "linux", str(exe), enhance=True)
+    assert (out / "librashader.so").read_bytes() == b"so"

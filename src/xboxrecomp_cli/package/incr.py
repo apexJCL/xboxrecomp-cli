@@ -299,6 +299,9 @@ SHADER_LIBS = {
     "macos": "librashader.dylib",
     "windows": "librashader.dll",
     "steamos": "librashader.dll",
+    # The D3D11 runtime built for dxvk-native (the toolkit's
+    # third_party/librashader/build-linux.sh).
+    "linux": "librashader.so",
 }
 
 
