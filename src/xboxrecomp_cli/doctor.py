@@ -362,11 +362,15 @@ def doctor_report():
             "game env:   %s"
             % ", ".join(e + ("" if os.path.isfile(g.path(e)) else " (missing)") for e in envs)
         )
-    dl = config_defaults.doctor_line(
-        os.path.join(g.content or os.path.join(g.root, "packaging"), config_defaults.NAME)
-    )
+    cfg = os.path.join(g.content or os.path.join(g.root, "packaging"), config_defaults.NAME)
+    dl = config_defaults.doctor_line(cfg)
     if dl:
         lines.append("defaults:   " + dl)
+    from . import manifest
+
+    if manifest.builds_enhance(g.m):
+        for w in config_defaults.menu_warnings(cfg, toolkit.toolkit_dir()):
+            lines.append("warning:    menu: " + w)
     if os_name == "macos":
         lines.append("DEVELOPER_DIR: %s" % host.build_env().get("DEVELOPER_DIR", "(Xcode default)"))
         pin = g.m["toolchain"]["sdl3"]

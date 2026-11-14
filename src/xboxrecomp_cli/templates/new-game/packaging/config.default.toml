@@ -89,10 +89,34 @@ ui_scale = 1.0            # the menu's and the overlays' size over the automatic
 
 [menu]
 enabled = true            # the in-game menu over the game: F10, Guide+A or
-                          # Back+L3 held 0.4 s opens and closes it. The game
-                          # keeps running behind it and gets no input. Save
-                          # writes only what you changed to config/config.toml.
-                          # false (the toolkit's default): no menu
+                          # Back+L3 held 0.4 s opens and closes it, and on
+                          # macOS an Elite's P1 too (XInput has no paddles).
+                          # Steam Deck: SteamOS keeps Guide+A for itself, so
+                          # use Back+L3, or bind R4 to F10 once in Steam
+                          # Input (the game's controller settings > Back Grip
+                          # Buttons > R4 > Keyboard > F10). The game keeps
+                          # running behind it and gets no input. Save writes
+                          # only what you changed to config/config.toml.
+                          # false (the toolkit's default): no menu; with the
+                          # strip off too, no binding under [input.actions]
+                          # is read
+
+[input.actions]
+# Host actions: what the host does, not the game. To change one, put it
+# under [input.actions] in config/config.toml: it replaces this line whole.
+# Reference: the toolkit's docs/runtime/config.md, "Host actions".
+menu.open = ["F10", "guide+a", "paddle1", "back+left_thumb@400"]
+                          # the toolkit's defaults, written out for a build on
+                          # a toolkit from before Back+L3 was one of them.
+                          # Back+L3 is for hosts that never pass Guide on
+                          # (SteamOS, the Xbox Game Bar on Windows, Steam
+                          # under Proton). A lone Back or L3 press reaches
+                          # the game, and so does the first of the two until
+                          # the second is down; while both are down the game
+                          # sees neither, and held 0.4 s they open the menu
+overlay.stats = "F3"      # toggles the stats strip; no key of the game's.
+                          # A toolkit default, written out for a build on a
+                          # toolkit from before F3 was one
 
 [storage]
 ram_cache = true          # the cache partition (Z:) in memory, capped at the

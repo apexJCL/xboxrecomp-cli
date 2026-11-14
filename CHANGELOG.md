@@ -7,6 +7,14 @@ a release by its tag in `game.toml`'s `[cli]` table.
 
 ## [Unreleased]
 
+### Added
+- `doctor` warns (`warning: menu:`) when a game's in-game menu setup drifts
+  from the one every game ships: the menu left off, Back+L3 or F3 missing
+  where the toolkit lacks them as defaults, a dropped source, or the
+  template's comments reworded. The `new` template writes out the
+  `[input.actions]` lines `menu.open` (F10, Guide+A, paddle1, Back+L3 held
+  0.4 s) and `overlay.stats` (F3).
+
 ## [0.23.0] - 2026-11-13
 
 ### Added

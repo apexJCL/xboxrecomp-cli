@@ -240,6 +240,16 @@ Keys the toolkit file lacks (the game's own, `[input]`) are not compared.
 Only a build with the enhancements layer (`-DXBOXRECOMP_ENHANCE=ON`) reads
 the file; without it the line still checks the file the release ships.
 
+`warning: menu:` lines follow in a game with the enhancements layer when
+its in-game menu setup is not the one every game ships: no `menu.enabled`
+(so the menu is off), a `menu.open` or `overlay.stats` line missing where
+the toolkit beside the game lacks those defaults (Back+L3, F3), an
+override that leaves out a source the template has (bindings compare as
+the toolkit reads them: `F10` and `f10`, `left_thumb` and
+`left_stick_click`, `guide+a` and `a+guide` are one input), or comments of
+`[menu]` and `[input.actions]` worded otherwise than the template's. Like
+`defaults:` they never change `next:` or the exit status.
+
 `layout:` is the repo's drift from the standard layout
 ([layout.md](layout.md#doctors-layout-block)): missing entries, ignore
 gaps, tracked data, a nested worktree, workflows off their templates, the
