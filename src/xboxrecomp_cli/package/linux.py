@@ -19,7 +19,7 @@ from ..host import CliError
 from . import DEFAULTS as TEMPLATES
 from . import app, elfcheck, g
 from . import template as find_template
-from .steamos import render_lf, wrap_steamos
+from .steamos import render_lf, stage_installer, steamos_values, wrap_steamos
 
 DEFAULTS = os.path.join(TEMPLATES, "linux")
 LICENCES = os.path.join(DEFAULTS, "LICENSES")
@@ -86,13 +86,39 @@ def template(name):
 
 def linux_values(lib):
     """The @KEY@ values of the linux templates."""
+    from . import patch
+
     G = g()
     return {
         "NAME": lib.PRODUCT_NAME,
         "APP": app(),
         "EXE": G.exe_name,
         "ROOT_ENV": G.m["game"]["slug"].upper().replace("-", "_") + "_ROOT",
+        # The installer's, for the README (install_values has the rest).
+        "INSTALL_ROOT": patch.linux_default_root(G.m),
+        "INSTALL_ROOT_ENV": patch.linux_root_env(G.m),
+        "PROTON_ROOT": G.m["data"]["steamos"],
+        "SHORTCUT": lib.PRODUCT_NAME + " (native)",
     }
+
+
+def install_values(lib):
+    """The @KEY@ values of the installer the linux bundle shares with the
+    steamos one (templates/steamos/install_lib.py, RUNTIME native). Its
+    root and variable are not the Proton install's (patch.linux_root), so
+    the two installs of a game never share a folder; the Proton ones name
+    migrate's source."""
+    from . import patch
+
+    v = steamos_values(lib)
+    v.update(
+        {
+            "RUNTIME": "native",
+            "DEFAULT_ROOT": patch.linux_default_root(g().m),
+            "ROOT_ENV": patch.linux_root_env(g().m),
+        }
+    )
+    return v
 
 
 def _cache_value(cache, key):
@@ -174,9 +200,10 @@ def lib_inputs(exe, cache):
     return out
 
 
-def stage_linux(payload, exe, cache, lib):
-    """The exe (no suffix, mode 0755), lib/, launch.sh, the licences and
-    BUNDLED-LIBRARIES.md; then elfcheck over the result."""
+def stage_linux(payload, exe, cache, lib, icon_dir=None):
+    """The exe (no suffix, mode 0755), lib/, launch.sh, the installer
+    (install.sh, install_lib.py, running_game.py, icon.png), the licences
+    and BUNDLED-LIBRARIES.md; then elfcheck over the result."""
     G = g()
     dst = os.path.join(payload, G.exe_name)
     shutil.copy2(exe, dst)
@@ -189,6 +216,8 @@ def stage_linux(payload, exe, cache, lib):
         shutil.copyfile(src, p)
         os.chmod(p, 0o755)
     render_lf(template("launch.sh"), linux_values(lib), os.path.join(payload, "launch.sh"), 0o755)
+    if icon_dir:
+        stage_installer(payload, install_values(lib), icon_dir)
     stage_licences(payload, libs, exe, cache)
     problems = elfcheck.check(payload, G.exe_name, BUNDLED)
     if problems:
@@ -283,9 +312,26 @@ def bundle_path(out, version):
     return os.path.join(out, "%s-%s-linux.tar" % (app(), version))
 
 
-def wrap_linux(payload, version, exe, out):
-    """The full tar, as wrap_steamos makes it, with the exe and launch.sh
-    executable (the loader maps lib/'s libraries without the x bit)."""
+def patch_path(out, version, base_version):
+    from .steamos import patch_path as steamos_patch_path
+
+    return steamos_patch_path(out, version, base_version, "linux")
+
+
+def wrap_linux(payload, version, exe, out, choice=None):
+    """The full tar, or a patch (choice), as wrap_steamos makes them, with
+    the exe, launch.sh and install.sh executable (the loader maps lib/'s
+    libraries without the x bit)."""
     top = "%s-%s-linux" % (app(), version)
-    execs = {"launch.sh", g().exe_name}
-    return wrap_steamos(payload, version, exe, out, top, dst=bundle_path(out, version), execs=execs)
+    execs = {"launch.sh", "install.sh", g().exe_name}
+    return wrap_steamos(
+        payload,
+        version,
+        exe,
+        out,
+        top,
+        choice,
+        dst=bundle_path(out, version),
+        execs=execs,
+        target="linux",
+    )

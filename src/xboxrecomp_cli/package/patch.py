@@ -348,6 +348,36 @@ def steamos_root(m):
     return os.path.expanduser(os.environ.get(env) or m["data"]["steamos"])
 
 
+def linux_root_env(m):
+    """The native install's root variable: not the Proton install's
+    (<SLUG>_ROOT), so one set for that never sends the native installer
+    into the Proton tree."""
+    return m["game"]["slug"].upper().replace("-", "_") + "_LINUX_ROOT"
+
+
+def linux_default_root(m):
+    """The native install's default root: the Proton one's with -linux
+    (~/Games/BLiNX2-linux beside ~/Games/BLiNX2)."""
+    return m["data"]["steamos"].rstrip("/") + "-linux"
+
+
+def linux_root(m):
+    return os.path.expanduser(os.environ.get(linux_root_env(m)) or linux_default_root(m))
+
+
+def installed_base(root):
+    """The current version of an install root (steamos or linux) as a
+    Base, or None."""
+    try:
+        cur = os.path.basename(os.readlink(os.path.join(root, "current")))
+    except OSError:
+        return None
+    man = os.path.join(root, "versions", cur, "manifest.json")
+    if not os.path.isfile(man):
+        return None
+    return Base(_read(man), "installed %s" % cur, path=os.path.dirname(man))
+
+
 def host_base(target, app, m):
     """The installed version that is current on this host, when the target
     is the host's own platform; None otherwise. Only the current version is
@@ -355,15 +385,9 @@ def host_base(target, app, m):
     past what the player runs."""
     hos = host.host_os()
     if target == "steamos" and hos == "linux":
-        root = steamos_root(m)
-        try:
-            cur = os.path.basename(os.readlink(os.path.join(root, "current")))
-        except OSError:
-            return None
-        man = os.path.join(root, "versions", cur, "manifest.json")
-        if not os.path.isfile(man):
-            return None
-        return Base(_read(man), "installed %s" % cur, path=os.path.dirname(man))
+        return installed_base(steamos_root(m))
+    if target == "linux" and hos == "linux":
+        return installed_base(linux_root(m))
     if target == "macos" and hos == "macos":
         for d in ("/Applications", os.path.expanduser("~/Applications")):
             man = os.path.join(d, app + ".app", "Contents", "Resources", "manifest.json")

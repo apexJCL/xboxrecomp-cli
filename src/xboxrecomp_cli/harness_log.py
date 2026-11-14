@@ -7,12 +7,17 @@ or pacing trace after 7-15 minutes. A player's default level becomes quiet;
 a toolkit older than these keys ignores them, so its runs are unchanged.
 Shared by the bench, golden run and play, hud-map, report replay and
 bench-matrix.
+
+RECOMP_STEAM_HINT=0 rides along: a run started over ssh on a Deck has no
+SteamAppId, and the toolkit's "started outside Steam" toast would draw over
+the frames a golden compares.
 """
 
 HARNESS_LOG = (
     ("RECOMP_LOG", "info"),
     ("RECOMP_LOG_KERNEL_FILE", "1"),
     ("RECOMP_LOG_MAX_MB", "0"),
+    ("RECOMP_STEAM_HINT", "0"),
 )
 
 

@@ -8,9 +8,10 @@
 # DXVK, vkd3d-shader and the libraries a Deck's host lacks (the exe's
 # RUNPATH is $ORIGIN/lib); the host gives glibc, Vulkan and the window
 # system. Everything the game keeps lives under <root>: game_files/ (the
-# dump), hdd/ (saves), config/, logs/. <root> is this folder unless
-# @ROOT_ENV@ names another, which keeps saves out of a folder a newer bundle
-# replaces. Settings: launch.env.default beside this script, then
+# dump), hdd/ (saves), config/, logs/. Installed by install.sh (this
+# script in <root>/versions/<v>/), <root> is the install's; unpacked, it is
+# this folder unless @ROOT_ENV@ names another, which keeps saves out of a
+# folder a newer bundle replaces. Settings: launch.env.default beside this script, then
 # <root>/config/launch.env (KEY=value lines, yours win). Options: the game
 # reads config.default.toml beside its executable, then
 # <root>/config/config.toml, which holds only the keys you change.
@@ -22,7 +23,13 @@
 set -euo pipefail
 
 HERE="$(cd -P "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-ROOT="${@ROOT_ENV@:-$HERE}"
+# install.sh's layout: <root>/current -> versions/<v>, state/layout. The
+# install owns its root, so @ROOT_ENV@ (an unpacked bundle's) never moves it.
+if [ "$(basename "$(dirname "$HERE")")" = versions ] && [ -f "$HERE/../../state/layout" ]; then
+    ROOT="$(cd -P "$HERE/../.." && pwd)"
+else
+    ROOT="${@ROOT_ENV@:-$HERE}"
+fi
 ROOT="$(mkdir -p "$ROOT" && cd -P "$ROOT" && pwd)"
 
 fail() {

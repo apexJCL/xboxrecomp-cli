@@ -49,6 +49,9 @@ def steamos_values(lib):
         "PROTON_DIR": proton["dir"],
         "PROTON_URL": proton["url"],
         "PROTON_SHA256": proton["sha256"],
+        "RUNTIME": "proton",
+        "PROTON_ROOT": G.m["data"]["steamos"],
+        "PROTON_ROOT_ENV": G.m["game"]["slug"].upper().replace("-", "_") + "_ROOT",
     }
 
 
@@ -81,8 +84,16 @@ def stage_steamos(payload, lib, icon_dir):
     with the game's exe baked in (install.sh status asks it whether a copy
     runs) and the icon."""
     values = steamos_values(lib)
+    render_lf(template("launch.sh"), values, os.path.join(payload, "launch.sh"), 0o755)
+    stage_installer(payload, values, icon_dir)
+
+
+def stage_installer(payload, values, icon_dir):
+    """What the installer needs besides launch.sh (the linux target's
+    install shares it, with its own values)."""
     for name, mode in FILES:
-        render_lf(template(name), values, os.path.join(payload, name), mode)
+        if name != "launch.sh":
+            render_lf(template(name), values, os.path.join(payload, name), mode)
     stage_running_game(os.path.join(payload, "running_game.py"), g().exe_name)
     shutil.copy2(os.path.join(icon_dir, "icon.png"), os.path.join(payload, "icon.png"))
 
@@ -97,11 +108,11 @@ def bundle_path(out, version):
 PATCH_TOOLS = ("install.sh", "install_lib.py", "running_game.py")
 
 
-def patch_path(out, version, base_version):
+def patch_path(out, version, base_version, target="steamos"):
     from . import patch
 
     return os.path.join(
-        out, "%s-%s-steamos-patch-from-%s.tar" % (app(), version, patch.short(base_version))
+        out, "%s-%s-%s-patch-from-%s.tar" % (app(), version, target, patch.short(base_version))
     )
 
 
@@ -112,7 +123,9 @@ def tar_rel(dirpath, payload, path=os.path):
     return path.relpath(dirpath, payload).replace(path.sep, "/")
 
 
-def wrap_steamos(payload, version, exe, out, top=None, choice=None, dst=None, execs=None):
+def wrap_steamos(
+    payload, version, exe, out, top=None, choice=None, dst=None, execs=None, target="steamos"
+):
     """One tar, written by tarfile with explicit modes, uid/gid 0 and no
     owner names (no account name leaks), the exe's mtime on every member and
     no symlinks: the same file from any build host, NTFS included. top: the
@@ -121,11 +134,11 @@ def wrap_steamos(payload, version, exe, out, top=None, choice=None, dst=None, ex
     the tar holds only the changed and new files, the applier, the full
     manifest and SHA256SUMS, and patch.json; it is as deterministic as the
     full tar. dst and execs: another target's full tar (linux) and its
-    top-level executables."""
+    top-level executables; target: the patch's name (linux patches too)."""
     from . import patch
 
     if choice is not None and choice.kind == "patch":
-        dst = patch_path(out, version, choice.base.version)
+        dst = patch_path(out, version, choice.base.version, target)
         doc = patch.patch_doc(choice.base, _manifest(payload), choice.diff)
         only = {e["path"] for e in patch.shipped(choice.diff)}
         only |= set(PATCH_TOOLS) | {"manifest.json", "SHA256SUMS"}

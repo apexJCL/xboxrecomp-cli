@@ -740,8 +740,7 @@ def patch_patterns(target, app):
         "steamos": [a + "-*-steamos-patch-from-*.tar"],
         "windows": [a + "-*-windows-patch-from-*"],
         "macos": [a + "-*-patch-from-*.dmg"],
-        # Full bundles only (package/linux.py).
-        "linux": [],
+        "linux": [a + "-*-linux-patch-from-*.tar"],
     }[target]
 
 

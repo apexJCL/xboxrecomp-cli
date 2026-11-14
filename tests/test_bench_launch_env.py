@@ -31,7 +31,12 @@ DEFAULTS = (
     "RECOMP_NOTE=two words\n"
 )
 # What every bench run adds (harness_log.HARNESS_LOG), after the defaults.
-HARNESS = ["RECOMP_LOG=info", "RECOMP_LOG_KERNEL_FILE=1", "RECOMP_LOG_MAX_MB=0"]
+HARNESS = [
+    "RECOMP_LOG=info",
+    "RECOMP_LOG_KERNEL_FILE=1",
+    "RECOMP_LOG_MAX_MB=0",
+    "RECOMP_STEAM_HINT=0",
+]
 
 
 def write(path, text):

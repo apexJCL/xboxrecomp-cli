@@ -14,24 +14,85 @@ RECOMP_PRESENT_SURFACE=window in config/launch.env draws them at the
 window's size instead.
 @endif@
 
-Unpack @APP@-@VERSION@-linux.tar where the game should live (Dolphin:
-right-click > Extract > Extract archive here, or
-`tar -xf @APP@-@VERSION@-linux.tar`) and start it with
-`./launch.sh` in the unpacked @APP@-@VERSION@-linux folder. If it says
-"permission denied" (an unpacker that dropped the modes), run
-`bash launch.sh` instead.
+Copy @APP@-@VERSION@-linux.tar to the PC (USB stick, network share, scp)
+and unpack it (Dolphin: right-click > Extract > Extract archive here, or
+`tar -xf @APP@-@VERSION@-linux.tar`). Then either install it (below), or
+start it where it is with `./launch.sh` in the unpacked
+@APP@-@VERSION@-linux folder. If a script says "permission denied" (an
+unpacker that dropped the modes), run it with bash (`bash install.sh`,
+`bash launch.sh`); the options are the same.
 
-Saves, settings and logs go in that folder (hdd/, config/, logs/), unless
-@ROOT_ENV@ names another folder, which keeps them when a newer bundle is
-unpacked beside this one:
+Install and update
+------------------
+Open a terminal (Konsole) in the unpacked folder and run the installer.
+The unpacked folder can be deleted after the install.
+
+  ./install.sh --steam      first time: installs to @INSTALL_ROOT@ and adds
+                            "@SHORTCUT@" to Steam (Steam must be open)
+  ./install.sh              every later version: installs on top, keeps the
+                            last 3 versions, saves untouched
+  ./install.sh rollback     back to the previous version
+  ./install.sh status       what is installed and where the saves are
+  ./install.sh list         installed versions
+  ./install.sh uninstall    removes the program; keeps hdd/, config/,
+                            textures/, logs/
+  Options: --root DIR (default @INSTALL_ROOT@, or @INSTALL_ROOT_ENV@),
+           --keep N (default 3), --import-saves DIR (copy an old save root
+           into an empty hdd/).
+
+Smaller patch files (@APP@-<new>-linux-patch-from-<old>.tar) update an
+install the same way: unpack one and run its ./install.sh.
+
+The install keeps saves, settings and logs in @INSTALL_ROOT@ (hdd/,
+config/, logs/), and its launcher is @INSTALL_ROOT@/@APP@. Play from Game
+Mode: the shortcut is "@SHORTCUT@" in your library ("@NAME@" when there
+is no Proton install of the game). Leave "Force the use of
+a specific Steam Play compatibility tool" OFF for it: the game is a Linux
+program. If Steam was not open during the install, add it by hand: Steam
+(Desktop Mode) > Games > Add a Non-Steam Game to My Library > Browse >
+@INSTALL_ROOT@/@APP@.
+
+From the Proton install
+-----------------------
+The Proton (steamos) bundle installs to @PROTON_ROOT@. This one never
+writes there, and both can stay installed. To carry your saves and
+settings over:
+
+  ./install.sh --migrate    install, then copy from @PROTON_ROOT@
+  ./install.sh migrate      the copy alone, into an installed root
+  Options: --from DIR (another Proton install root), --no-migrate.
+
+The first install asks, when a Proton install is there and the new root
+has no saves yet. The copy takes hdd/ (only into an empty hdd/), config/
+and textures/ (files the native install does not have yet), and the
+settings in config/launch.env and in the Proton shortcut's launch options:
+Windows paths (Z:/home/...) become Linux ones, paths into the Proton
+install point at the native one, and Proton's own settings (PROTONPATH,
+UMU_RUN, WINE*, DXVK_*) are left out. Settings already in the native
+config/launch.env win. Nothing in @PROTON_ROOT@ changes: it keeps
+running as before.
+
+  ./install.sh take-over-shortcut
+                            points the Proton install's Steam shortcut
+                            (with its artwork and playtime) at this one,
+                            moving its launch options into
+                            config/launch.env; quit Steam first
+
+Steam must be closed for the take-over: Steam rewrites its shortcut list
+on exit. A copy of the list is kept beside it (shortcuts.vdf.bak-<time>).
+If the Proton shortcut forces a compatibility tool, turn that off in its
+Properties. Without the take-over, the native install adds its own
+shortcut, "@SHORTCUT@".
+
+Unpacked, without installing
+----------------------------
+Saves, settings and logs go in the unpacked folder (hdd/, config/, logs/),
+unless @ROOT_ENV@ names another folder, which keeps them when a newer
+bundle is unpacked beside this one:
   @ROOT_ENV@=~/Games/@APP@-data ./launch.sh
 The game files may live there too (<that folder>/game_files/); otherwise
-the bundle's own are used.
-
-To play from Steam's Game Mode, add launch.sh as a non-Steam game (Steam,
-Desktop Mode > Games > Add a Non-Steam Game to My Library > Browse). Leave
-"Force the use of a specific Steam Play compatibility tool" OFF: the game
-is a Linux program.
+the bundle's own are used. To play it from Game Mode, add launch.sh as a
+non-Steam game, as above.
 
 One launch at a time: launching the game again while it runs only says so
 ("already starting or running").

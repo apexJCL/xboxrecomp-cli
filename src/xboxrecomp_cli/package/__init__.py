@@ -214,13 +214,19 @@ def required_files(G):
 
 
 def data_paths(target):
+    from .patch import linux_default_root
+
     d = g().m["data"]
     return {
         "windows": "  %s\\   (hdd, config, logs)" % d["windows"],
         "steamos": "  %s/   (hdd, config, logs; the program is in versions/)" % d["steamos"],
         "macos": "  %s/   (hdd, config, logs)" % d["macos"],
-        "linux": "  the unpacked folder, or $%s_ROOT   (hdd, config, logs)"
-        % g().m["game"]["slug"].upper().replace("-", "_"),
+        "linux": "  %s/   (install.sh; hdd, config, logs, textures), or the unpacked "
+        "folder or $%s_ROOT when run unpacked"
+        % (
+            linux_default_root(g().m),
+            g().m["game"]["slug"].upper().replace("-", "_"),
+        ),
     }[target]
 
 
@@ -1237,7 +1243,7 @@ def stage_files(a, stage, payload, version, exe, lib, hud_pack, seed, enhance):
     # Before stage_linux, whose elfcheck reads librashader.so too.
     stage_present_shaders(nxt, target, exe, enhance)
     if target == "linux":
-        linux.stage_linux(nxt, exe, linux_cache(), lib)
+        linux.stage_linux(nxt, exe, linux_cache(), lib, a.icon_dir)
     if target not in ("macos", "linux"):
         shutil.copy2(exe, os.path.join(nxt, G.exe_name + ".exe"))
         pdb = os.path.join(os.path.dirname(exe), G.exe_name + ".pdb")
@@ -1389,16 +1395,16 @@ def wrap(a, stage, payload, version, exe, overrides, lib):
     write_manifest(payload, target, version, overrides, lib, extra=extra)
     man_path = os.path.join(payload, "manifest.json")
     if target == "linux":
-        # Full bundles only: no install records a base to patch.
-        if getattr(a, "patch_from", None):
-            raise CliError("package linux makes full bundles only (no --patch-from)")
-        choice = patch.Choice("full", "the linux target makes full bundles")
-        RECORD["kind"] = choice.kind
-        result = linux.bundle_path(a.out, version)
+        # As steamos: the installed version (install.sh) is the base.
+        choice = choose(man_path)
+        if choice.kind == "patch":
+            result = linux.patch_path(a.out, version, choice.base.version)
+        else:
+            result = linux.bundle_path(a.out, version)
         ok, key, inputs = current(man_path, result, choice)
         if not ok:
             host.step("tar")
-            result = linux.wrap_linux(payload, version, exe, a.out)
+            result = linux.wrap_linux(payload, version, exe, a.out, choice)
         done(ok, key, inputs, [result], man_path)
         return result
     if target == "steamos":
