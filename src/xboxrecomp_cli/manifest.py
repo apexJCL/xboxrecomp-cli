@@ -153,6 +153,9 @@ SPEC = {
         # The reference dump's file count, without game_files_exclude
         # names: doctor reports a dump's against it (0: no line).
         "reference_files": (INT, 0),
+        # Variables `disc run` sets to the image's path for its command,
+        # besides $XBR_DISC: the names the game's own tools read.
+        "disc_env": (STRS, []),
         "dir_env": (STR, DERIVED),
         "windows": (STR, DERIVED),
         "steamos": (STR, DERIVED),
@@ -1570,6 +1573,11 @@ def _check_values(m):
             errors.append("xbe.alt_title_ids: %r is not a title ID" % t)
     if m["data"]["reference_files"] < 0:
         errors.append("data.reference_files: must not be negative")
+    for n in m["data"]["disc_env"]:
+        if not re.match(r"^[A-Za-z_][A-Za-z0-9_]*$", n):
+            errors.append("data.disc_env: %r is not an environment variable name" % n)
+        elif n.upper() in DISC_ENV_RESERVED or n.upper().startswith(("XBR_", "XBOXRECOMP_")):
+            errors.append("data.disc_env: %r is the system's or the CLI's own variable" % n)
     stamp = m.get("package", {}).get("stamp_env", "")
     if stamp and not re.match(r"^[A-Za-z_][A-Za-z0-9_]*$", stamp):
         errors.append("package.stamp_env: %r is not an environment variable name" % stamp)
@@ -1581,6 +1589,35 @@ def _check_values(m):
     if errors:
         raise ManifestError("; ".join(errors))
 
+
+# Names disc_env may not take: the consumer (and what it starts) needs
+# them as they are. XBR_* and XBOXRECOMP_* are the CLI's.
+DISC_ENV_RESERVED = {
+    "PATH",
+    "HOME",
+    "USER",
+    "USERNAME",
+    "USERPROFILE",
+    "SHELL",
+    "PWD",
+    "TMP",
+    "TEMP",
+    "TMPDIR",
+    "LANG",
+    "TERM",
+    "PYTHONPATH",
+    "PYTHONHOME",
+    "LD_LIBRARY_PATH",
+    "LD_PRELOAD",
+    "DYLD_LIBRARY_PATH",
+    "DYLD_INSERT_LIBRARIES",
+    "SYSTEMROOT",
+    "COMSPEC",
+    "PATHEXT",
+    "APPDATA",
+    "LOCALAPPDATA",
+    "VIRTUAL_ENV",
+}
 
 SAVES_SIGNED_KEYS = ("glob", "size", "data", "digest", "key")
 SAVES_SIGN_KEYS = ("roamable",)

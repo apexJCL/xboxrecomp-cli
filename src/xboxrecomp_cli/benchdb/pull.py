@@ -18,6 +18,7 @@ import shutil
 import sqlite3
 import subprocess
 
+from ..pwsh import quote as ps_quote
 from . import ingest, store
 from .store import DbError
 
@@ -28,10 +29,6 @@ TIMEOUT = 120
 
 def sh_quote(s):
     return "'" + s.replace("'", "'\\''") + "'"
-
-
-def ps_quote(s):
-    return "'" + s.replace("'", "''") + "'"
 
 
 def ps_command(script):

@@ -202,6 +202,7 @@ it to `xbr` with the game's root. `./mygame --help` lists them;
 | `mygame hud-map <capture\|propose\|review\|emit\|check>` | Maps the game's HUD for the widescreen HUD layer, from runs; frames stay local |
 | `mygame golden <subcommand>` | Records and checks golden frames; `golden run` on the Mac |
 | `mygame frames compact DIR...` | Turns frame dumps into lossless PNGs, each one checked before its BMP goes |
+| `mygame disc <list\|run>` | Unpacks your disc image from its backup into a temp dir for `import --check`, `--replace` or a command, then removes it |
 | `mygame bench <command>` | Builds and runs on a Proton host over ssh: runs, goldens, pacing |
 | `mygame enhance hud` | Makes a HUD texture pack from your own dump |
 | `mygame enhance textures <inventory\|estimate\|build\|compare\|pick\|backend>` | Makes a whole-game texture pack, owner-generated from your own game files; it ships and downloads no model |

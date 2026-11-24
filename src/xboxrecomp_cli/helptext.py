@@ -90,6 +90,8 @@ Developer commands:
                                         templates
   @slug@ wt new NAME REPO...            an agent's worktree set under the
                                         workspace's wt/ (xbr wt new --help)
+  @slug@ disc list | run [-- CMD]       the disc image from its backup in a temp
+                                        dir for import or CMD, then removed
   @slug@ new DIR                        start another game: a manifest, bootstrap
                                         and template in DIR (xbr new --help)
   @slug@ bench <command>                drive the Proton bench host (@slug@ bench --help)

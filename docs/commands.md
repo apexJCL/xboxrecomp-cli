@@ -1032,6 +1032,120 @@ clone = []
 path = "xboxrecomp"              # a repo the scan does not find
 ```
 
+### `mygame disc <list|run>`
+
+For maintainers whose disc images live as backups (7z archives) rather
+than in the workspace. `disc run` unpacks the game's backup into a temp dir
+of its own, checks it, hands its path to a consumer and removes the dir,
+also on failure and Ctrl-C. Its exit code is the consumer's.
+
+```sh
+mygame disc run --import check          # the backup against game_files/
+mygame disc run --import replace        # game_files/ from the backup (--on local)
+mygame disc run -- emulator --dvd_path {disc}   # any command, the path in {disc}
+mygame disc run                         # only check the backup
+mygame disc list                        # the source, its backups, the pick
+```
+
+- **Source:** a folder of `*.7z` backups (plain `*.iso`/`*.xiso` are
+  copied): a mounted share, a UNC path on Windows or a local folder. The
+  OS mounts it; the CLI has no network client and no default location.
+- **Pick:** `--archive NAME`, else `[disc.archives] <slug>`, else the one
+  backup whose name (letters and digits only, any case) holds the game's
+  name or slug. None or several refuse (`disc-missing`, `disc-ambiguous`).
+- **Checks**, before anything is unpacked: the archive's listing holds
+  exactly one `*.iso`/`*.xiso` member, in any folder
+  (`disc-not-one-image`), of at least an XDVDFS header's size; a backup
+  with an archive inside it or no image at all refuses (`disc-not-image`).
+  Then 7-Zip's CRC while unpacking that member only; the image's own
+  format and the XBE's title ID as `import` checks them (a non-image is
+  `disc-not-image`, another game refuses); the `fingerprint` verdict,
+  printed (only a different title refuses).
+- **Consumer:** `--import check|replace` runs `import` on the image in
+  process; `-- CMD...` gets the path as `{disc}` in its arguments and as
+  `$XBR_DISC` in its environment, plus every variable the game names in
+  `game.toml` `[data] disc_env` (for a script that reads, say,
+  `$XEMU_ISO`; names must be variable names, not the system's such as
+  `PATH` or `HOME`, nor `XBR_*`/`XBOXRECOMP_*`). Not both. The command
+  runs in a session of its own, detached from the terminal: a Ctrl-C or
+  Ctrl-Z typed there reaches the CLI, not the command, and the CLI stops
+  the command's whole group (SIGTERM, then SIGKILL after 10 s) before it
+  removes the image. An interactive command cannot read the terminal's
+  job control.
+- **Which `game_files/`:** `--on local` checks or replaces this game's
+  own (`[data] game_files`). `--on pc --import check` checks the PC
+  tree's (`[disc.pc] root`/game). `--on pc --import replace` refuses
+  (`disc-pc-replace`): that tree is the bench build host's, which its
+  builds read under `D:/xbr/.bench-lock`, and this command does not take
+  that lock.
+- **Where:** `--on pc` (the default, `[disc] on`) runs the same `disc run
+  --on local` on the Windows PC over ssh, in `[disc.pc] root` (the build
+  host's tree, with a CLI that has this command), with the PC's own view
+  of the share, in `[disc.pc] dir` (required: a `<name>-bench` folder,
+  the pattern benchdb's scratch roots clean; there is no `%TEMP%`
+  fallback), and this side's floor (`--min-free-gb`).
+- **Disk floor:** before unpacking, `--on local` checks the free space on
+  the scratch folder's disk: the image, plus its copy for `--import
+  replace` when `game_files/` is on the same disk, must leave at least
+  `--min-free-gb`, else `[disc] min_free_gb`, else `[disk] min_free_gb`,
+  else 80 GB (`low-disk`). Free space it cannot read refuses too.
+- **Scratch folder:** `--dir` (a relative one is the current folder's),
+  else `[disc] dir` (absolute: a relative one refuses, and `disc list`
+  reports it), else the system temp dir, resolved first. One inside
+  the game, its `game_files/`, the workspace (the folder holding
+  `benchdb.toml`) or any git work tree refuses.
+- **Cleanup:** a run removes its own temp dir on success, failure,
+  Ctrl-C, SIGTERM and SIGHUP; the consumer's group is stopped first, and
+  a second signal once the cleanup has begun waits for it. Each run
+  writes an owner file (`xbr-disc-owner.json`: pid, the process's start
+  time, host) in its temp dir.
+- **Leftovers** (`xbr-disc-<slug>-*` in the scratch parents, the system
+  temp dir and `[disc] dir`): a live run's are skipped (owner on this
+  host, same pid and start time). Every other one, whose owner is gone or
+  cannot be checked, is named with `benchdb plan <dir>`; the CLI never
+  deletes it, since derived data is removed only through benchdb, which
+  journals each deletion. The PC's `*-bench` folder is a pattern
+  benchdb's PC scratch root matches.
+- **Limits:** a SIGKILL, a power cut or a crash of the CLI itself leaves
+  the temp dir; on the PC, a Ctrl-C or a dropped ssh link ends ssh but
+  not always the PC's run, and a run that dies there leaves its dir. It
+  stays (the image is several GB) until `benchdb plan`/`clean` removes it;
+  the next run there names it.
+
+Refusals: `no-disc-source`, `no-disc-pc` (a `[disc.pc]` key unset),
+`no-7zip`, `disc-missing`, `disc-ambiguous`, `disc-not-one-image`,
+`disc-not-image`, `disc-pc-replace`, `low-disk`.
+
+| Option | Effect |
+|---|---|
+| `--on pc\|local` | where it unpacks (default `[disc] on`, else `pc`) |
+| `--archive NAME` | the backup's file name in the source |
+| `--import check\|replace` | the consumer: `import --check` or `--replace` (`--on local`) on the image |
+| `--min-free-gb N` | the floor left free after unpacking (default `[disc]`, else `[disk]`, else 80); sent to the PC with `--on pc` |
+| `--source DIR` | `--on local`: the folder of backups (also `$XBR_DISC_SOURCE`) |
+| `--dir DIR` | `--on local`: the temp dir's parent (default `[disc] dir`, else the system temp dir) |
+| `--seven-zip BIN` | `--on local`: the 7-Zip binary (default `7zz`, `7z`, `7za`) |
+
+The location is the machine's own: it goes in the workspace's
+`benchdb.toml`, never in a repository.
+
+```toml
+[disc]
+source = "/Volumes/<share>/games/xbox"  # this machine's view of the backups
+on = "pc"                               # default --on
+dir = ""                                # scratch parent, absolute, outside the workspace
+seven_zip = ""                          # 7-Zip binary
+min_free_gb = 80                        # --on local: floor after unpacking
+[disc.archives]
+mygame = "<file>.7z"                    # when the name match is not enough
+[disc.pc]
+ssh = "<alias>"                         # the PC's ssh target
+root = "D:/.../{slug}"                  # holds game/ and xboxrecomp-cli/
+source = '\\<host>\<share>\games\xbox'
+dir = "D:/.../disc-bench"               # required: the PC's scratch, a *-bench folder
+seven_zip = ""
+```
+
 ### `mygame bench <command>`
 
 Drive the Proton bench host: a Linux x86-64 machine reached over ssh that

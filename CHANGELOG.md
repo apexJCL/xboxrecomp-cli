@@ -14,6 +14,18 @@ a release by its tag in `game.toml`'s `[cli]` table.
   template's comments reworded. The `new` template writes out the
   `[input.actions]` lines `menu.open` (F10, Guide+A, paddle1, Back+L3 held
   0.4 s) and `overlay.stats` (F3).
+- `disc run` and `disc list`, for maintainers: the game's disc image from
+  its 7z backup into a temp dir, checked (one image in the listing, 7-Zip
+  CRC, title ID, fingerprint verdict), handed to `import --check`/`--replace`
+  or a command (`{disc}`, `$XBR_DISC`, the game's new `[data] disc_env`),
+  then removed, also on Ctrl-C, SIGTERM and SIGHUP. It runs on the Windows
+  PC by default (`--on pc`, over ssh, in a required `*-bench` folder) and
+  locally only with `--on local` and the disk floor. An owner file lets a
+  later run skip a live run's dir and name a dead one's for benchdb. The backup
+  location is the workspace's `benchdb.toml` `[disc]` table; the CLI has
+  no default host or share.
+- `pwsh.py`: one PowerShell quoting for every script sent to the PC; it
+  also doubles the typographic single quotes PowerShell ends a string at.
 
 ## [0.23.0] - 2026-11-13
 

@@ -47,6 +47,7 @@ import time
 import unicodedata
 
 from ..bench.config import LOCK_DENIED_RC, PC_LOCK
+from ..pwsh import quote as ps_quote
 from . import config, ingest, pending, retain, store
 from . import refs as refs_mod
 from .store import DbError, flock, now_iso
@@ -521,10 +522,6 @@ def sh_path(p):
 
 def sh_array(name, items):
     return "%s=(%s)\n" % (name, " ".join(items))
-
-
-def ps_quote(s):
-    return "'" + str(s).replace("'", "''") + "'"
 
 
 def ps_array(items):

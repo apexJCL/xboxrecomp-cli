@@ -707,6 +707,12 @@ def register():
         _cfg_import,
     )(cmd_import)
     command(
+        "disc",
+        "maintainers: your disc image from its backup into a temp dir for import "
+        "--check/--replace or a command, then removed (disc list, disc run)",
+        _cfg_disc,
+    )(cmd_disc)
+    command(
         "saves",
         "your own saves from a folder or zip into the game (saves list, saves import): "
         "backs up what is there first",
@@ -755,6 +761,18 @@ def register():
         "emit, check; docs/commands.md)",
         _cfg_hudmap,
     )(cmd_hudmap)
+
+
+def _cfg_disc(p):
+    from . import disc
+
+    disc.configure(p)
+
+
+def cmd_disc(a):
+    from . import disc
+
+    return disc.run(a)
 
 
 def _cfg_saves(p):

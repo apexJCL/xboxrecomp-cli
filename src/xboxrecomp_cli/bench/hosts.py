@@ -22,6 +22,7 @@ import tempfile
 import threading
 import time
 
+from ..pwsh import quote as ps_quote
 from . import ship as ship_mod
 from .config import LOCK_DENIED_RC
 from .remote import KEEPALIVE, BenchError, env_split, ssh_bin
@@ -84,11 +85,6 @@ def win_path(p):
 def sftp_path(p):
     """sftp names a Windows drive path /D:/..., scp takes D:/..."""
     return p if p.startswith("/") else "/" + p
-
-
-def ps_quote(s):
-    """A PowerShell single-quoted literal."""
-    return "'" + s.replace("'", "''") + "'"
 
 
 def script_digest():

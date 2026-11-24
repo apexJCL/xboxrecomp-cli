@@ -140,6 +140,9 @@ from . import bench_hw
 from .bench.remote import HOST_PATH
 from .host import CliError
 
+# s inside a single-quoted PowerShell string (the template adds the quotes).
+from .pwsh import escape as ps_quote
+
 PACING_FLIP_RE = re.compile(r"^\[PACING\] flip (\d+) t_us (\d+) batches (\d+)")
 
 # A process above this share of one core makes the host busy for a
@@ -2763,11 +2766,6 @@ RUN_SERIES_PS1 = r"""# bench-matrix: a series of runs on this PC in order (writt
 %(lines)s
 Write-Host "series done"
 """
-
-
-def ps_quote(s):
-    """s inside a single-quoted PowerShell string."""
-    return str(s).replace("'", "''")
 
 
 def windows_host(scene, name=None):

@@ -219,6 +219,8 @@ class Config:
             "disk",
             # Worktree sets: the CLI's (wt.py), not benchdb's.
             "wt",
+            # Disc images from the backups: the CLI's (disc.py), not benchdb's.
+            "disc",
         }
         for k in doc:
             if k not in known:

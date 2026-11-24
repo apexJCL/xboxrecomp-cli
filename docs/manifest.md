@@ -215,6 +215,7 @@ raise them, never lower.
 | `game_files` | `"game_files"` | The dumped disc. |
 | `game_files_exclude` | `["default_analysis.json", "UDATA", "TDATA"]` | Left out of a bundle; an import carries them into the new tree. |
 | `reference_files` | `0` | The reference dump's file count, without `game_files_exclude` names: `doctor` prints the dump's count against it (`assets:`), for information only. `0`: no line. |
+| `disc_env` | `[]` | Variables `disc run` sets to the disc image's path for its command, besides `$XBR_DISC`: the names the game's own tools read (an xemu capture script's `XEMU_ISO`, say). Variable names only; not the system's (`PATH`, `HOME`, ...) nor `XBR_*`/`XBOXRECOMP_*`. |
 | `dir_env` | `<APP>_DATA_DIR` | The variable that moves the player's data. |
 | `windows`, `steamos`, `macos` | `%LOCALAPPDATA%\<app>`, `~/Games/<app>`, `~/Library/Application Support/<app>` | The data folder on each target, as the bundle's README names it. The linux bundle keeps its data in the unpacked folder, or the folder `<SLUG>_ROOT` names. |
 

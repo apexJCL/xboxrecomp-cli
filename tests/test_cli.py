@@ -535,6 +535,7 @@ def test_command_table():
         "package",
         "clean",
         "import",
+        "disc",
         "saves",
         "report",
         "fingerprint",
