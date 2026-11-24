@@ -50,6 +50,7 @@ WANT = {
     "present.shader_lines": "auto",
     "storage.ram_cache": True,
     "system.language": "en",
+    "audio.volume": 100,
     "overlay.ui_scale": 1.0,
     "menu.enabled": False,
 }

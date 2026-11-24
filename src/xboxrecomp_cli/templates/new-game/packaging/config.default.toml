@@ -82,6 +82,12 @@ shader_lines = "auto"     # what a shader gets: "guest" (the guest's line count)
                           # "host" (the frame at render.scale) or "auto" (by the
                           # preset's name, or a profile's own lines)
 
+[audio]
+volume = 100              # the master volume over everything the game mixes,
+                          # 0 to 100 (the square of it as a gain, so the
+                          # steps sound even); 100 is stock and touches no
+                          # sample. Also on the menu's Audio page
+
 [overlay]
 ui_scale = 1.0            # the menu's and the overlays' size over the automatic
                           # scale, 0.75 to 2 in quarter steps: larger for a TV
