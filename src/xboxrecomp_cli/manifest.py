@@ -637,6 +637,7 @@ TOOLKIT_ENHANCE_KEYS = (
     "textures.text",
     "textures.world",
     "present.shader",
+    "present.vsync",
     "menu.enabled",
     "overlay.stats",
     "mods",

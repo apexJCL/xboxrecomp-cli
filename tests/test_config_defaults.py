@@ -46,6 +46,7 @@ WANT = {
     "present.filter": "nearest",
     "present.fullscreen": False,
     "present.pacing": "sleep",
+    "present.vsync": "stock",
     "present.surface": "auto",
     "present.shader_lines": "auto",
     "storage.ram_cache": True,

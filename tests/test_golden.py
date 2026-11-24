@@ -438,6 +438,18 @@ def test_enhance_shader_fails():
         assert rc == 0 and "EXACT" in out, out
 
 
+def test_enhance_vsync_fails():
+    """present.vsync is logged only when on or off; either changes the
+    pacing inside the flip, so the run is not stock."""
+    for v in ("on", "off"):
+        with tempfile.TemporaryDirectory() as tmp:
+            rc, out = enhance_case(tmp, [STOCK, f"[ENHANCE] present.vsync={v}"])
+            assert rc == 1 and f"present.vsync={v}" in out, out
+    with tempfile.TemporaryDirectory() as tmp:
+        rc, out = enhance_case(tmp, [STOCK, "[ENHANCE] present.vsync=stock"])
+        assert rc == 0 and "EXACT" in out, out
+
+
 def test_enhance_no_line_passes():
     with tempfile.TemporaryDirectory() as tmp:
         rc, out = enhance_case(tmp, [])
@@ -648,7 +660,7 @@ def test_allow_enhance_is_only_that_value():
 def test_allow_enhance_bad_key_and_record_refuse():
     with tempfile.TemporaryDirectory() as tmp:
         try:
-            check_allowing(tmp, [], "present.vsync=1")
+            check_allowing(tmp, [], "present.nosuch=1")
             raise AssertionError("bad key accepted")
         except SystemExit as e:
             assert "KEY=VALUE" in str(e)

@@ -68,6 +68,10 @@ surface = "auto"          # "auto": the frame-sized surface goes to gamescope fo
                           # it to scale when the SteamOS launcher says it runs
                           # there (Steam's FSR needs scale = 1 on a Deck);
                           # "window" (the old behaviour) or "internal"
+vsync = "stock"           # "on": each frame waits for the display (no tearing,
+                          # up to a frame more latency); "off": it does not;
+                          # "stock" keeps the renderer's own (Direct3D 11 off,
+                          # the others on). Also on the menu's Render page
 # shader = "none"         # a slang preset in place of the final present (Metal
                           # and Direct3D 11): "crt-lottes", "crt-lottes-fast",
                           # "crt-hyllian", "fsr" (an upscaler) or a .slangp
