@@ -1160,7 +1160,8 @@ a release by its tag in `game.toml`'s `[cli]` table.
 - The bench and golden tools for testing under Proton and on the Mac.
 - `scripts/audit-public.sh` for checking a push before it goes public.
 
-[Unreleased]: https://github.com/apexJCL/xboxrecomp-cli/compare/v0.22.0...HEAD
+[Unreleased]: https://github.com/apexJCL/xboxrecomp-cli/compare/v0.23.0...HEAD
+[0.23.0]: https://github.com/apexJCL/xboxrecomp-cli/compare/v0.22.0...v0.23.0
 [0.22.0]: https://github.com/apexJCL/xboxrecomp-cli/compare/v0.21.0...v0.22.0
 [0.21.0]: https://github.com/apexJCL/xboxrecomp-cli/compare/v0.20.0...v0.21.0
 [0.20.0]: https://github.com/apexJCL/xboxrecomp-cli/compare/v0.19.0...v0.20.0
