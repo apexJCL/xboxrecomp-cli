@@ -786,7 +786,7 @@ Needs `[wizard]` in `game.toml` and a CLI checkout (the bootstrap's).
 | `--no-build` | `check`: the gates only |
 | `--name NAME` | `font`: look for this full name instead (to try the missing case) |
 
-### `mygame public <init|export|pr|audit>`
+### `mygame public <init|export|pr|audit|recomp>`
 
 Maintainers: the game's public repository, from `[public]`
 ([layout.md](layout.md#publishing) has the modes, the guard and the private
@@ -798,6 +798,7 @@ inputs). The CLI never pushes; `export` prints the push.
 | `export [REF]` | REF's tree (HEAD, the default and the only REF accepted) without the private set, rewritten and checked, as one commit on the public tip with `[public] author`; audited, then put in `refs/public/<branch>`, recorded in `<slug>.map`, and the push printed |
 | `pr NAME [REF]` | a fork's upstream PR branch (needs `[public] upstream`): REF's commits upstream lacks (default HEAD), audited as history mode does, put in `refs/public-pr/NAME`, and the push to `pr/NAME` and its close printed |
 | `audit [BASE..TIP]` | what the push would publish (default `<remote>/<branch>..refs/public/<branch>`): added lines, paths, messages, identities, new tags, the tree, the layout block and the `[cli]` and `[toolkit]` tags |
+| `recomp` | prints the `.recomp.json` (the [recomp.fyi](https://recomp.fyi/spec) format) that `[public.recomp]` makes; exit 1 without the table |
 
 | Option | Effect |
 |---|---|
@@ -807,6 +808,8 @@ inputs). The CLI never pushes; `export` prints the push.
 | `--drop-tags` | `export --fresh-root`: also delete the public repo's tags, through the same allowance |
 | `--allow-dirty` | `export`: export HEAD although the working tree has changes |
 | `--all` | `audit`: in export mode a dry-run export of HEAD, in history mode every tracked file and the whole history |
+| `--write` | `recomp`: write the file at the game root for history mode to track; refused in export mode, which makes it in the public tree |
+| `--check [FILE]` | `recomp`: check FILE (default the root's `.recomp.json`) against the v1 schema; exit 1 on a problem. Needs no `[public]` |
 
 Exit 1 on a hit (no ref moves), 2 when a check cannot run: no private
 patterns, no network, an `XBR_PUBLIC_DIR` inside the work tree, no

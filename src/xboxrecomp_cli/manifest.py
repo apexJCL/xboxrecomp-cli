@@ -377,6 +377,35 @@ SPEC = {
         # <date> round".
         "message": (STR, ""),
     },
+    # The public tree's .recomp.json (recomp.fyi; recomp_json.py): the keys
+    # are the file's fields, and an empty one is left out of it. Only what
+    # the repo can vouch for: an external ID nobody checked stays empty.
+    "public.recomp": {
+        # Empty: [game] name.
+        "game": (STR, ""),
+        "wikidata": (STR, ""),
+        "system": (STRS, ["Xbox"]),
+        "type": (STRS, ["recomp"]),
+        # [[public.recomp.original]]: region, revision, serial, sha1.
+        "original": (TABLES, []),
+        # Empty: the [public] url's repo name.
+        "project": (STR, ""),
+        "status": (STR, ""),
+        # Unset: [package] targets in the spec's spellings.
+        "targets": (STRS, DERIVED),
+        "toolchain": (STRS, ["xboxrecomp"]),
+        "approach": (STR, ""),
+        "started": (STR, ""),
+        "maintainers": (TABLES, []),
+        "links": (TABLES, []),
+        "mirrors": (STRS, []),
+        "launchers": (TABLES, []),
+        "moved": (STR, ""),
+        "previously": (STR, ""),
+        "help": (STRS, []),
+        "tags": (STRS, []),
+        "notes": (STR, ""),
+    },
     # Mod hook slots (mod-connectivity-layer D3): the functions recomp
     # wraps with a pre and post dispatch, by VA ("0x0003B180") or by a
     # signature ("sig:<name>", a [mods.signatures] row). analyze resolves
@@ -852,6 +881,12 @@ def _check_public(m):
             errors.append("public.%s: %r is not a plain git name" % (k, p[k]))
     if p["upstream"].startswith("-"):
         errors.append("public.upstream: %r starts with '-'" % p["upstream"])
+    if "recomp" in p:
+        from . import recomp_json
+
+        # What the file would say, checked against the schema: a manifest
+        # that cannot make a valid .recomp.json does not load.
+        errors += ["public.recomp: " + e for e in recomp_json.validate(recomp_json.document(m))]
     # A [wizard] repo naming another repo is doctor's layout problem, not
     # a load error: the game still builds while it moves.
     return errors

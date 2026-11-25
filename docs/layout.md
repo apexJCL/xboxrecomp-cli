@@ -28,6 +28,7 @@ the name below is its default.
 | `.github/workflows/checks.yml` | with `[public]` | the CLI's template (`workflow --check`) |
 | `config/spin_waits.json`, `packaging/` files | when `[pipeline]` or `[package]` names them | a file with a template fallback is not required |
 | `docs/`, `CONTRIBUTING.md`, `CONTRIBUTORS.md`, `ROADMAP.md`, `NOTICE`, `TESTING.md` | optional | `docs/images/*.png` are the only tracked images |
+| `.recomp.json` | with `[public.recomp]` in history mode | export mode makes it, so the root keeps none; any copy passes the recomp.fyi v1 schema |
 | `analysis/` | ignored | the pipeline's `out` |
 | anything else at the top level | `[layout] extra` | otherwise a note |
 
@@ -197,7 +198,9 @@ push to the public repo.
    says the public repo has;
 2. lists REF's tree. REF must be HEAD (the default), since the layout
    check reads the working tree; a dirty HEAD needs `--allow-dirty`;
-3. drops the private set, refuses the refusal list;
+3. drops the private set, refuses the refusal list; with `[public.recomp]`,
+   adds the `.recomp.json` it makes (a tracked one is then refused: one
+   source), else checks a tracked one against the schema;
 4. applies the rewrite rules to every text blob, then checks every exported
    text blob and path name against the built-in and private patterns and
    the `!fail` checks;

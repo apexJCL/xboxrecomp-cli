@@ -16,6 +16,9 @@
                             data, identities, the layout and the pins
   public audit --all        export mode: a dry-run export of HEAD; history
                             mode: every tracked file and the whole history
+  public recomp [--write | --check [FILE]]
+                            the .recomp.json (recomp.fyi) [public.recomp]
+                            makes: printed, written, or a file checked
 
 Exit 1 on a hit, 2 when the check cannot run (no private patterns, no
 network for the pins).
@@ -34,7 +37,7 @@ import subprocess
 import sys
 import time
 
-from . import host, layout, manifest
+from . import host, layout, manifest, recomp_json
 from .host import CliError
 
 EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
@@ -502,6 +505,7 @@ def build_tree(ctx, ref, rules=None):
             keep.append((mode, sha, path))
     finally:
         blobs.close()
+    problems += recomp_entry(ctx, keep, rules)
     names = sorted(
         {
             "/".join(path.split("/")[: i + 1])
@@ -534,6 +538,32 @@ def build_tree(ctx, ref, rules=None):
         if os.path.exists(idx):
             os.remove(idx)
     return tree, (keep, dropped, rewritten, rules), problems
+
+
+def recomp_entry(ctx, keep, rules):
+    """The export's .recomp.json: [public.recomp]'s, added to keep, or a
+    tracked one checked as it is. The problems with either. The made one
+    is not rewritten, only checked like every exported blob: its values
+    are public fields of game.toml, and a private one must fail, not be
+    quietly replaced."""
+    tracked = [e for e in keep if e[2] == recomp_json.FILE]
+    if not recomp_json.wanted(ctx.game.m):
+        if not tracked:
+            return []
+        text = ctx.git.out("cat-file", "blob", tracked[0][1])
+        return ["%s: %s" % (recomp_json.FILE, e) for e in recomp_json.check_text(text)]
+    if tracked:
+        # One source: a hand-kept copy would drift from the manifest.
+        return [
+            "refused %s: tracked, and [public.recomp] writes it (drop the file)" % recomp_json.FILE
+        ]
+    text = recomp_json.text(ctx.game.m)
+    problems = ["%s: %s" % (recomp_json.FILE, e) for e in recomp_json.check_text(text)]
+    problems += line_hits(ctx.builtin + ctx.patterns, recomp_json.FILE, text)
+    problems += [h + " (a !fail check)" for h in line_hits(rules.fails, recomp_json.FILE, text)]
+    sha = ctx.git.out("hash-object", "-w", "--stdin", input=text.encode()).strip()
+    keep.append(("100644", sha, recomp_json.FILE))
+    return problems
 
 
 def changelog_section(text, tag):
@@ -726,6 +756,8 @@ def export(ctx, a):
     host.say("  rewritten %d:" % len(rewritten))
     for f in rewritten:
         host.say("    " + f)
+    if recomp_json.wanted(ctx.game.m):
+        host.say("  %s: from [public.recomp]" % recomp_json.FILE)
     if tag:
         host.say("  tag refs/public-tags/%s %s" % (tag, tag_sha[:12]))
         # The new tag and its map line are both written: the db's
@@ -1110,6 +1142,8 @@ def audit(ctx, a):
             hits = problems + content_hits(ctx, EMPTY_TREE, tree)
             hits += tree_hits(ctx, tree) + layout_hits(ctx) + pin_hits(ctx, "HEAD")
             what = "a dry-run export of HEAD"
+            if recomp_json.wanted(ctx.game.m):
+                what += ", %s from [public.recomp]" % recomp_json.FILE
         else:
             up = p["upstream"]
             hits = content_hits(ctx, EMPTY_TREE, "HEAD")
@@ -1464,6 +1498,44 @@ def init(ctx):
     return 0
 
 
+# ── .recomp.json ─────────────────────────────────────────────────────────
+
+
+def recomp(game, a):
+    """Print the .recomp.json [public.recomp] makes, write it (a history-mode
+    tree pushes the tracked file), or check a file against the schema."""
+    if a.check is not None:
+        path = a.check or game.path(recomp_json.FILE)
+        try:
+            with open(path, encoding="utf-8") as f:
+                text = f.read()
+        except (OSError, UnicodeDecodeError) as e:
+            raise CliError("%s: %s" % (path, e)) from e
+        problems = recomp_json.check_text(text)
+        for e in problems:
+            print("%s: %s" % (path, e))
+        if not problems:
+            print("%s: valid (%s)" % (path, recomp_json.SCHEMA_URL))
+        return 1 if problems else 0
+    if not recomp_json.wanted(game.m):
+        raise CliError("game.toml has no [public.recomp] table (docs/manifest.md, [public.recomp])")
+    text = recomp_json.text(game.m)
+    if not a.write:
+        sys.stdout.write(text)
+        return 0
+    if game.m["public"]["mode"] == "export":
+        # Export writes the file into the public tree itself; a copy at the
+        # root is a second source, which doctor and export refuse.
+        raise CliError(
+            "public recomp --write: export mode makes %s in the public tree;"
+            " a tracked copy is refused (print it with `public recomp`)" % recomp_json.FILE
+        )
+    with open(game.path(recomp_json.FILE), "w", encoding="utf-8", newline="\n") as f:
+        f.write(text)
+    host.say("public recomp: wrote %s" % recomp_json.FILE)
+    return 0
+
+
 # ── the command ──────────────────────────────────────────────────────────
 
 
@@ -1503,6 +1575,24 @@ def configure(p):
     )
     r.add_argument("name", help="the branch is pr/NAME")
     r.add_argument("ref", nargs="?", default="", help="its tip (default HEAD)")
+    c = sub.add_parser(
+        "recomp",
+        description="the public tree's .recomp.json (recomp.fyi) from [public.recomp]:"
+        " print it, write it, or check a file against the schema",
+    )
+    c.add_argument(
+        "--write",
+        action="store_true",
+        help="write it at the game root, for history mode to track (export mode makes it, so refuses)",
+    )
+    c.add_argument(
+        "--check",
+        nargs="?",
+        const="",
+        default=None,
+        metavar="FILE",
+        help="check FILE (default the game root's .recomp.json) against the v1 schema",
+    )
     u = sub.add_parser("audit", description="what a push would publish, checked")
     u.add_argument(
         "range", nargs="?", default="", help="BASE..TIP (default <remote>/<branch>..<tip>)"
@@ -1517,6 +1607,8 @@ def configure(p):
 def run(a):
     G = host.g()
     try:
+        if a.action == "recomp":
+            return recomp(G, a)
         if a.action == "init":
             return init(Ctx(G, need_patterns=False))
         ctx = Ctx(G)

@@ -8,6 +8,15 @@ a release by its tag in `game.toml`'s `[cli]` table.
 ## [Unreleased]
 
 ### Added
+- `.recomp.json` for [recomp.fyi](https://recomp.fyi/spec): a game's
+  `[public.recomp]` table says what the project is (game, system, type,
+  status, targets, toolchain and the rest of the v1 fields), and
+  `public export` writes the file at the public tree's root from it. The
+  manifest does not load unless the file passes the v1 schema, checked
+  with the standard library only. `public recomp` prints it, `--write`
+  puts it in a history-mode tree, `--check [FILE]` checks any file. The
+  layout block notes a published game without the table, and refuses a
+  hand-kept copy beside it. The `new` template has the table, commented.
 - `doctor` warns (`warning: menu:`) when a game's in-game menu setup drifts
   from the one every game ships: the menu left off, Back+L3 or F3 missing
   where the toolkit lacks them as defaults, a dropped source, or the

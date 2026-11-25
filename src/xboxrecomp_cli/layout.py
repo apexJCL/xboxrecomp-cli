@@ -22,7 +22,15 @@ from . import manifest, shared_features
 # ── the entries ──────────────────────────────────────────────────────────
 
 # Public documents a game may have; none is required.
-OPTIONAL = ("docs", "CONTRIBUTING.md", "CONTRIBUTORS.md", "ROADMAP.md", "NOTICE", "TESTING.md")
+OPTIONAL = (
+    "docs",
+    "CONTRIBUTING.md",
+    "CONTRIBUTORS.md",
+    "ROADMAP.md",
+    "NOTICE",
+    "TESTING.md",
+    ".recomp.json",
+)
 # Private working notes: never exported, and never tracked in history mode
 # (globs as glob_match() reads them). [public] exclude adds to these and
 # cannot remove from them.
@@ -683,6 +691,12 @@ def _report(game, strict=False):
         problems.append(
             "[wizard] repo %s is not the repo of [public] url %s" % (w["repo"], pub["url"])
         )
+    if pub and "recomp" not in pub:
+        notes.append(
+            "no [public.recomp]: the public repo has no .recomp.json for recomp.fyi"
+            " (docs/manifest.md)"
+        )
+    problems += recomp_problems(game)
     problems += template_problems(game)
     problems += ignore_problems(game)
     problems += shared_features.problems(game)
@@ -721,6 +735,42 @@ def _report(game, strict=False):
         if n not in known and not private_top(n):
             notes.append("%s is not a standard entry: list it in [layout] extra" % n)
     return {"problems": problems, "notes": notes}
+
+
+def recomp_problems(game):
+    """The working tree's .recomp.json against [public.recomp]: export mode
+    makes the file, so a copy at the root would be a second source; history
+    mode pushes the tree, so the file is there and says what the manifest
+    does. Any file there passes the schema."""
+    from . import recomp_json
+
+    m = game.m
+    path = game.path(recomp_json.FILE)
+    have = None
+    if os.path.isfile(path):
+        with open(path, encoding="utf-8", errors="replace") as f:
+            have = f.read()
+    out = []
+    if recomp_json.wanted(m):
+        if m["public"]["mode"] == "export":
+            if have is not None:
+                out.append(
+                    "%s at the root: [public.recomp] makes it in the export (remove the file)"
+                    % recomp_json.FILE
+                )
+            return out
+        if have != recomp_json.text(m):
+            return [
+                "%s %s [public.recomp]: %s public recomp --write, and commit it"
+                % (
+                    recomp_json.FILE,
+                    "missing, wanted by" if have is None else "differs from",
+                    game.slug,
+                )
+            ]
+    if have is not None:
+        out += ["%s: %s" % (recomp_json.FILE, e) for e in recomp_json.check_text(have)]
+    return out
 
 
 def text_lines(rep):

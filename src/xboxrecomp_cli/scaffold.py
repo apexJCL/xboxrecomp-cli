@@ -147,6 +147,11 @@ game_files = "game_files"
 # [public]
 # url = "git@github.com:OWNER/@SLUG@-recomp.git"
 # author = "Your Name <you@users.noreply.github.com>"
+# What the public repo says about itself to recomp.fyi: `public export`
+# writes its .recomp.json from these keys (the CLI's docs/manifest.md,
+# [public.recomp]). Only facts the repo vouches for; no unchecked IDs.
+# [public.recomp]
+# status = "exploring"
 
 # The player's build wizard (needs [package]): `@SLUG@ wizard build` makes
 # its Windows, macOS and Linux downloads for a release tag, and

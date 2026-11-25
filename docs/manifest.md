@@ -438,6 +438,48 @@ nothing private goes in it: the patterns and rewrite rules live in
 | `upstream_files` | `[]` | Globs allowed while each file equals the upstream's blob (a fork's screenshots). |
 | `message` | `""` | The export commit's message; empty is `<name> static recompilation: <YYYY-MM-DD> round`. |
 
+## [public.recomp]
+
+This table is optional. With it, the public tree carries a `.recomp.json`
+at its root: what the project says about itself in the
+[recomp.fyi](https://recomp.fyi/spec) format, read by sites that list
+recompilation projects. `public export` writes the file from these keys,
+so no game keeps a copy by hand (in history mode, `public recomp --write`
+writes it and the layout block wants it current). The manifest does not
+load unless the file it makes passes the v1 schema
+([schema](https://recomp.fyi/schema/v1.json)); `public recomp` prints it and
+`public recomp --check FILE` checks any file.
+
+Every key is a field of the file. An empty key is left out, which the
+spec reads as "not said". Put only what the repository can vouch for: an
+external ID (`wikidata`) or a disc's `sha1` nobody checked against a
+primary source stays empty.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `game` | `[game] name` | The game's title as it shipped. |
+| `wikidata` | `""` | The game's Wikidata item, `Q` and digits. |
+| `system` | `["Xbox"]` | The original binary's platform; one entry is written as a string. |
+| `type` | `["recomp"]` | `recomp`, `port` or `decomp`; one entry is written as a string. |
+| `original` | `[]` | `[[public.recomp.original]]` tables (`region`, `revision`, `serial`, `sha1`): the release a player must own. One is written as an object. |
+| `project` | the `[public] url` repo's name | The project's own name. |
+| `status` | `""` | `exploring`, `in-progress`, `playable`, `released`, `complete`, `paused` or `unknown`. |
+| `targets` | `[package] targets` | Where the build runs, in the spec's spellings: `windows` is `Windows`, `steamos` `Steam Deck`, `linux` `Linux`, `macos` `macOS`. `[]` writes none. |
+| `toolchain` | `["xboxrecomp"]` | The recompiler the project is built on; one entry is written as a string. |
+| `approach` | `""` | The method in one line. |
+| `started` | `""` | `YYYY-MM-DD`, when the work began, for a repo whose history starts later. |
+| `maintainers` | `[]` | `[[public.recomp.maintainers]]`: `name`, optional `link` (`https://`). |
+| `links` | `[]` | `[[public.recomp.links]]`: `url` (`https://`), optional `label`. Never a game file or where to get one. |
+| `mirrors` | `[]` | Up to four `https://` copies of the repo on other hosts. |
+| `launchers` | `[]` | Up to four `[[public.recomp.launchers]]`: `path`, `in` (`repo` or `release`), `format`. |
+| `moved`, `previously` | `""` | `https://` addresses for a project that moved. |
+| `help` | `[]` | Short phrases, one per thing the project would welcome a hand with. |
+| `tags` | `[]` | Free tags. |
+| `notes` | `""` | What works, what is next. |
+
+Without the table, doctor's layout block notes it for a game with
+`[public]`.
+
 ## [layout]
 
 This table is optional: where the repo differs from the standard layout
