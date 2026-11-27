@@ -7,6 +7,8 @@ a release by its tag in `game.toml`'s `[cli]` table.
 
 ## [Unreleased]
 
+## [0.23.0] - 2026-11-27
+
 ### Added
 - `.recomp.json` for [recomp.fyi](https://recomp.fyi/spec): a game's
   `[public.recomp]` table says what the project is (game, system, type,
@@ -35,10 +37,21 @@ a release by its tag in `game.toml`'s `[cli]` table.
   no default host or share.
 - `pwsh.py`: one PowerShell quoting for every script sent to the PC; it
   also doubles the typographic single quotes PowerShell ends a string at.
-
-## [0.23.0] - 2026-11-13
-
-### Added
+- Native Linux bundles ship `librashader.so`, the shader presets and the
+  MPL licence, so presets work as on Windows. `package linux` refuses a
+  build without the library, and the ELF check reads the plugins and their
+  symbol versions, so a library newer than the Steam Runtime's glibc fails
+  the bundle.
+- Native Linux bundles get an `install.sh` like the SteamOS one (versions,
+  patches, rollback, the Steam shortcut) and a copy-only migration from the
+  Proton install (saves, config, textures, launch options), so a Deck game
+  can leave Proton without losing anything. A Deck game started outside
+  Steam warns that Steam's desktop layout turns the pad into keys (off in
+  harness runs).
+- The `new` template's `config.default.toml` lists the toolkit's
+  `audio.volume` (0 to 100, 100 = stock) and `present.vsync`
+  (`stock`, `on`, `off`). `present.vsync` is an enhance key: a golden run
+  with vsync forced on or off is refused.
 - The `linux` build and package target: a native Linux exe (dxvk-native,
   no Proton) cross-built with clang and lld against a Steam Runtime sniper
   sysroot, packaged with its libraries in `lib/` (RUNPATH `$ORIGIN/lib`)
