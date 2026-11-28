@@ -37,6 +37,13 @@ vertices are weighted between nodes and its polygon lists cached and
 drawn at another node, which a rigid glTF node cannot carry. It gets the
 set's marker box like a class without a model, and the node's extras
 name the model so a later skinned export can pick it up.
+
+Each node's extras also name the record for a placement delta (the
+editor plugin's edits, delta.py): its entry, the table index the stage
+reads it from (stage index plus layer, absolute because stages share
+entries), and check, the FNV-1a hash of its stride bytes, which the game
+side compares with its memory before it patches the record. A dump of
+another release or a stale export then cannot patch the wrong bytes.
 """
 
 import json
@@ -54,10 +61,23 @@ PALETTE = (0xE04040, 0x40C040, 0x4080F0, 0xF0C020, 0xC040C0, 0x40C0C0, 0xF08030,
 MAX_RECORDS = 4096
 
 
+def fnv1a32(data):
+    """FNV-1a, 32 bits: the record check the delta and the runtime share."""
+    h = 0x811C9DC5
+    for b in data:
+        h = ((h ^ b) * 0x01000193) & 0xFFFFFFFF
+    return h
+
+
+def check_of(raw):
+    return "fnv1a32:%08x" % fnv1a32(raw)
+
+
 class Placement:
-    def __init__(self, set_name, layer, index, raw, at):
+    def __init__(self, set_name, layer, index, raw, at, entry=None):
         self.set = set_name
         self.layer = layer
+        self.entry = entry
         self.index = index
         self.raw = raw
         cls = struct.unpack_from("<I", raw, at["class_at"])[0]
@@ -85,7 +105,14 @@ def _read_layer(image, s, stage_index, layer):
     if n > MAX_RECORDS:
         raise ImageError("%d records at 0x%08X, not a placement list" % (n, p))
     return [
-        Placement(s["name"], layer, i, image.read(recs + s["stride"] * i, s["stride"]), s)
+        Placement(
+            s["name"],
+            layer,
+            i,
+            image.read(recs + s["stride"] * i, s["stride"]),
+            s,
+            stage_index + layer,
+        )
         for i in range(n)
     ]
 
@@ -227,7 +254,9 @@ def add(writer, image, fmt, cfg, sets, placements):
         x = {
             "set": p.set,
             "layer": p.layer,
+            "entry": p.entry,
             "index": p.index,
+            "check": check_of(p.raw),
             "class": p.cls,
             "variant": p.variant,
             "flags": p.flags,
@@ -254,9 +283,10 @@ def add(writer, image, fmt, cfg, sets, placements):
     return rows
 
 
-def extract(image, fmt, cfg, stage, source, out_dir):
+def extract(image, fmt, cfg, stage, source, out_dir, release=""):
     """Writes <name>_placements.gltf (+ .bin, textures/) and
-    placements.json under out_dir; returns placements.json's summary."""
+    placements.json under out_dir; returns placements.json's summary.
+    release is the dump's (release_of), which a delta must name."""
     sets = cfg["placement_set"]
     layers = stage_layers(sets, stage)
     placements, errors = read(image, sets, stage["placements"], layers)
@@ -287,6 +317,7 @@ def extract(image, fmt, cfg, stage, source, out_dir):
     rep = {
         "stage": stage["name"],
         "stage_index": stage["placements"],
+        "release": release,
         "layers": layers,
         "sets": counts,
         "classes_without_model": ["%s 0x%02X" % (k, c) for k, c in missing],
@@ -299,3 +330,18 @@ def extract(image, fmt, cfg, stage, source, out_dir):
         json.dump(rep, f, indent=1, allow_nan=False)
         f.write("\n")
     return rep
+
+
+def release_of(data):
+    """The release a delta names: the certificate's region flags in hex and
+    its version, "7-1" for a region-free version 1; "" when the XBE has no
+    readable certificate."""
+    from .. import xbe
+
+    try:
+        c = xbe.cert_release(data)
+    except (xbe.XbeError, struct.error):
+        return ""
+    if c["region"] is None or c["version"] is None:
+        return ""
+    return "%x-%d" % (c["region"], c["version"])

@@ -1,7 +1,8 @@
 """xbr extract: the [extract] stages of game.toml to a Godot project.
 
   xbr extract [--stage NAME ...] [--out DIR] [--collision] [--placements]
-              [--import] [--list]
+              [--engine godot|none] [--import] [--list]
+  xbr extract delta-check DELTA [--export DIR]
   xbr extract --scan SECTION      (maintainers: candidate roots, texlists)
 
 Writes <out>/stages/<name>/<name>.gltf (+ .bin, textures/), one
@@ -19,6 +20,10 @@ and stages/<name>/collision.json.
 stages/<name>/<name>_placements.gltf (placements.py: one named node per
 record of the [[extract.placement_set]] sets, its model where one is named
 and rigid, a marker box otherwise) and stages/<name>/placements.json.
+The Godot project then gets the xbr_placements editor plugin, which saves
+what is moved, hidden or copied as a placement delta, edits/<stage>.toml
+(delta.py), and delta-check checks one against game.toml and the export.
+--engine none writes the stage files alone: no Godot project, no plugin.
 --import
 then imports the project headless with the pinned Godot and fails on any
 Godot error.
@@ -31,8 +36,10 @@ from collections import Counter
 
 from .. import host
 from ..host import CliError
-from . import collision, gltf, godot, ninja, placements, scan, textures
+from . import collision, delta, gltf, godot, ninja, placements, scan, textures
 from .image import Image, ImageError
+
+ENGINES = ("godot", "none")
 
 
 def configure(p):
@@ -60,11 +67,30 @@ def configure(p):
         action="store_true",
         help="also write each stage's placements (enemies, items, props) as named nodes",
     )
+    p.add_argument(
+        "--engine",
+        choices=ENGINES,
+        default="godot",
+        help="the project the stages go in: godot (default; with --placements, its "
+        "placement editor plugin) or none (the stage files alone)",
+    )
     p.add_argument("--list", action="store_true", help="list the stages game.toml names")
     p.add_argument(
         "--scan",
         metavar="SECTION",
         help="maintainers: candidate stage roots and texlists in an XBE section",
+    )
+    sub = p.add_subparsers(dest="action", metavar="action")
+    dc = sub.add_parser(
+        "delta-check",
+        description="check a placement delta (edits/<stage>.toml) against game.toml and "
+        "the export it was made over",
+    )
+    dc.add_argument("delta", help="the delta file")
+    dc.add_argument(
+        "--export",
+        metavar="DIR",
+        help="the export (default: the directory above the delta's edits/, else [extract] out)",
     )
 
 
@@ -82,11 +108,14 @@ def fmt_of(cfg):
     return ninja.Format(cfg["vertex_header"], cfg["angles"], cfg["packed_normals"])
 
 
-def extract_stage(image, cfg, stage, source, out_dir, with_collision=False, with_placements=False):
+def extract_stage(
+    image, cfg, stage, source, out_dir, with_collision=False, with_placements=False, release=""
+):
     """Writes one stage under out_dir; returns its gltf.Summary. With
     with_collision, a stage that names collision trees also gets them
     (extract_collision); with with_placements, a stage with a placements
-    index gets its placements (placements.extract)."""
+    index gets its placements (placements.extract, which records
+    release)."""
     reader = ninja.Reader(image, fmt_of(cfg))
     w = gltf.Writer(
         stage["name"],
@@ -110,7 +139,7 @@ def extract_stage(image, cfg, stage, source, out_dir, with_collision=False, with
     if with_collision and stage.get("collision"):
         extract_collision(image, cfg, stage, out_dir)
     if with_placements and "placements" in stage:
-        placements.extract(image, fmt_of(cfg), cfg, stage, source, out_dir)
+        placements.extract(image, fmt_of(cfg), cfg, stage, source, out_dir, release)
     return s
 
 
@@ -229,9 +258,40 @@ def _scan(G, cfg, section):
     return 0
 
 
+def delta_check(G, cfg, a):
+    """xbr extract delta-check: 0 when the delta has no error."""
+    d = delta.load(a.delta)
+    out = os.path.abspath(a.export) if a.export else delta.export_dir(a.delta, G.path(cfg["out"]))
+    export = delta.read_export(out, d.get("stage"))
+    release = (export or {}).get("release", "")
+    rep = delta.check(d, delta.game_info(G.slug, release, cfg), export)
+    for line in rep.lines():
+        host.say(line)
+    if export is not None:
+        host.say("export: %s" % os.path.join(out, "stages", d["stage"]))
+    rows = len(d.get("edit", [])) if isinstance(d.get("edit"), list) else 0
+    if rep.ok:
+        host.say("%s: %d edits, no errors" % (a.delta, rows))
+        return 0
+    raise CliError(
+        "%s: %d errors (%d of the file, %d of rows)"
+        % (
+            a.delta,
+            len(rep.file_errors) + len(rep.row_errors),
+            len(rep.file_errors),
+            len(rep.row_errors),
+        )
+    )
+
+
 def run(a):
     G = host.g()
     cfg = config(G.m)
+    if getattr(a, "action", None) == "delta-check":
+        return delta_check(G, cfg, a)
+    engine = getattr(a, "engine", "godot")
+    if a.do_import and engine != "godot":
+        raise CliError("--import needs --engine godot")
     if a.scan:
         try:
             return _scan(G, cfg, a.scan)
@@ -269,6 +329,7 @@ def run(a):
     if not os.path.isfile(G.xbe):
         raise CliError("no XBE at %s: import your dump first" % G.xbe)
     image = Image.load(G.xbe)
+    release = placements.release_of(image.data)
     try:
         source = textures.Source(G.game_files, cfg["textures"])
     except OSError as e:
@@ -278,7 +339,7 @@ def run(a):
     for st in picked:
         sdir = os.path.join(out, "stages", st["name"])
         try:
-            s = extract_stage(image, cfg, st, source, sdir, a.collision, a.placements)
+            s = extract_stage(image, cfg, st, source, sdir, a.collision, a.placements, release)
         except (ImageError, textures.TextureError) as e:
             raise CliError("%s: %s" % (st["name"], e)) from e
         _summary(sdir)
@@ -326,17 +387,19 @@ def run(a):
     written = [
         st["name"] for st in stages if os.path.isdir(os.path.join(out, "stages", st["name"]))
     ]
-    godot.write_project(
-        out,
-        "%s (extracted)" % G.name,
-        written,
-        {n for n in written if os.path.isfile(os.path.join(out, "stages", n, n + "_col.gltf"))},
-        {
-            n
-            for n in written
-            if os.path.isfile(os.path.join(out, "stages", n, n + "_placements.gltf"))
-        },
-    )
+    if engine == "godot":
+        godot.write_project(
+            out,
+            "%s (extracted)" % G.name,
+            written,
+            {n for n in written if os.path.isfile(os.path.join(out, "stages", n, n + "_col.gltf"))},
+            {
+                n
+                for n in written
+                if os.path.isfile(os.path.join(out, "stages", n, n + "_placements.gltf"))
+            },
+            delta.game_info(G.slug, release, cfg),
+        )
     write_report_txt(out, [st["name"] for st in stages])
     host.say(
         "%d stage(s), %d meshes, %d triangles: %s"

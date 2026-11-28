@@ -13,13 +13,25 @@ import math
 import os
 import stat
 import struct
+import subprocess
 import sys
+import tomllib
 
 import pytest
 
 from xboxrecomp_cli import host, manifest
 from xboxrecomp_cli.enhance import dds, ipk
-from xboxrecomp_cli.extract import cli, collision, gltf, godot, ninja, placements, scan, textures
+from xboxrecomp_cli.extract import (
+    cli,
+    collision,
+    delta,
+    gltf,
+    godot,
+    ninja,
+    placements,
+    scan,
+    textures,
+)
 from xboxrecomp_cli.extract.image import Image, ImageError
 
 BASE = 0x10000
@@ -2648,15 +2660,33 @@ def test_godot_scene_adds_the_placements_layer(monkeypatch):
         assert t.startswith("[gd_scene load_steps=%d " % (n + 1))
         assert 'path="res://stages/S/S_placements.gltf" id="%d"]' % n in t
         node = '[node name="placements" parent="." instance=ExtResource("%d")]\n' % n
-        # The collision instance stays editable, listed after every node.
-        assert t.endswith(node + ('\n[editable path="collision"]\n' if col else ""))
+        # The collision and placements instances stay editable (the
+        # placement editor moves and copies the record nodes), listed after
+        # every node.
+        assert t.endswith(
+            node
+            + ('\n[editable path="collision"]\n' if col else "")
+            + '\n[editable path="placements"]\n'
+        )
+
+
+def with_cert(image, region=7, version=1):
+    """image with a certificate the release reads: region flags and version."""
+    from xboxrecomp_cli import xbe as xbe_mod
+
+    out = bytearray(image)
+    off = 0x800  # xbe() points the certificate here
+    struct.pack_into("<I", out, off, xbe_mod.CERT_RELEASE_LEN)
+    struct.pack_into("<I", out, off + xbe_mod.CERT_REGION, region)
+    struct.pack_into("<I", out, off + xbe_mod.CERT_VERSION, version)
+    return bytes(out)
 
 
 @pytest.fixture
 def pl_game(game):
     write(
         game.xbe,
-        xbe([("MAP11", SEC, stage_section("b1")), ("DATA", DATA, data_section())]),
+        with_cert(xbe([("MAP11", SEC, stage_section("b1")), ("DATA", DATA, data_section())])),
     )
     toml = os.path.join(game.root, "game.toml")
     with open(toml, "a", encoding="utf-8") as f:
@@ -2823,3 +2853,378 @@ def test_manifest_placement_defaults_and_a_lone_index():
     bad = GAME_TOML + EXTRACT_B1.replace("[extract]\n", '[extract]\nplacement_world = "z"\n')
     with pytest.raises(manifest.ManifestError, match="extract.placement_world"):
         manifest.parse_text(bad)
+
+
+# ---- the placement editor and its deltas ------------------------------------
+
+
+def test_placements_record_their_entry_and_check(pl_game):
+    assert cli.run(Args(placements=True)) == 0
+    rep = json.load(
+        open(
+            pl_game.path("dist", "extract", "stages", "MAP11", "placements.json"), encoding="utf-8"
+        )
+    )
+    assert rep["release"] == "7-1"
+    r = rep["placements"][0]
+    # Stage 1, layer 0: entry 1 of the table, as the game indexes it.
+    assert (r["entry"], r["index"]) == (1, 0)
+    assert r["check"] == placements.check_of(bytes.fromhex(r["raw"]))
+    assert placements.check_of(b"") == "fnv1a32:811c9dc5"
+    assert placements.check_of(b"a") == "fnv1a32:e40c292c"
+
+
+def test_placements_release_is_the_certificates_region_and_version(monkeypatch):
+    from xboxrecomp_cli import xbe as xbe_mod
+
+    assert placements.release_of(b"not an xbe") == ""
+    monkeypatch.setattr(xbe_mod, "cert_release", lambda d: {"region": 7, "version": 1})
+    assert placements.release_of(b"") == "7-1"
+    monkeypatch.setattr(xbe_mod, "cert_release", lambda d: {"region": 0x80000007, "version": 2})
+    assert placements.release_of(b"") == "80000007-2"
+    monkeypatch.setattr(xbe_mod, "cert_release", lambda d: {"region": None, "version": 2})
+    assert placements.release_of(b"") == ""
+
+
+def test_extract_placements_write_the_editor_plugin(pl_game):
+    root = pl_game.path("dist", "extract")
+    assert cli.run(Args(placements=True)) == 0
+    proj = open(os.path.join(root, "project.godot"), encoding="utf-8").read()
+    assert 'enabled=PackedStringArray("res://addons/xbr_placements/plugin.cfg")' in proj
+    addon = os.path.join(root, "addons", "xbr_placements")
+    for f in godot.ADDON_FILES:
+        assert os.path.isfile(os.path.join(addon, f)), f
+    info = json.load(open(os.path.join(addon, "game.json"), encoding="utf-8"))
+    assert info["game"] == pl_game.slug and info["placement_world"] == "y"
+    assert info["sets"] == [{"name": "enemy", "stride": 0x20, "layers": [0]}]
+    assert info["stages"] == [{"name": "MAP11", "index": 1, "layers": {"enemy": [0]}}]
+    assert os.path.isfile(os.path.join(root, "edits", "README.txt"))
+    # A delta survives a re-extract; the plugin goes with --placements.
+    write(os.path.join(root, "edits", "MAP11.toml"), "# mine\n")
+    assert cli.run(Args()) == 0
+    assert not os.path.exists(addon)
+    assert (
+        "editor_plugins" not in open(os.path.join(root, "project.godot"), encoding="utf-8").read()
+    )
+    assert open(os.path.join(root, "edits", "MAP11.toml"), encoding="utf-8").read() == "# mine\n"
+
+
+def test_extract_engine_none_writes_no_project(pl_game):
+    root = pl_game.path("dist", "extract")
+    assert cli.run(Args(placements=True, engine="none")) == 0
+    assert os.path.isfile(os.path.join(root, "stages", "MAP11", "placements.json"))
+    for rel in ("project.godot", "addons", "MAP11.tscn"):
+        assert not os.path.exists(os.path.join(root, rel)), rel
+    with pytest.raises(host.CliError, match="--import needs --engine godot"):
+        cli.run(Args(engine="none", do_import=True))
+
+
+def test_manifest_placement_caps():
+    def parse(extra):
+        return manifest.parse_text(
+            GAME_TOML
+            + EXTRACT_B1
+            + "placements = 1\n"
+            + PLACEMENTS.replace("rot_at = 0x14\n", "rot_at = 0x14\n" + extra, 1)
+        )["extract"]["placement_set"][0]
+
+    assert parse("cap = 34\n")["cap"] == 34
+    assert parse('cap = 256\ncap_pool = "item"\n')["cap_pool"] == "item"
+    for extra, why in (
+        ("cap = 0\n", r"cap: must be positive"),
+        ('cap_pool = "item"\n', r"cap_pool: needs a cap"),
+        ('cap = 1\ncap_pool = "a b"\n', r"cap_pool"),
+    ):
+        with pytest.raises(manifest.ManifestError, match=why):
+            parse(extra)
+
+
+def _delta_export(pl_game, cap=None):
+    if cap is not None:
+        toml = os.path.join(pl_game.root, "game.toml")
+        t = (
+            open(toml, encoding="utf-8")
+            .read()
+            .replace("rot_at = 0x14\n", "rot_at = 0x14\ncap = %d\n" % cap, 1)
+        )
+        write(toml, t)
+        manifest.use(manifest.load(pl_game.root))
+    assert cli.run(Args(placements=True)) == 0
+    root = pl_game.path("dist", "extract")
+    rep = json.load(
+        open(os.path.join(root, "stages", "MAP11", "placements.json"), encoding="utf-8")
+    )
+    return root, rep["placements"]
+
+
+def _delta_text(rows, head=""):
+    out = [
+        'format = "xbr-placement-delta"',
+        "version = 1",
+        'game = "%s"' % manifest.current().slug,
+        'release = "7-1"',
+        'stage = "MAP11"',
+        "stage_index = 1",
+        head,
+    ]
+    for r in rows:
+        out.append("\n[[edit]]")
+        for k, v in r.items():
+            out.append("%s = %s" % (k, json.dumps(v)))
+    return "\n".join(out) + "\n"
+
+
+def test_delta_check_passes_a_good_delta(pl_game, capsys):
+    root, recs = _delta_export(pl_game)
+    a, b = recs
+    rows = [
+        {"set": "enemy", "entry": 1, "index": 0, "check": a["check"], "pos": [1.5, 2, 3]},
+        {"set": "enemy", "entry": 1, "index": 1, "check": b["check"], "remove": True},
+        {
+            "set": "enemy",
+            "entry": 1,
+            "add": "a1",
+            "from_entry": 1,
+            "from_index": 0,
+            "from_check": a["check"],
+            "pos": [0, 0, 0],
+            "rot": [0, 0.5, 0],
+        },
+    ]
+    path = os.path.join(root, "edits", "MAP11.toml")
+    write(path, _delta_text(rows, "[focus]\npos = [1.0, 2.0, 3.0]"))
+    capsys.readouterr()
+    assert cli.run(Args(action="delta-check", delta=path, export=None)) == 0
+    out = capsys.readouterr().out
+    assert "3 edits, no errors" in out
+    assert "warning" not in out
+
+
+@pytest.mark.parametrize(
+    "change, why",
+    [
+        (lambda rows, head: (rows, head.replace("version = 1", "version = 2")), "newer than"),
+        (
+            lambda rows, head: (rows, head.replace("stage_index = 1", "stage_index = 2")),
+            "MAP11 is 1",
+        ),
+        (lambda rows, head: (rows, head.replace('format = "', 'format = "x')), "format:"),
+        (
+            lambda rows, head: ([dict(rows[0], check="fnv1a32:00000000")], head),
+            "the export's record is",
+        ),
+        # Only the 8 hex digits the runtime's parse_check takes.
+        *[
+            (
+                lambda rows, head, bad=bad: ([dict(rows[0], check="fnv1a32:" + bad)], head),
+                "check: fnv1a32:<8 hex digits>",
+            )
+            for bad in ("+1234567", " 1234567", "0x123456", "1234_567", "1234567", "123456789")
+        ],
+        (lambda rows, head: ([dict(rows[0], index=9)], head), "no such record"),
+        (lambda rows, head: ([dict(rows[0], entry=2)], head), "MAP11 does not load enemy"),
+        (lambda rows, head: ([dict(rows[0], set="item")], head), "not a placement set"),
+        (lambda rows, head: ([rows[0], rows[0]], head), "edited twice"),
+        (lambda rows, head: ([dict(rows[0], pos=[1, 2])], head), "pos: three finite numbers"),
+        # Finite as a double, inf as the game's f32.
+        (lambda rows, head: ([dict(rows[0], pos=[1e39, 0, 0])], head), "pos: three finite"),
+        (lambda rows, head: ([dict(rows[0], rot=[0, -1e39, 0])], head), "rot: three finite"),
+        (
+            lambda rows, head: (rows, head + "[focus]\npos = [0.0, 1e39, 0.0]\n"),
+            "focus.pos: three finite",
+        ),
+        (
+            lambda rows, head: (rows, head.replace('release = "7-1"', 'release = "7-2"')),
+            "release: '7-2'",
+        ),
+        # A hand-edited file of the wrong shapes gives errors, not a traceback.
+        (lambda rows, head: (rows, head.replace('stage = "MAP11"\n', "")), "stage: None"),
+        (lambda rows, head: (rows, head.replace('stage = "MAP11"', "stage = [1]")), "stage: [1]"),
+        (lambda rows, head: ([dict(rows[0], set=["enemy"])], head), "not a placement set"),
+        (lambda rows, head: ([dict(rows[0], index=[0])], head), "index: an integer"),
+        (lambda rows, head: ([dict(rows[0], entry=[1])], head), "entry: an integer"),
+        (
+            lambda rows, head: (
+                [{**rows[0], "remove": True, "add": "a1"}],
+                head,
+            ),
+            "both add and remove",
+        ),
+    ],
+)
+def test_delta_check_refuses(pl_game, change, why):
+    root, recs = _delta_export(pl_game)
+    rows = [{"set": "enemy", "entry": 1, "index": 0, "check": recs[0]["check"], "pos": [1, 2, 3]}]
+    head = _delta_text([])
+    rows, head = change(rows, head)
+    path = os.path.join(root, "edits", "MAP11.toml")
+    write(path, head + _delta_text(rows).split("\n\n", 1)[1] if rows else head)
+    with pytest.raises(host.CliError, match="errors"):
+        cli.run(Args(action="delta-check", delta=path, export=None))
+    d = delta.load(path)
+    rep = delta.check(
+        d,
+        delta.game_info(pl_game.slug, "", cli.config(pl_game.m)),
+        delta.read_export(root, "MAP11"),
+    )
+    assert any(why in e for e in rep.file_errors + rep.row_errors), rep.lines()
+
+
+def test_delta_check_holds_adds_to_the_cap(pl_game):
+    root, recs = _delta_export(pl_game, cap=2)
+    a = recs[0]
+    add = {
+        "set": "enemy",
+        "entry": 1,
+        "add": "a1",
+        "from_entry": 1,
+        "from_index": 0,
+        "from_check": a["check"],
+        "pos": [0, 0, 0],
+        "rot": [0, 0, 0],
+    }
+    info = delta.game_info(pl_game.slug, "", cli.config(manifest.current().m))
+    export = delta.read_export(root, "MAP11")
+    d = tomllib.loads(_delta_text([add]))
+    rep = delta.check(d, info, export)
+    assert not rep.ok and "past the cap of 2" in rep.row_errors[0]
+    # A remove makes room for it.
+    rm = {"set": "enemy", "entry": 1, "index": 1, "check": recs[1]["check"], "remove": True}
+    assert delta.check(tomllib.loads(_delta_text([rm, add])), info, export).ok
+    # The same id twice is refused.
+    rep = delta.check(tomllib.loads(_delta_text([rm, add, add])), info, export)
+    assert any("id 'a1' twice" in e for e in rep.row_errors)
+
+
+def test_delta_check_whole_file_and_warnings(pl_game):
+    root, recs = _delta_export(pl_game)
+    info = delta.game_info(pl_game.slug, "7-1", cli.config(pl_game.m))
+    export = dict(delta.read_export(root, "MAP11"), release="7-1")
+    row = {"set": "enemy", "entry": 1, "index": 0, "check": recs[0]["check"], "rot": [0, 1, 0]}
+    d = tomllib.loads(_delta_text([dict(row, hint="x")], "colour = 1"))
+    d["release"] = ""
+    rep = delta.check(d, info, export)
+    assert rep.file_errors == ["release: '', the export is '7-1'"]
+    # An export with no release (no readable certificate) is refused as
+    # the mod refuses it, not passed with a warning.
+    rep = delta.check(d, dict(info, release=""), dict(export, release=""))
+    assert rep.file_errors == ["release: the export recorded none (no readable certificate)"]
+    d["release"] = "7-1"
+    rep = delta.check(d, info, export)
+    assert rep.ok
+    assert "unknown key 'colour'" in rep.warnings
+    assert any("unknown key 'hint' for a move" in w for w in rep.warnings)
+    # Another game refuses the file.
+    d["game"] = "other"
+    assert not delta.check(d, info, export).ok
+    # An entry another stage loads too is a warning.
+    info["stages"].append({"name": "MAP12", "index": 1, "layers": {"enemy": [0]}})
+    d["game"] = pl_game.slug
+    rep = delta.check(d, info, export)
+    assert rep.ok and any("also loaded by MAP12" in w for w in rep.warnings)
+    # No export: the rows go unchecked, with a warning.
+    rep = delta.check(d, info, None)
+    assert rep.ok and any("no export at hand" in w for w in rep.warnings)
+
+
+def test_delta_check_finds_the_export_above_edits(tmp_path):
+    out = tmp_path / "x"
+    (out / "stages").mkdir(parents=True)
+    (out / "edits").mkdir()
+    assert delta.export_dir(str(out / "edits" / "S.toml"), "/d") == str(out)
+    assert delta.export_dir(str(tmp_path / "S.toml"), "/d") == "/d"
+
+
+GODOT = os.environ.get(
+    "XBR_TEST_GODOT",
+    os.path.join(
+        os.path.dirname(__file__),
+        *[".."] * 4,
+        "toolchains",
+        "godot-4.7.2",
+        "Godot.app",
+        "Contents",
+        "MacOS",
+        "Godot",
+    ),
+)
+
+
+@pytest.mark.skipif(not os.path.isfile(GODOT), reason="no Godot (XBR_TEST_GODOT)")
+def test_godot_plugin_saves_a_delta_the_check_passes(pl_game, tmp_path):
+    """The addon's delta.gd, run by Godot on the synthetic export: a move,
+    a remove and an add saved, read back into a fresh scene, and passed by
+    delta-check."""
+    root, recs = _delta_export(pl_game)
+    rc = subprocess.run(
+        [GODOT, "--headless", "--path", root, "--import"],
+        capture_output=True,
+        text=True,
+        timeout=300,
+    )
+    assert rc.returncode == 0, rc.stderr[-2000:]
+    script = tmp_path / "drive.gd"
+    script.write_text(GODOT_DRIVE, encoding="utf-8")
+    r = subprocess.run(
+        [GODOT, "--headless", "--path", root, "--script", str(script), "--", "MAP11"],
+        capture_output=True,
+        text=True,
+        timeout=300,
+    )
+    assert "DRIVE OK" in r.stdout, r.stdout[-3000:] + r.stderr[-3000:]
+    d = delta.load(os.path.join(root, "edits", "MAP11.toml"))
+    kinds = sorted(
+        "add" if "add" in e else "remove" if "remove" in e else "move" for e in d["edit"]
+    )
+    assert kinds == ["add", "move", "remove"]
+    assert (
+        cli.run(
+            Args(action="delta-check", delta=os.path.join(root, "edits", "MAP11.toml"), export=None)
+        )
+        == 0
+    )
+
+
+GODOT_DRIVE = r"""
+extends SceneTree
+const Delta := preload("res://addons/xbr_placements/delta.gd")
+
+func _init() -> void:
+	var stage: String = OS.get_cmdline_user_args()[0]
+	var game := Delta.load_game("res://addons/xbr_placements/game.json")
+	var orig := Delta.originals(stage)
+	var root: Node = load("res://%s.tscn" % stage).instantiate()
+	get_root().add_child(root)
+	var sc := Delta.scan(root, game, orig)
+	var keys: Array = sc["records"].keys()
+	keys.sort()
+	var a: Node3D = sc["records"][keys[0]]
+	var b: Node3D = sc["records"][keys[1]]
+	var a_xf := a.transform
+	a.transform = Transform3D(a.transform.basis.rotated(Vector3.UP, 0.25), a.transform.origin + Vector3(1, 0, 0))
+	Delta.mark_removed(b, true)
+	var c := Delta.add_copy(root, a, "a1")
+	c.transform.origin += Vector3(0, 2, 0)
+	var d := Delta.collect(root, game, stage, orig)
+	var err := Delta.write_file(Delta.edits_path(stage), d)
+	if err != "":
+		print("DRIVE FAIL ", err)
+		quit(1)
+		return
+	var moved := a.transform
+	root.queue_free()
+	var again: Node = load("res://%s.tscn" % stage).instantiate()
+	get_root().add_child(again)
+	var r := Delta.read_file(Delta.edits_path(stage))
+	var problems := Delta.apply(again, game, stage, orig, r["data"])
+	var sc2 := Delta.scan(again, game, orig)
+	var a2: Node3D = sc2["records"][keys[0]]
+	var ok: bool = problems.is_empty() and sc2["adds"].size() == 1
+	ok = ok and a2.transform.origin.is_equal_approx(moved.origin)
+	ok = ok and not sc2["records"][keys[1]].visible
+	ok = ok and not a_xf.origin.is_equal_approx(moved.origin)
+	var d2 := Delta.collect(again, game, stage, orig)
+	ok = ok and d2["edit"].size() == 3
+	print("DRIVE OK" if ok else "DRIVE FAIL %s %s" % [problems, d2])
+	quit(0 if ok else 1)
+"""

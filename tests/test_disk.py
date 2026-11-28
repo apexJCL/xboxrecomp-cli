@@ -63,6 +63,7 @@ def test_take_flag():
         (["package", "windows", "--plan", "--json"], None),
         (["extract"], disk.HEAVY),
         (["extract", "--list"], None),
+        (["extract", "delta-check", "edits/M21.toml"], None),
         (["golden", "run", "SCEN"], disk.HEAVY),
         (["golden", "play", "SCEN"], disk.HEAVY),
         (["golden", "check"], None),

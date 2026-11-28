@@ -597,7 +597,10 @@ GODOT_HINT_WORDS = frozenset(
 # one record shape the CLI reads: byte 0 the class, byte 1 the variant,
 # byte 3 flags. pos_at and rot_at have no default: they are the game's.
 # size and colour: the marker box drawn where a class has no model (half
-# its edge; 0xRRGGBB, default by set order).
+# its edge; 0xRRGGBB, default by set order). cap: the most records of the
+# set one stage may hold after a placement delta's adds (the game's
+# object list or pool); sets naming one cap_pool share the smallest cap
+# of the pool. Only the editor plugin and extract delta-check read them.
 EXTRACT_PLACEMENT_SET = {
     "name": (STR, REQUIRED),
     "table": (INT, REQUIRED),
@@ -608,6 +611,8 @@ EXTRACT_PLACEMENT_SET = {
     "rot_at": (INT, REQUIRED),
     "size": (FLOAT, 4.0),
     "colour": (INT, None),
+    "cap": (INT, None),
+    "cap_pool": (STR, None),
 }
 # [[extract.placement_model]]: the model a set's class (the class dword's
 # low byte) is drawn with. Either a variant table (table, one stride-byte
@@ -1071,6 +1076,13 @@ def _check_placements(x):
             errors.append("%s.size: must be positive" % name)
         if "colour" in e and not 0 <= e["colour"] <= 0xFFFFFF:
             errors.append("%s.colour: a 0xRRGGBB colour" % name)
+        if "cap" in e and e["cap"] <= 0:
+            errors.append("%s.cap: must be positive" % name)
+        if "cap_pool" in e:
+            if "cap" not in e:
+                errors.append("%s.cap_pool: needs a cap on the same set" % name)
+            elif not STAGE_NAME.match(e["cap_pool"]):
+                errors.append("%s.cap_pool: letters, digits, '_' and '-' only" % name)
     seen = set()
     for i, e in enumerate(x["placement_model"]):
         name = "extract.placement_model[%d]" % i

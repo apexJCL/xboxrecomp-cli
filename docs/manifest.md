@@ -565,6 +565,8 @@ Each `[[extract.placement_set]]` is one set of what a stage spawns at load (enem
 | `rot_at` | required | The rotation's offset: three floats in radians, X applied first, folded into one turn. |
 | `size` | `4.0` | Half the edge of the marker box drawn where a record has no model drawn. |
 | `colour` | by set order | The marker box's colour, `0xRRGGBB`. |
+| `cap` | none | The most records of the set one stage may hold once a placement delta's adds and removes are counted (the game's object list or pool). The editor plugin shows it and `extract delta-check` refuses a delta past it; none, no limit is checked. |
+| `cap_pool` | none | A name sets share when one pool holds them all (items and collectibles spawned into one item pool): their records count together against the smallest `cap` of the pool. Needs `cap`. |
 
 Each `[[extract.placement_model]]` names the model one class of a set is drawn with: either a variant table (`table`, `stride` and the two offsets) or a fixed `object` and `texlist`. A weighted (skinned) model, one with `*_NF` vertex chunks or cached polygon lists, is not drawn: the record gets its set's marker and `skinned` in its extras.
 

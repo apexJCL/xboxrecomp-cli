@@ -9,6 +9,7 @@ instead, which must report the pinned version. Nothing here exports a
 .pck or runs the project: an export would package game data.
 """
 
+import json
 import os
 import re
 import shutil
@@ -114,6 +115,13 @@ driver/driver="Dummy"
 
 [rendering]
 renderer/rendering_method="forward_plus"
+"""
+
+# With a placements layer: the editor plugin that saves placement deltas.
+PROJECT_PLUGINS = """
+[editor_plugins]
+
+enabled=PackedStringArray("res://addons/{addon}/plugin.cfg")
 """
 
 # The viewer every stage scene runs: frames the stage's bounds with a
@@ -387,12 +395,15 @@ script = ExtResource("5")
 """
 
 # The placements layer (xbr extract --placements): the stage's placements
-# glTF as one more instance, plain nodes and meshes, no script.
+# glTF as one more instance, plain nodes and meshes, no script. It is
+# editable, so the editor can move a placement node, hide it and duplicate
+# it, which the xbr_placements plugin saves as a placement delta.
 PLACEMENTS_RESOURCE = (
     '[ext_resource type="PackedScene" path="res://stages/{name}/{name}_placements.gltf"'
     ' id="{id}"]\n'
 )
 PLACEMENTS_NODE = '\n[node name="placements" parent="." instance=ExtResource("{id}")]\n'
+PLACEMENTS_EDITABLE = '\n[editable path="placements"]\n'
 
 
 def scene(name, collision=False, placements=False):
@@ -410,22 +421,47 @@ def scene(name, collision=False, placements=False):
     head += PLACEMENTS_RESOURCE.format(name=name, id=n)
     text = head + "\n[node " + body + PLACEMENTS_NODE.format(id=n)
     # Godot lists [editable] after every node.
-    return text if editable is None else text + "\n[editable " + editable
+    if editable is not None:
+        text += "\n[editable " + editable
+    return text + PLACEMENTS_EDITABLE
 
 
 GITIGNORE = "# Game data made by xbr extract: never commit it.\n*\n"
 
+# The placement editor (godot_addon/xbr_placements/): game-agnostic
+# GDScript copied as it is, plus the game.json that names the game.
+ADDON = "xbr_placements"
+ADDON_SRC = os.path.join(os.path.dirname(os.path.abspath(__file__)), "godot_addon", ADDON)
+ADDON_FILES = ("plugin.cfg", "plugin.gd", "delta.gd", "toml_lite.gd")
+# Where the plugin saves the deltas, edits/<stage>.toml: the owner's work,
+# which no extract run removes.
+EDITS = "edits"
+EDITS_README = """\
+Placement deltas (xbr-placement-delta v1), one per stage: what the
+xbr_placements editor plugin saves when a stage scene is saved. They hold
+coordinates and record hashes, no game bytes, and are never removed by
+`extract`. Check one with `<game> extract delta-check edits/<stage>.toml`.
+"""
 
-def write_project(out, title, stages, collision=(), placements=()):
+
+def write_project(out, title, stages, collision=(), placements=(), game=None):
     """project.godot, view.gd, stage.gd and one <stage>.tscn per stage;
     the glTF files are under stages/<name>/. A stage named in collision
     also instances its stages/<name>/<name>_col.gltf (and the project
     gets collision.gd); one named in placements its
-    stages/<name>/<name>_placements.gltf."""
+    stages/<name>/<name>_placements.gltf, and then the project gets the
+    placement editor (addons/xbr_placements/, with game, delta.game_info's
+    dict, as its game.json) and an edits/ directory. edits/ is never
+    removed, nor is a file this does not write."""
     os.makedirs(out, exist_ok=True)
     main = (stages[0] + ".tscn") if stages else ""
+    project = PROJECT.format(title=title.replace('"', "'"), main=main)
+    if placements:
+        if game is None:
+            raise ValueError("a placements layer needs the game's info for the editor")
+        project += PROJECT_PLUGINS.format(addon=ADDON)
     files = {
-        "project.godot": PROJECT.format(title=title.replace('"', "'"), main=main),
+        "project.godot": project,
         "view.gd": VIEW_GD,
         "stage.gd": STAGE_GD,
         ".gitignore": GITIGNORE,
@@ -440,6 +476,19 @@ def write_project(out, title, stages, collision=(), placements=()):
             os.remove(stale)
     for name in stages:
         files[name + ".tscn"] = scene(name, name in collision, name in placements)
+    addon = os.path.join(out, "addons", ADDON)
+    if placements:
+        os.makedirs(addon, exist_ok=True)
+        for rel in ADDON_FILES:
+            with open(os.path.join(ADDON_SRC, rel), encoding="utf-8") as f:
+                files["addons/%s/%s" % (ADDON, rel)] = f.read()
+        files["addons/%s/game.json" % ADDON] = json.dumps(game, indent=1) + "\n"
+        os.makedirs(os.path.join(out, EDITS), exist_ok=True)
+        files[EDITS + "/README.txt"] = EDITS_README
+    else:
+        # Like collision.gd: no plugin left enabled from an earlier run
+        # (project.godot no longer names it). edits/ stays.
+        shutil.rmtree(addon, ignore_errors=True)
     for rel, text in files.items():
         with open(os.path.join(out, rel), "w", encoding="utf-8", newline="\n") as f:
             f.write(text)

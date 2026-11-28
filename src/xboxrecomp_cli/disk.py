@@ -76,7 +76,9 @@ def tier(argv):
         return None
     if cmd in ("build", "all", "package", "extract"):
         # Listings and dry runs write nothing.
-        if cmd == "extract" and any(a in ("--list", "--scan") for a in argv[1:]):
+        if cmd == "extract" and (
+            "delta-check" in argv[1:] or any(a in ("--list", "--scan") for a in argv[1:])
+        ):
             return None
         if cmd == "package" and "--plan" in argv[1:]:
             return None

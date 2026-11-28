@@ -592,7 +592,8 @@ stage and a viewer that frames it. Needs `[extract]` in `game.toml`.
 | `--stage NAME` | extract only this stage (repeatable) |
 | `--out OUT` | output directory (default: `[extract] out`) |
 | `--collision` | also write each stage's collision trees (static bodies + shaded debug mesh, `C` toggles it, `E` its crease lines, `F` colours faces by how far off flat or vertical, `O` makes them opaque); off by default |
-| `--placements` | also write each stage's placements (`[[extract.placement_set]]`): a named node per record, its rigid model or a marker box, plus `placements.json`; off by default |
+| `--placements` | also write each stage's placements (`[[extract.placement_set]]`): a named node per record, its rigid model or a marker box, plus `placements.json`, and the placement editor plugin (below); off by default |
+| `--engine godot\|none` | `godot` (the default) writes the Godot project around the stages; `none` writes the stage files alone, no project and no plugin |
 | `--import` | run Godot's headless import over the project and fail on any error line (log in `import.log`) |
 | `--list` | print the stages, write nothing |
 | `--scan SECTION` | list the object trees and texlists a section holds, to find a stage's `root` and `texlist` |
@@ -640,6 +641,60 @@ also gets `stages/<name>/report.json` with its trees and counts.
 `third_party/` and checked by sha256, or the binary `XBR_GODOT` names
 (its `--version` must be 4.7.2). The CLI never runs a Godot export. The
 project is made from game data and is never published.
+
+#### The placement editor
+
+With `--placements` the project gets the `xbr_placements` editor plugin
+(`addons/xbr_placements/`, enabled) and `addons/xbr_placements/game.json`,
+its view of `game.toml`: the sets with their strides, layers and caps,
+the stages with the entries each loads, and the dump's release. Open a
+stage scene, then:
+
+- move or turn a placement node with the usual gizmos;
+- **Mark removed** hides one (again shows it), **Add copy** copies one
+  next to itself, **Revert node** puts one back as the glTF has it;
+- **Set focus here** records the editor camera as the point a restart
+  lands on;
+- saving the scene, or **Save delta**, writes `edits/<stage>.toml`;
+- **Check** runs `xbr extract delta-check` on it.
+
+The dock counts each capped set (or `cap_pool`) against its cap, and the
+plugin refuses to save adds that take one past it. Opening the scene
+again puts the nodes where the delta says, so the file, not the scene,
+is the truth. `edits/` survives a new extract. Two things follow from
+that: renaming a record's node makes it an add (its move is dropped),
+and saving the scene while the plugin refuses the delta (past a cap)
+leaves the scene and the file apart; opening the scene again frees the
+copies the file does not hold.
+
+The delta (`xbr-placement-delta` version 1) names records, never holds
+their bytes. Each row gives the set, the entry (the stage's index plus
+the layer: the absolute table index, which stages may share), the
+record's index in it and `check`, the FNV-1a hash of the record's stride
+bytes as the export read them. A move has `pos` (the game's world) and
+`rot` (radians, X then Y then Z) when the turn changed; a remove has
+`remove = true`; an add (`add = "a1"`) copies `from_entry`,
+`from_index`, `from_check` and gives its `pos` and `rot`. A game's mod
+reads it, compares each check with its memory and applies what matches.
+
+### `mygame extract delta-check DELTA [--export DIR]`
+
+Checks a placement delta against `game.toml` and the export it was made
+over (default: the directory above the delta's `edits/`, else
+`[extract] out`); exits 1 on any error. It refuses the whole file for
+another format, game or release, or a newer version, and a row for a set,
+entry or record the export does not hold, a check that differs, a bad
+value, a record edited twice, an add id twice or adds that take a set
+past its cap. Unknown keys, an entry another stage also loads and a
+stock stage already past a cap are warnings.
+
+The check is meant to be the stricter side: what it passes, the game's
+mod takes. It counts caps per stage across a `cap_pool`; a mod may count
+per entry and per set (BLiNX 2's `stage_edit` does, with no item pool),
+so a shared pool's limit holds only here and in the plugin. A `pos`,
+`rot` or `focus.pos` past the f32 range is refused, and so is an export
+with no release (an XBE with no readable certificate), since the mod
+refuses a file that names none.
 
 ### `mygame clean [--bundles] [--build] [--all] [--yes]`
 
