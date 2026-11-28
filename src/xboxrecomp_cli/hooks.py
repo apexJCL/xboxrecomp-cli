@@ -1,9 +1,16 @@
 """Mod hook slots (mod-connectivity-layer D3).
 
-game.toml's [mods] hook_functions names the functions a mod may hook, by VA
-or by a [mods.signatures] row. analyze resolves them against the pinned XBE
-and the disassembly into config/hook_functions.json:
+game.toml's [mods] hook_functions names the functions a mod may hook, by VA,
+by a [mods.signatures] row or by a port name ([pipeline] names). analyze
+resolves them against the pinned XBE and the disassembly into
+config/hook_functions.json, tracked with game.toml; a list with name: entries
+resolves per release, so it goes to <out>/hooks/hook_functions.json instead,
+beside the disassembly it came from, and the tracked tree stays the same
+whatever dump analyze ran on (json_path):
 - a signature must match exactly once in its section;
+- a name is a function names.toml lists, at its address in the dump's
+  release; a release whose map leaves it unplaced gets no slot for it, as
+  its #if XBR_HAVE code is left out (docs/names.md);
 - the VA must be a function start, and the game's manual file must not
   define it by hand (one function, one owner);
 - ret_pop, the bytes the function's `ret imm16` pops past the return address
@@ -26,6 +33,7 @@ import os
 import re
 import subprocess
 
+from . import host
 from .hooks_x87 import Listing, Shape, x87_return
 from .host import CliError
 
@@ -115,6 +123,26 @@ def _live(path):
         return _strip_disabled(f.read())
 
 
+def manual_named(path, name):
+    """True when the manual file defines or wraps port name `name` through
+    the names header (XBR_FN(name) or XBR_GEN(name)), which the sub_X scans
+    above cannot see."""
+    return re.search(r"\bXBR_(?:FN|GEN)\(\s*%s\s*\)" % re.escape(name), _live(path)) is not None
+
+
+def name_vas(G):
+    """The port's function names for this dump's release: ({every function
+    name}, {placed name: va}). Only for name: entries."""
+    from . import names
+
+    sel = names.select(G)
+    if sel is None:
+        raise CliError("name: entries need [pipeline] names (docs/names.md)")
+    funcs = {p.name for p in sel.names.values() if p.kind == "function"}
+    placed = {p.name: p.addr for p in names.placed(sel) if p.kind == "function"}
+    return funcs, placed
+
+
 def manual_defined(path):
     """VAs the manual file defines by hand (overrides and _gen wrappers)."""
     return {int(m.group(1), 16) for m in _SUB_DEF_RE.finditer(_live(path))}
@@ -127,6 +155,28 @@ def manual_wrapped(path):
 
 def entries(m):
     return list(m["mods"]["hook_functions"])
+
+
+def uses_names(m):
+    return any(e.startswith("name:") for e in m.get("mods", {}).get("hook_functions", ()))
+
+
+def json_path(G):
+    """Where analyze writes the slots and recomp reads them. A name: entry
+    resolves to another VA, or to none, in each release: written in the
+    tracked config/ file, a PAL analyze would leave the clone modified,
+    which the wizard's Ensure and bench integrate refuse. So such a list
+    lives in the analysis dir, which is the dump's anyway."""
+    if uses_names(G.m):
+        return os.path.join(G.out, "hooks", "hook_functions.json")
+    return G.hook_functions
+
+
+def release_id(G):
+    """The release the dump's names resolve through (names.select)."""
+    from . import names
+
+    return names.select(G).id
 
 
 def mods_key(m):
@@ -148,11 +198,12 @@ def mods_digest(m):
     return hashlib.sha256(json.dumps(mods_key(m), sort_keys=True).encode()).hexdigest()
 
 
-def resolve(G, xbe_data=None):
+def resolve(G, xbe_data=None, unplaced=None):
     """[{entry, va, name, signature, ret_pop, x87, x87_from}] for the
     manifest's hook_functions, in its order (the slot index); CliError on
     any entry that cannot be a slot. x87_from is "walk", or "override" when
-    [mods] st0 / no_st0 names the entry."""
+    [mods] st0 / no_st0 names the entry. The name: entries this release
+    leaves unplaced get no slot, and go on the list unplaced when given."""
     from . import xbe as xbe_mod
 
     mods = G.m["mods"]
@@ -163,10 +214,34 @@ def resolve(G, xbe_data=None):
     override = {e: True for e in mods["st0"]}
     override.update({e: False for e in mods["no_st0"]})
     data = secs = None
+    named = None
     out, errors, seen = [], [], {}
     for e in entries(G.m):
         sig = ""
-        if e.startswith("sig:"):
+        if e.startswith("name:"):
+            if named is None:
+                named = name_vas(G)
+            funcs, placed = named
+            n = e[5:]
+            if n not in funcs:
+                errors.append("%s: not a function in %s" % (e, G.rel(G.names)))
+                continue
+            if manual_named(G.recomp_manual, n):
+                errors.append(
+                    "%s: %s defines or wraps it (XBR_FN or XBR_GEN), and a function has "
+                    "one owner: drop it from hook_functions or from that file"
+                    % (e, G.rel(G.recomp_manual))
+                )
+                continue
+            if n not in placed:
+                # Unplaced in this release: its mod code is left out with
+                # it (#if XBR_HAVE), so there is nothing to hook.
+                host.say("hooks: %s is not placed in this release: no slot" % e)
+                if unplaced is not None:
+                    unplaced.append(e)
+                continue
+            va = placed[n]
+        elif e.startswith("sig:"):
             sig = e[4:]
             row = mods["signatures"].get(sig)
             if row is None:
@@ -184,7 +259,7 @@ def resolve(G, xbe_data=None):
                 continue
         else:
             va = int(e, 16)
-        what = "%s (0x%08X)" % (e, va) if sig else e
+        what = "%s (0x%08X)" % (e, va) if sig or e.startswith("name:") else e
         if va in seen:
             errors.append("%s: the same function as %s" % (what, seen[va]))
             continue
@@ -253,13 +328,19 @@ def resolve(G, xbe_data=None):
     return out
 
 
-def write_json(path, slots, m):
-    """Write config/hook_functions.json, or leave it alone when it already
-    says the same (line endings aside). The file is tracked: on a Windows
-    checkout (core.autocrlf=true) it sits there with CRLF, and rewriting it
-    with LF makes git call the clone modified, which the wizard's Retry
-    then refuses as local changes."""
+def write_json(path, slots, m, unplaced=(), release=None):
+    """Write the slots (json_path), or leave the file alone when it already
+    says the same (line endings aside). config/hook_functions.json is
+    tracked: on a Windows checkout (core.autocrlf=true) it sits there with
+    CRLF, and rewriting it with LF makes git call the clone modified, which
+    the wizard's Retry then refuses as local changes. A list with name:
+    entries also records the release it resolved for and the entries that
+    release leaves unplaced, so load_json can tell a skip from a stale
+    file."""
     doc = {"version": JSON_VERSION, "mods": mods_key(m), "functions": slots}
+    if uses_names(m):
+        doc["release"] = release
+        doc["unplaced"] = list(unplaced)
     text = json.dumps(doc, indent=1) + "\n"
     try:
         with open(path, "rb") as f:
@@ -291,8 +372,8 @@ def untracked(root, path):
 def load_json(G):
     """The slots analyze wrote, checked against the manifest's [mods]:
     CliError when analyze has not run since the list, a signature it uses
-    or an override changed."""
-    path = G.hook_functions
+    or an override changed, or, with name: entries, for another release."""
+    path = json_path(G)
     try:
         with open(path, encoding="utf-8") as f:
             doc = json.load(f)
@@ -303,8 +384,28 @@ def load_json(G):
             "%s: format %r, not %d; run analyze" % (G.rel(path), doc.get("version"), JSON_VERSION)
         )
     slots = doc.get("functions") or []
-    if doc.get("mods") != mods_key(G.m) or [s.get("entry") for s in slots] != entries(G.m):
+    want = entries(G.m)
+    if uses_names(G.m):
+        unplaced = doc.get("unplaced")
+        if not isinstance(unplaced, list) or not set(unplaced) <= {
+            e for e in want if e.startswith("name:")
+        }:
+            unplaced = None
+        else:
+            want = [e for e in want if e not in unplaced]
+    if (
+        doc.get("mods") != mods_key(G.m)
+        or (uses_names(G.m) and unplaced is None)
+        or [s.get("entry") for s in slots] != want
+    ):
         raise CliError("%s does not match game.toml's [mods]: run analyze" % G.rel(path))
+    if uses_names(G.m):
+        rel = release_id(G)
+        if doc.get("release") != rel:
+            raise CliError(
+                "%s is for release %s, and the dump is %s: run analyze"
+                % (G.rel(path), doc.get("release"), rel)
+            )
     return slots
 
 
@@ -342,13 +443,13 @@ def write_scan(G, slots):
         f.write(scan_text(text, slots))
 
 
-def slots_c(slots):
+def slots_c(slots, source="config/hook_functions.json"):
     """gen/recomp_hook_slots.c: each listed sub_X as a slot around its
     generated body (sub_X_gen), per the runtime's recomp_hook.h: the slot
     table registers itself before main, and the dispatch costs one load and
     a predicted branch while no mod hooks the function."""
     out = [
-        "/* Generated by xbr recomp from config/hook_functions.json: the mod hook",
+        "/* Generated by xbr recomp from %s: the mod hook" % source,
         " * slots ([mods] hook_functions; mod-connectivity-layer D3). Do not edit. */",
         "",
         '#include "%s"' % RUNTIME_HEADER,

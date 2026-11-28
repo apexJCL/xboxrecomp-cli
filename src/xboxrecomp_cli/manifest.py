@@ -1811,9 +1811,11 @@ def globs_meet(a, b):
     return r[0][0]
 
 
-# A hook_functions entry: a VA, or a [mods.signatures] row by name.
+# A hook_functions entry: a VA, a [mods.signatures] row by name, or a port
+# name ([pipeline] names), placed per release.
 HOOK_VA = re.compile(r"^0x[0-9A-Fa-f]{1,8}$")
 HOOK_SIG = re.compile(r"^sig:([A-Za-z0-9_.-]+)$")
+HOOK_NAME = re.compile(r"^name:([A-Za-z_][A-Za-z0-9_]*)$")
 SIG_KEYS = ("pattern", "section")
 
 
@@ -1830,8 +1832,14 @@ def _check_mods(m):
             key = e
             if e[4:] not in mods["signatures"]:
                 errors.append("mods.hook_functions: %r has no [mods.signatures.%s]" % (e, e[4:]))
+        elif HOOK_NAME.match(e):
+            key = e
+            if not m["pipeline"]["names"]:
+                errors.append("mods.hook_functions: %r needs [pipeline] names" % e)
         else:
-            errors.append("mods.hook_functions: %r is neither a VA (0x...) nor sig:<name>" % e)
+            errors.append(
+                "mods.hook_functions: %r is neither a VA (0x...), sig:<name> nor name:<name>" % e
+            )
             continue
         if key in seen:
             errors.append("mods.hook_functions: %r is listed twice" % e)

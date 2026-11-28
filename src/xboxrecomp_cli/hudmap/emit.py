@@ -30,14 +30,14 @@ from . import table as T
 
 
 class Hooked:
-    """[mods] hook_functions, by entry and by VA. A sig: entry has a VA
-    once analyze has resolved it (config/hook_functions.json)."""
+    """[mods] hook_functions, by entry and by VA. A sig: or name: entry has
+    a VA once analyze has resolved it (config/hook_functions.json)."""
 
     def __init__(self, entries, slots=None):
         self.entries = list(entries)
         self.vas = {}
         for e in self.entries:
-            if not e.startswith("sig:"):
+            if not e.startswith(("sig:", "name:")):
                 try:
                     self.vas[int(e, 16)] = e
                 except ValueError:
@@ -52,11 +52,11 @@ class Hooked:
     def of(cls, G):
         entries = hooks.entries(G.m)
         slots = None
-        if any(e.startswith("sig:") for e in entries):
+        if any(e.startswith(("sig:", "name:")) for e in entries):
             try:
                 slots = hooks.load_json(G)
             except CliError as e:
-                print("hud-map: %s; sig: entries stay unresolved" % e, file=sys.stderr)
+                print("hud-map: %s; sig: and name: entries stay unresolved" % e, file=sys.stderr)
         return cls(entries, slots)
 
     def has(self, entry):

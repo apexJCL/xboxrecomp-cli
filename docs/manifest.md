@@ -129,7 +129,7 @@ same code as a game without this table.
 
 | Key | Default | Meaning |
 |---|---|---|
-| `hook_functions` | `[]` | Each entry is a function's VA (`"0x0003B180"`) or `"sig:<name>"`, a row of `[mods.signatures]`. The order is the slot order. |
+| `hook_functions` | `[]` | Each entry is a function's VA (`"0x0003B180"`), `"sig:<name>"`, a row of `[mods.signatures]`, or `"name:<name>"`, a function in `[pipeline] names` at its address in the dump's release. The order is the slot order. |
 | `st0`, `no_st0` | `[]` | `hook_functions` entries that return a float in st0, or do not. Use them for the entries whose float return `analyze` cannot work out. An entry named here is not checked. |
 
 ### [mods.signatures]
@@ -144,6 +144,9 @@ One table per signature, named by the `sig:<name>` entries that use it.
 `analyze` resolves the list into `config/hook_functions.json` (the `hooks`
 stage, which runs only when the list is not empty) and fails when an entry:
 - is a signature that matches no place, or more than one, in its section;
+- is a name that `names.toml` does not list as a function, or that the
+  `exclude_manual` file defines or wraps as `XBR_FN(name)` or
+  `XBR_GEN(name)`;
 - is not a function start in the disassembly (seed it first), or starts
   inside another function, which could run it without calling it;
 - names a function the `exclude_manual` file defines or wraps by hand: one
@@ -159,8 +162,18 @@ stage, which runs only when the list is not empty) and fails when an entry:
 
 The file records each slot's VA, `ret_pop` (the `n` of its `ret n`),
 whether it returns a float in st0 and whether that came from an override.
-Commit it with `game.toml`, like the seed files: `recomp` reads it, and
-`analyze` warns when git does not track it. `recomp` then emits each listed
+A `name:` entry that the dump's release map leaves unplaced gets no slot,
+with one line: the mod code under its `#if XBR_HAVE(name)` is left out of
+that release too. Use `name:` for a game with more than one release, where
+neither a VA nor one signature fits them all.
+Without `name:` entries, commit the file with `game.toml`, like the seed
+files: `recomp` reads it, and `analyze` warns when git does not track it.
+With them, the slots differ by release, so `analyze` writes them to
+`<out>/hooks/hook_functions.json` beside the disassembly, never to
+`config/`: an analyze of another release leaves the clone unmodified. That
+file also records the release and the entries it leaves unplaced, and
+`recomp` refuses it for another release's dump. `analyze` warns when an
+old `config/hook_functions.json` is still there. `recomp` then emits each listed
 body as `sub_X_gen` and writes `gen/recomp_hook_slots.c`, where `sub_X` is
 the slot (`RECOMP_HOOK_CALL` from the toolkit's `src/kernel/recomp_hook.h`;
 `recomp` fails on a toolkit without it). Both the file and the `[mods]`

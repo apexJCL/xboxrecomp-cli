@@ -47,6 +47,8 @@ def test_manifest_mods_default_and_full():
     "text, error",
     [
         ('hook_functions = ["3B180"]', "neither a VA"),
+        ('hook_functions = ["name:9x"]', "neither a VA"),
+        ('hook_functions = ["name:draw"]', "'name:draw' needs [pipeline] names"),
         ('hook_functions = ["0x10", "0x0010"]', "'0x0010' is listed twice"),
         ('hook_functions = ["sig:x"]', "has no [mods.signatures.x]"),
         ('hook_functions = ["0x10"]\nst0 = ["0x20"]', "mods.st0: '0x20' is not in hook_functions"),
@@ -388,7 +390,9 @@ def test_recursion_is_unsure_and_order_free(d):
     assert first["a"].unsure and first["b"].unsure
 
 
-def hooked(d, entries, manual="", signatures=None, xbe_data=None, st0=(), no_st0=(), more=()):
+def hooked(
+    d, entries, manual="", signatures=None, xbe_data=None, st0=(), no_st0=(), more=(), names_path=""
+):
     vas = listing(os.path.join(d, "out"), FUNCS, CALLERS)
     if more:
         p = os.path.join(d, "out", "disasm", "functions.json")
@@ -408,6 +412,7 @@ def hooked(d, entries, manual="", signatures=None, xbe_data=None, st0=(), no_st0
         out = os.path.join(d, "out")
         recomp_manual = os.path.join(d, "manual.c")
         xbe = os.path.join(d, "default.xbe")
+        names = os.path.join(d, names_path) if names_path else ""
 
         @staticmethod
         def rel(p):
@@ -470,6 +475,121 @@ def test_resolve_signature_entry(d):
             hooked(d, ["0x00011020", "sig:flt"], signatures=sig, xbe_data=data)
     finally:
         xbe.sections = orig
+
+
+def test_manifest_mods_name_entry():
+    m = manifest.parse_text(
+        MINIMAL.replace("[pipeline]\n", '[pipeline]\nnames = "config/names.toml"\n')
+        + '[mods]\nhook_functions = ["name:hud_draw", "0x10"]\nno_st0 = ["name:hud_draw"]\n'
+    )["mods"]
+    assert m["hook_functions"] == ["name:hud_draw", "0x10"]
+
+
+def test_resolve_name_entry(d, monkeypatch, capsys):
+    # The names this release places: flt here, cdecl unplaced (a release
+    # whose map could not place it), "nope" not a function at all.
+    monkeypatch.setattr(
+        hooks, "name_vas", lambda G: ({"flt", "cdecl", "gone"}, {"flt": 0x00011020})
+    )
+    _, slots = hooked(d, ["name:flt", "name:cdecl"])
+    assert slots == [slot("0x00011020", 0, True, entry="name:flt")]
+    assert "name:cdecl is not placed in this release: no slot" in capsys.readouterr().out
+    with pytest.raises(CliError) as e:
+        hooked(
+            d,
+            ["name:nope", "name:gone", "name:flt", "0x00011020"],
+            manual="#if XBR_HAVE(gone)\nvoid XBR_FN( gone )(void)\n{\n}\n#endif\n",
+            names_path="config/names.toml",
+        )
+    msg = str(e.value)
+    assert "name:nope: not a function in config/names.toml" in msg
+    assert "name:gone: manual.c defines or wraps it (XBR_FN or XBR_GEN)" in msg
+    assert "0x00011020: the same function as name:flt" in msg
+    # A wrap left in an #if 0 block is not live.
+    _, slots = hooked(d, ["name:flt"], manual="#if 0\nextern void XBR_GEN(flt)(void);\n#endif\n")
+    assert len(slots) == 1
+
+
+def name_game(d, entries=("name:flt", "name:cdecl")):
+    """A G with name: entries, laid out like hooked()'s."""
+
+    class G:
+        m = {"mods": {"hook_functions": list(entries), "signatures": {}, "st0": [], "no_st0": []}}
+        out = os.path.join(d, "out")
+        hook_functions = os.path.join(d, "config", "hook_functions.json")
+
+        @staticmethod
+        def rel(p):
+            return os.path.relpath(p, d)
+
+    return G
+
+
+def test_name_list_round_trip_with_an_unplaced_entry(d, monkeypatch):
+    # A release that leaves a name unplaced: the file records the skip, so
+    # recomp reads it back instead of asking for analyze forever.
+    G = name_game(d)
+    monkeypatch.setattr(hooks, "release_id", lambda G: "ntsc")
+    slots = [slot("0x00011020", 0, True, entry="name:flt")]
+    path = hooks.json_path(G)
+    assert path == os.path.join(d, "out", "hooks", "hook_functions.json")
+    hooks.write_json(path, slots, G.m, ["name:cdecl"], "ntsc")
+    assert hooks.load_json(G) == slots
+    assert not os.path.exists(G.hook_functions)
+    # Another release's dump: analyze again.
+    monkeypatch.setattr(hooks, "release_id", lambda G: "pal-v3")
+    with pytest.raises(CliError, match="is for release ntsc, and the dump is pal-v3: run analyze"):
+        hooks.load_json(G)
+    monkeypatch.setattr(hooks, "release_id", lambda G: "ntsc")
+    # A skip is no excuse for a missing slot, nor for an entry not listed.
+    for unplaced in ([], ["name:flt", "name:cdecl"], ["name:cdecl", "0x00011020"], None):
+        doc = {"version": 1, "mods": hooks.mods_key(G.m), "functions": slots, "release": "ntsc"}
+        if unplaced is not None:
+            doc["unplaced"] = unplaced
+        write(path, json.dumps(doc))
+        with pytest.raises(CliError, match="does not match game.toml's"):
+            hooks.load_json(G)
+
+
+def test_name_list_leaves_the_tracked_tree_alone(d, monkeypatch):
+    # An NTSC then a PAL analyze: the slots differ, the checkout does not
+    # (the wizard's Ensure and bench integrate refuse a modified clone).
+    def git(*args):
+        return subprocess.run(
+            ["git", "-C", root, *args], check=True, capture_output=True, text=True
+        ).stdout
+
+    with fake_tree(d) as (root, _tk):
+        m = host.g().m
+        m["pipeline"]["names"] = "config/names.toml"
+        m["mods"]["hook_functions"] = ["name:flt", "name:cdecl"]
+        manifest.use(manifest.Game(root, m))
+        G = host.g()
+        write(G.names, "")
+        listing(G.out, FUNCS, CALLERS)
+        write(os.path.join(root, ".gitignore"), "/analysis/\n/game_files/\n/src/recomp/gen/\n")
+        git("init", "-q")
+        git("add", ".")
+        git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "game")
+        releases = {
+            "ntsc": {"flt": 0x00011020, "cdecl": 0x00011000},
+            "pal-v3": {"flt": 0x00011010},
+        }
+        docs = {}
+        for rel, placed in releases.items():
+            monkeypatch.setattr(hooks, "name_vas", lambda G, p=placed: ({"flt", "cdecl"}, p))
+            monkeypatch.setattr(hooks, "release_id", lambda G, r=rel: r)
+            pipeline.stage_hooks()
+            assert git("status", "--porcelain") == ""
+            assert not os.path.exists(G.hook_functions)
+            docs[rel] = hooks.load_json(G)
+            with open(hooks.json_path(G), encoding="utf-8") as f:
+                doc = json.load(f)
+            assert doc["release"] == rel
+            assert doc["unplaced"] == ([] if rel == "ntsc" else ["name:cdecl"])
+        assert [s["va"] for s in docs["ntsc"]] == ["0x00011020", "0x00011000"]
+        assert [s["va"] for s in docs["pal-v3"]] == ["0x00011010"]
+        assert pipeline._placeholders(hooks.json_path(G)) in pipeline.gen_inputs()
 
 
 def test_resolve_errors(d):

@@ -14,7 +14,7 @@ from types import SimpleNamespace
 import pytest
 from test_cli import fake_tree, raises, write
 
-from xboxrecomp_cli import fingerprint, host, manifest, names, pipeline, release_map
+from xboxrecomp_cli import fingerprint, hooks, host, manifest, names, pipeline, release_map
 
 NAMES = """
 [[name]]
@@ -188,6 +188,24 @@ def test_another_release_by_its_sha256(d):
         # A "sure" the matcher gave still wants a person's review.
         assert names.unsure(sel) == [("gfx_sphere_visible", "unsure"), ("cam_proj_11", "sure")]
         assert sel.names["d3d_fence_put"].value == 0x30
+
+
+def test_hook_name_entries_follow_the_release(d, monkeypatch):
+    # [mods] name: entries: the function names, and the VAs this dump's
+    # release places them at (PAL leaves gfx_lens_flare out).
+    with fake_tree(d) as (root, _tk):
+        G = with_names(root)
+        funcs = {"gfx_sphere_visible", "gfx_lens_flare", "sys_thread_a"}
+        monkeypatch.setattr(fingerprint, "current", lambda: None)
+        assert hooks.name_vas(G) == (
+            funcs,
+            {"gfx_sphere_visible": 0x9AD80, "gfx_lens_flare": 0x96BB0, "sys_thread_a": 0xF9860},
+        )
+        monkeypatch.setattr(fingerprint, "current", pal_verdict)
+        assert hooks.name_vas(G) == (
+            funcs,
+            {"gfx_sphere_visible": 0x34F90, "sys_thread_a": 0xFA350},
+        )
 
 
 def test_another_release_without_a_map_names_match(d):

@@ -7,6 +7,18 @@ a release by its tag in `game.toml`'s `[cli]` table.
 
 ## [Unreleased]
 
+### Added
+- `[mods] hook_functions` takes `name:<name>`, a function in `[pipeline]
+  names`: analyze places the slot at the name's address in the dump's
+  release, and a release whose map leaves the name unplaced gets no slot.
+  A VA or a single signature cannot cover two releases whose code differs
+  (BLiNX 1's NTSC and PAL). A name the manual file defines or wraps as
+  `XBR_FN(name)` or `XBR_GEN(name)` is refused, like a `sub_X` one.
+  Such a list resolves per release, so analyze writes it to
+  `<out>/hooks/hook_functions.json`, not the tracked `config/` file: an
+  analyze of the other release leaves the clone clean for the wizard and
+  bench integrate.
+
 ## [0.23.0] - 2026-11-27
 
 ### Added

@@ -534,21 +534,31 @@ def maybe_names():
 
 
 def stage_hooks(extra=()):
-    """[mods] hook_functions -> config/hook_functions.json: each entry's VA,
-    ret_pop and x87 return, checked against the disassembly and the manual
-    file. Runs in analyze only when the list is not empty."""
+    """[mods] hook_functions -> config/hook_functions.json (or, with name:
+    entries, the analysis dir's: hooks.json_path): each entry's VA, ret_pop
+    and x87 return, checked against the disassembly and the manual file.
+    Runs in analyze only when the list is not empty."""
     host.step("hooks")
     if [x for x in extra if x != "--"]:
         raise CliError("hooks runs no tool, so it takes no extra arguments")
     begin_stage("hooks")
     G = g()
     host.require(os.path.join(G.out, "disasm", "functions.json"), "disasm")
-    slots = hooks.resolve(G)
-    hooks.write_json(G.hook_functions, slots, G.m)
-    host.say("%d hook slot(s) -> %s" % (len(slots), G.rel(G.hook_functions)))
+    unplaced = []
+    slots = hooks.resolve(G, unplaced=unplaced)
+    path = hooks.json_path(G)
+    rel = hooks.release_id(G) if hooks.uses_names(G.m) else None
+    hooks.write_json(path, slots, G.m, unplaced, rel)
+    host.say("%d hook slot(s) -> %s" % (len(slots), G.rel(path)))
+    if hooks.uses_names(G.m):
+        if os.path.exists(G.hook_functions):
+            host.say(
+                "warning: %s is not read with name: entries (they resolve per release "
+                "into %s); delete it" % (G.rel(G.hook_functions), G.rel(path))
+            )
     # Like the seeds, the file is the game's: a fresh clone recomps from
     # it, so it belongs in the repo.
-    if hooks.untracked(G.root, G.hook_functions):
+    elif hooks.untracked(G.root, G.hook_functions):
         host.say(
             "warning: %s is not tracked by git; commit it with game.toml" % G.rel(G.hook_functions)
         )
@@ -629,7 +639,8 @@ def stage_recomp(extra=()):
         raise CliError("%s%s" % (e, _dump_hint())) from e
     if slots:
         with open(os.path.join(g().gen, hooks.SLOTS_C), "w", encoding="utf-8", newline="\n") as f:
-            f.write(hooks.slots_c(slots))
+            src = g().rel(hooks.json_path(g())).replace(os.sep, "/")
+            f.write(hooks.slots_c(slots, src))
     if entries is not None:
         n = symbols.annotate_gen(g().gen, entries, before)
         host.say("%s: comments in %d changed file(s)" % (g().rel(g().symbols), n))
@@ -739,7 +750,7 @@ def gen_inputs():
     # itself is an input too: an edited list stales gen/ before analyze
     # rewrites the json.
     if hooks.entries(G.m):
-        files.append(G.hook_functions)
+        files.append(hooks.json_path(G))
     out = {
         _placeholders(p): (host.sha256_path(p) if os.path.isfile(p) else "absent")
         for p in files
@@ -892,7 +903,7 @@ def stages():
         (
             "hooks",
             stage_hooks,
-            "resolve [mods] hook_functions -> %s" % G.rel(G.hook_functions),
+            "resolve [mods] hook_functions -> %s" % G.rel(hooks.json_path(G)),
         ),
         ("recomp", stage_recomp, "lift x86 to C -> %s/" % G.rel(G.gen)),
     )

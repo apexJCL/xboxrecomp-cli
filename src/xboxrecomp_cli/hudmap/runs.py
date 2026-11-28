@@ -300,7 +300,7 @@ def capture_table(G, table, out):
         if sig not in vas:
             raise CliError(
                 "[capture] draws %s: no VA in %s (list it in [mods] hook_functions, run analyze)"
-                % (sig, G.rel(G.hook_functions))
+                % (sig, G.rel(hooks.json_path(G)))
             )
         if isinstance(d, dict):
             d = {k: v for k, v in d.items() if k not in ("fn", "va", "sig")}
