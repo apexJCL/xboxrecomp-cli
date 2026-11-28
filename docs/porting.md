@@ -198,9 +198,11 @@ DPC before the first frame). `=0` in the environment turns either off: the
 A/B when a title that does not use them behaves differently with them on,
 or to see which of the two a stop depends on. A game scaffolded from an
 older template adds the two lines to `main.c` after
-`xbox_MemoryLayoutInit` itself: `recomp_env_set(RENV_VBLANK, "1")` when
-`recomp_env(RENV_VBLANK)` is unset, and the same for
-`RENV_TITLE_KEVENTS`.
+`xbox_MemoryLayoutInit` itself: `recomp_env_set(RENV_VBLANK, "paced")` when
+`recomp_env(RENV_VBLANK)` is unset (the 60 Hz schedule every active game
+sets; the legacy tick, `"1"`, raises one vblank per flip and left Breakdown
+at 15 fps with its notifies serviced only by the walker's give-up), and the
+same for `RENV_TITLE_KEVENTS` with `"1"`.
 
 The template also carries what Burnout 3 and BLiNX 2 each added to their
 own `main.c`. When the toolkit is built with `XBOXRECOMP_ENHANCE`, both
