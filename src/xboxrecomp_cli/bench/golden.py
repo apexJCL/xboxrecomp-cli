@@ -188,6 +188,14 @@ def check_dump(game):
         )
         return
     sha = host.sha256_path(game.xbe)
+    from .. import fingerprint
+
+    if sha not in known and fingerprint.variant_of(sha, game.m):
+        raise BenchError(
+            "golden: %s is a known variant (game.toml [[xbe.variant]]) not yet patched: "
+            "'%s build' or '%s import' writes its patch, then the golden runs"
+            % (game.rel(game.xbe), host.cli_name(), host.cli_name())
+        )
     if sha not in known:
         raise BenchError(
             "golden: unknown dump %s (sha256 %s); the references were recorded on %s"

@@ -357,6 +357,10 @@ def require_dump():
     G = g()
     if not os.path.isfile(G.xbe):
         raise CliError("no %s: %s" % (G.rel(G.xbe), doctor.dump_fix()))
+    # A [[xbe.variant]] becomes its listed dump before any stage reads it.
+    from . import fingerprint
+
+    fingerprint.ensure()
 
 
 def stage_parse(extra=()):
@@ -448,6 +452,9 @@ def stage_ghidra(extra=()):
     # key as an input, so recording them too would keep the key stale forever.
     begin_stage("ghidra")
     host.require(G.xbe, dump_hint())
+    from . import fingerprint
+
+    fingerprint.ensure()
     home = ghidra_home()
     headless = os.path.join(home, "support", "analyzeHeadless")
     if not home or not os.path.exists(headless):

@@ -138,7 +138,7 @@ def run(path, rid=None):
     if not G.names:
         raise CliError("match places the port's names: game.toml has no [pipeline] names")
     rows = names.load(G.names)
-    v = fingerprint.current()
+    v = fingerprint.ensure()
     if v is None:
         raise CliError("match maps from the reference dump: %s is not there" % G.rel(G.xbe))
     if v.other or v.verdict not in (fingerprint.KNOWN, fingerprint.HEADER):

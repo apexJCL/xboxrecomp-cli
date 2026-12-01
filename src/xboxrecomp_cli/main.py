@@ -93,7 +93,7 @@ def cmd_build(a):
     args = [x for x in a.extra if x != "--"]
     resources.check_disk([resources.build_need(build_mod.build_dir(target))], a.ignore_disk_space)
     host.step("build %s" % target)
-    fingerprint.warn(fingerprint.current())
+    fingerprint.warn(fingerprint.ensure())
     host.say(
         "built %s"
         % build_mod.build(
@@ -170,7 +170,7 @@ def _cfg_analyze(p):
 
 
 def cmd_analyze(a, more=()):
-    fingerprint.warn(fingerprint.current())
+    fingerprint.warn(fingerprint.ensure())
     resources.check_disk([resources.generate_need()] + list(more), a.ignore_disk_space)
     resources.warn_tools()
     from .benchdb import live
@@ -575,6 +575,11 @@ def cmd_fingerprint(a):
     rel = fingerprint.words_of(v.title_id, v.region, v.version)
     host.say("%s: %s (sha256 %s%s)" % (path, v.verdict, v.sha, "; " + rel if rel else ""))
     n = fingerprint.note(v)
+    if v.variant:
+        host.say(
+            "a known variant: %s; import, analyze, build and package write its patch into "
+            "game_files/, making it a listed dump" % v.variant
+        )
     if not n and v.other:
         # header: no warning, the code is the reference's; still say so.
         n = "another release than this port's (%s), with the same sections" % v.ref

@@ -3,6 +3,7 @@ in dump.py, against a scratch copy of the test game. The images are
 built here (the layout upstream's test_xdvdfs.py uses), so no disc is
 needed."""
 
+import hashlib
 import json
 import os
 import shutil
@@ -685,3 +686,61 @@ def test_the_import_and_check_count_the_same_files(game, d, capsys):
     assert "(folder, 0.0 MB, 4 files) into" in out and "(4 files, " in out
     dump.check(src)
     assert ", 4 files" in capsys.readouterr().out
+
+
+# ── [[xbe.variant]] ──────────────────────────────────────────────────────
+
+PATCHED = XBE[:1000] + b"\xeb" + XBE[1001:]
+
+
+def with_variant(game):
+    """The test game knowing PATCHED, with XBE (the clean file) as its
+    variant: one byte away, as a ripper's disc-check patch is."""
+    game.m["xbe"]["sha256"] = [hashlib.sha256(PATCHED).hexdigest()]
+    game.m["xbe"]["variant"] = [
+        {
+            "sha256": hashlib.sha256(XBE).hexdigest(),
+            "why": "the clean disc",
+            "patch": [{"offset": 1000, "from": 0, "to": 0xEB}],
+        }
+    ]
+
+
+def test_an_image_variant_is_imported_patched(game, d, capsys):
+    with_variant(game)
+    iso = build_image(os.path.join(d, "a.iso"), TREE)
+    dump.run_import(iso)
+    assert files_of(game.game_files)["default.xbe"] == PATCHED
+    out = capsys.readouterr().out
+    assert "the clean disc; wrote 1 byte(s) at 0x3E8" in out and "WARNING" not in out
+    assert dump.read_marker()["xbe_sha256"] == hashlib.sha256(PATCHED).hexdigest()
+    # --check knows the patch is import's, and a rerun is still a no-op.
+    assert dump.run_import(iso, check_only=True) == 0
+    assert dump.prepare(iso).verdict == "same"
+
+
+def test_a_folder_variant_is_patched_in_the_copy_only(game, d):
+    with_variant(game)
+    src = write_folder(os.path.join(d, "disc"), TREE)
+    dump.run_import(src)
+    assert files_of(game.game_files)["default.xbe"] == PATCHED
+    assert files_of(src)["default.xbe"] == XBE
+    assert dump.run_import(src, check_only=True) == 0
+    assert dump.prepare(src).verdict == "same"
+
+
+def test_a_variant_put_there_by_hand_is_patched_on_adoption(game, d):
+    with_variant(game)
+    src = write_folder(os.path.join(d, "disc"), TREE)
+    write_folder(game.game_files, TREE)
+    dump.run_import(src)
+    assert files_of(game.game_files)["default.xbe"] == PATCHED
+    # The marker keeps the folder's own XBE as its identity: a rerun is a
+    # no-op.
+    assert dump.prepare(src).verdict == "same"
+
+
+def test_a_variant_is_never_linked(game, d):
+    with_variant(game)
+    src = write_folder(os.path.join(d, "disc"), TREE)
+    raises(dump.prepare, src, False, True, match="--link would write into your folder")

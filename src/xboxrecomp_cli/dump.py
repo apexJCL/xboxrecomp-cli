@@ -16,6 +16,7 @@ it); the checks it leaves out (names, loops, depth) are here."""
 
 import datetime
 import errno
+import hashlib
 import json
 import os
 import shutil
@@ -551,6 +552,20 @@ def tree_files(root):
     return out
 
 
+def patched_from(src, rel, have):
+    """Whether the file rel, whose sha256 here is have, is the source's
+    XBE as import patched it: a [[xbe.variant]] written into the dump it
+    is one of (fingerprint.normalize)."""
+    m = g().m
+    if rel.lower() != xbe_name().lower() or have not in m["xbe"]["sha256"]:
+        return False
+    data = src.xbe_read(0, src.xbe_size())
+    e = fingerprint.variant_of(hashlib.sha256(data).hexdigest(), m)
+    return (
+        e is not None and hashlib.sha256(fingerprint.apply_variant(data, e, m)).hexdigest() == have
+    )
+
+
 def compare(src, gf, hashes=False):
     """The differences between the source's files and gf's, as lines;
     ignored() files on either side do not count. Without hashes (the
@@ -572,8 +587,10 @@ def compare(src, gf, hashes=False):
         have_size = os.path.getsize(os.path.join(gf, *local.split("/")))
         if have_size != size:
             out.append("size differs: %s (%d here, %d in the source)" % (rel, have_size, size))
-        elif hashes and host.sha256_path(os.path.join(gf, *local.split("/"))) != src.sha256(handle):
-            out.append("content differs: %s" % rel)
+        elif hashes:
+            sha = host.sha256_path(os.path.join(gf, *local.split("/")))
+            if sha != src.sha256(handle) and not patched_from(src, rel, sha):
+                out.append("content differs: %s" % rel)
     out += ["extra: %s" % r for r in sorted(have)]
     return out
 
@@ -727,13 +744,20 @@ class Import:
                 self._place()
         finally:
             self.src.close()
-        record_import()
         if self.verdict == "link":
+            record_import()
             return
+        # A tree put there by hand, or imported by an older CLI, may hold a
+        # [[xbe.variant]] still: the import leaves it as _place would.
+        v = fingerprint.ensure()
+        record_import()
         if warn_unknown:
-            fingerprint.warn(fingerprint.current())
+            fingerprint.warn(v)
 
     def _adopt(self):
+        # A [[xbe.variant]] becomes its listed dump before the marker
+        # records its hash, as in _place.
+        fingerprint.ensure()
         write_marker(self.src, self.src.identity(), host.sha256_path(g().xbe))
         host.say("%s/: matches %s; marker written" % (gf_rel(), self.src.name))
         # A game_files.old/ that recover() kept now sits beside a marked
@@ -804,6 +828,13 @@ class Import:
                         "%s: %d bytes written, %d expected (is the disk full?)" % (rel, got, size)
                     )
             self._carry(gf, partial)
+            # A [[xbe.variant]] becomes the dump it is one of before the
+            # marker records its hash.
+            fingerprint.normalize(
+                os.path.join(partial, *xbe_name().split("/")),
+                G.m,
+                "%s/%s" % (gf_rel(), xbe_name()),
+            )
             # The marker goes in before the swap, so the rename that puts
             # the tree in place is the one step that finishes the import:
             # a crash after it leaves a marked game_files/, which recover()
@@ -889,6 +920,13 @@ def prepare(path, replace=False, link=False):
         if link:
             if src.kind != "folder":
                 raise CliError("--link takes a folder, not a disc image")
+            e = fingerprint.variant_of(src.xbe_sha256(), G.m)
+            if e is not None:
+                raise CliError(
+                    "%s: %s, which this port needs patched (game.toml [[xbe.variant]]); "
+                    "--link would write into your folder: import a copy (no --link)"
+                    % (src.path, e["why"])
+                )
             if os.path.islink(gf) and os.readlink(gf) == src.real:
                 host.say("%s/: already linked to %s; nothing to do" % (gf_rel(), src.real))
                 return Import(src, "same", replace, link)

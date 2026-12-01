@@ -8,6 +8,14 @@ a release by its tag in `game.toml`'s `[cli]` table.
 ## [Unreleased]
 
 ### Added
+- `[[xbe.variant]]` in `game.toml`: a known dump one patch away from a
+  listed one (BLiNX 1's clean retail XBE, whose listed dump carries a
+  ripper's one-byte disc-check patch). `fingerprint` calls it known;
+  `import`, `analyze`, `build` and `package` write the patch into
+  `game_files/`, so one generated tree and one set of goldens cover
+  both, and `import --check` still matches it to its source. `import
+  --link` refuses one, since the patch would write into the player's
+  folder.
 - `[mods] hook_functions` takes `name:<name>`, a function in `[pipeline]
   names`: analyze places the slot at the name's address in the dump's
   release, and a release whose map leaves the name unplaced gets no slot.

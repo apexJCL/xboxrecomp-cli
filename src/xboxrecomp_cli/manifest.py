@@ -68,6 +68,10 @@ SPEC = {
         "version": (INT, None),
         "title": (STR, ""),
         "alt_title_ids": (INTS, []),
+        # [[xbe.variant]]: a dump that is a listed one but for a few bytes
+        # (fingerprint.py): import and analyze patch it into that dump, so
+        # one generated tree and one set of goldens cover both.
+        "variant": (TABLES, []),
     },
     # A pin is a release tag, a commit, or both (the commit then locks the
     # tag); _check_values requires one of them (gitpin.py).
@@ -1612,6 +1616,7 @@ def _check_values(m):
     for name, s in m["xbe"]["sections"].items():
         if not re.match(r"^[0-9a-f]{64}$", s):
             errors.append("xbe.sections.%s: %r is not a sha256" % (name, s))
+    errors += _check_variants(m["xbe"])
     for k in ("region", "version"):
         v = m["xbe"][k]
         if v is not None and not 0 <= v <= 0xFFFFFFFF:
@@ -1679,6 +1684,65 @@ SAVES_GLOB_MAX = 128  # bytes, UTF-8
 
 def _int(v):
     return isinstance(v, int) and not isinstance(v, bool)
+
+
+VARIANT_KEYS = ("sha256", "why", "patch")
+PATCH_KEYS = ("offset", "from", "to")
+# A variant is a patched byte or two (a ripper's disc-check patch), never
+# a mod: more than this is another dump, judged by its sections.
+VARIANT_PATCH_MAX = 64
+
+
+def _check_variants(x):
+    """[[xbe.variant]]: each names its file by sha256, says why it is
+    known, and lists the bytes that turn it into a dump [xbe] sha256
+    lists (whether they do is checked when a file is patched: game.toml
+    holds no XBE)."""
+    errors, seen = [], set()
+    if x["variant"] and not x["sha256"]:
+        # A variant is known only as the patch to a listed dump.
+        return ["xbe.variant: needs xbe.sha256, the dumps its patches make"]
+    for i, e in enumerate(x["variant"]):
+        name = "xbe.variant[%d]" % i
+        bad = sorted(set(e) - set(VARIANT_KEYS))
+        if bad:
+            errors.append("%s: unknown key %s" % (name, ", ".join(bad)))
+        missing = [k for k in VARIANT_KEYS if k not in e]
+        if missing:
+            errors.append("%s: %s required" % (name, ", ".join(missing)))
+            continue
+        sha, why, patch = e["sha256"], e["why"], e["patch"]
+        if not isinstance(sha, str) or not re.match(r"^[0-9a-f]{64}$", sha):
+            errors.append("%s.sha256: %r is not a sha256" % (name, sha))
+        elif sha in x["sha256"]:
+            errors.append("%s.sha256: %s is in xbe.sha256 already" % (name, sha[:12]))
+        elif sha in seen:
+            errors.append("%s.sha256: %s is listed twice" % (name, sha[:12]))
+        seen.add(sha)
+        if not isinstance(why, str) or not why.strip():
+            errors.append("%s.why: say what this dump is" % name)
+        if not isinstance(patch, list) or not 0 < len(patch) <= VARIANT_PATCH_MAX:
+            errors.append("%s.patch: 1 to %d bytes" % (name, VARIANT_PATCH_MAX))
+            continue
+        offsets = set()
+        for j, b in enumerate(patch):
+            pn = "%s.patch[%d]" % (name, j)
+            if not isinstance(b, dict) or set(b) != set(PATCH_KEYS):
+                errors.append("%s: a table of %s" % (pn, ", ".join(PATCH_KEYS)))
+                continue
+            if any(not isinstance(b[k], int) or isinstance(b[k], bool) for k in PATCH_KEYS):
+                errors.append("%s: integers" % pn)
+                continue
+            if b["offset"] < 0:
+                errors.append("%s.offset: a file offset, not %d" % (pn, b["offset"]))
+            elif b["offset"] in offsets:
+                errors.append("%s.offset: 0x%X is patched twice" % (pn, b["offset"]))
+            offsets.add(b["offset"])
+            if not (0 <= b["from"] <= 0xFF and 0 <= b["to"] <= 0xFF):
+                errors.append("%s: from and to are bytes" % pn)
+            elif b["from"] == b["to"]:
+                errors.append("%s: from and to are the same byte" % pn)
+    return errors
 
 
 def _check_saves(m):

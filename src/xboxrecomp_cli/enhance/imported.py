@@ -530,6 +530,9 @@ def run(a):
         sha = pack.write(path, built, scale, spill=spill.path, version=version)
     finally:
         spill.discard()
+    from .. import fingerprint
+
+    fingerprint.ensure()
     xbe_sha = host.sha256_path(G.xbe) if os.path.exists(G.xbe) else ""
     with open(os.path.join(out_dir, "hud-pack.toml"), "w", encoding="utf-8", newline="\n") as f:
         f.write(pack.manifest_text(built, scale, kernel, "xboxrecomp-cli " + __version__, xbe_sha))

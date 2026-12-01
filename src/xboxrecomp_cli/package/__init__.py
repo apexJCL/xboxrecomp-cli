@@ -521,7 +521,7 @@ def stage_payload(target, a, lib, seed=None, hud_pack=None):
                 % (G.xbe, tid, lib.PRODUCT_NAME, lib.TITLE_ID)
             )
         host.say("WARNING: %s: %s" % (G.xbe, fingerprint.other_title_text(h, c, G.m, G.name)))
-    fingerprint.warn(fingerprint.current(), "; packaging it anyway")
+    fingerprint.warn(fingerprint.ensure(), "; packaging it anyway")
     btarget = build_target(target)
     bdir = build_mod.pkg_build_dir(btarget)
     st = a.state

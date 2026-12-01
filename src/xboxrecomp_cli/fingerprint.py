@@ -11,6 +11,13 @@ raw bytes. An XBE outside the list is classified by what differs:
            code no longer matches it, and the game may crash
   unknown  no [xbe.sections] to compare with, or no section table
 
+A [[xbe.variant]] is a known dump too: a listed one but for the few bytes
+it names (a clean disc whose listed dump carries a ripper's one-byte
+patch). It is judged as the listed dump it patches into, with variant set
+to its why, and import and analyze write those bytes into game_files/
+(normalize): the generated code, the gen key and the goldens then see
+the listed dump, never a second program.
+
 Apart from the verdict, the certificate tells the release: its region
 flags and version against [xbe] region and version, the reference dump's.
 A dump that differs there is another release (another region or
@@ -28,6 +35,8 @@ import hashlib
 import json
 import os
 import re
+import stat
+import tempfile
 from collections import namedtuple
 
 from . import host, xbe
@@ -44,11 +53,12 @@ LIST_MAX = 8
 # reference release in words ("" when game.toml records neither); other:
 # the dump is another release than the reference (never for a truncated
 # one); title_id: the dump's certificate title ID when it is not [xbe]
-# title_id, else None.
+# title_id, else None. variant: the [[xbe.variant]]'s why when sha is
+# one ("" otherwise); the verdict is then the patched file's.
 Verdict = namedtuple(
     "Verdict",
-    "sha verdict sections why region version ref other title_id",
-    defaults=("", None, None, "", False, None),
+    "sha verdict sections why region version ref other title_id variant",
+    defaults=("", None, None, "", False, None, ""),
 )
 TRUNCATED = "truncated"
 
@@ -119,9 +129,44 @@ def _is_code(name, flags, code, new=False):
     return name in code or (new and executable)
 
 
+def variant_of(sha, m):
+    """The [[xbe.variant]] whose sha256 is sha, or None."""
+    for e in m["xbe"].get("variant", ()):
+        if e["sha256"] == sha:
+            return e
+    return None
+
+
+def apply_variant(data, e, m):
+    """data, a variant e's file, with e's bytes written: a dump m's [xbe]
+    sha256 lists. A byte that is not e's from, or a result that is not
+    listed, is game.toml's mistake, refused by name."""
+    out = bytearray(data)
+    for b in e["patch"]:
+        off = b["offset"]
+        if off >= len(out) or out[off] != b["from"]:
+            got = "past the end" if off >= len(out) else "0x%02X" % out[off]
+            raise CliError(
+                "game.toml [[xbe.variant]] %s: the byte at 0x%X is %s, not 0x%02X"
+                % (e["sha256"][:12], off, got, b["from"])
+            )
+        out[off] = b["to"]
+    out = bytes(out)
+    sha = hashlib.sha256(out).hexdigest()
+    if sha not in m["xbe"]["sha256"]:
+        raise CliError(
+            "game.toml [[xbe.variant]] %s: patched, it is %s, which xbe.sha256 does not list"
+            % (e["sha256"][:12], sha[:12])
+        )
+    return out
+
+
 def classify(data, m, sha=None):
     """The Verdict for data (a whole XBE) against manifest m."""
     sha = sha or hashlib.sha256(data).hexdigest()
+    e = variant_of(sha, m)
+    if e is not None:
+        return classify(apply_variant(data, e, m), m)._replace(sha=sha, variant=e["why"])
     ref = m["xbe"]["sections"]
     c = cert_of(data)
     # Another title ID is another release too: import lets one in when it
@@ -217,6 +262,100 @@ def current():
     return of_path(host.g().xbe)
 
 
+def _write_new(path, data):
+    """data at path, as a new file renamed over the old: a clone or hard
+    link of the player's own copy keeps its bytes. Synced before the
+    rename, so a crash leaves the old file or the new one, never half."""
+    d = os.path.dirname(os.path.abspath(path))
+    try:
+        fd, tmp = tempfile.mkstemp(prefix=".xbr-patch-", dir=d)
+    except OSError as e:
+        raise CliError("cannot write the patched XBE next to %s: %s" % (path, e)) from e
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(data)
+            f.flush()
+            os.fsync(f.fileno())
+        try:
+            os.chmod(tmp, os.stat(path).st_mode & 0o7777 | 0o200)
+        except OSError:
+            pass
+        try:
+            os.replace(tmp, path)
+        except PermissionError:
+            # Windows will not replace a read-only file (a copy off a
+            # disc keeps the attribute): clear it and try once more.
+            if os.name != "nt":
+                raise
+            os.chmod(path, stat.S_IWRITE)
+            os.replace(tmp, path)
+    except OSError as e:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise CliError("cannot write the patched XBE to %s: %s" % (path, e)) from e
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
+def normalize(path, m=None, shown=None):
+    """When the XBE at path is a [[xbe.variant]], writes its bytes there,
+    turning it into the listed dump, and says so (naming it shown, when
+    path is a staging copy). Returns the variant, or None (nothing
+    written)."""
+    m = m or host.g().m
+    if not m["xbe"].get("variant") or not os.path.isfile(path):
+        return None
+    with open(path, "rb") as f:
+        data = f.read()
+    e = variant_of(hashlib.sha256(data).hexdigest(), m)
+    if e is None:
+        return None
+    out = apply_variant(data, e, m)
+    _write_new(path, out)
+    host.say(
+        "%s: %s; wrote %d byte(s) at %s, which makes it the known dump %s"
+        % (
+            shown or (os.path.relpath(path, host.g().root) if host.g() else path),
+            e["why"],
+            len(e["patch"]),
+            ", ".join("0x%X" % b["offset"] for b in e["patch"]),
+            hashlib.sha256(out).hexdigest()[:12],
+        )
+    )
+    return e
+
+
+def ensure():
+    """current(), after normalize on this game's XBE when it is a
+    [[xbe.variant]]: analyze, build, import and package call it before
+    they read the XBE. A game_files/ linked to the player's folder (import
+    --link), or an XBE that is a link, is not written into: refused, with
+    the way out."""
+    G = host.g()
+    v = current()
+    if v is None or not v.variant:
+        return v
+    root = os.path.realpath(G.root)
+    linked = os.path.islink(G.game_files) or os.path.islink(G.xbe)
+    if linked or not os.path.realpath(G.xbe).startswith(root + os.sep):
+        # Name the link that is there: game_files/ itself (import --link),
+        # or the XBE inside a real game_files/.
+        link = G.game_files if os.path.islink(G.game_files) else G.xbe
+        raise CliError(
+            "%s is %s, which this port needs patched (game.toml [[xbe.variant]]), and it is "
+            "your own folder's (%s is a link): import a copy with '%s import PATH --replace'"
+            % (G.rel(G.xbe), v.variant, G.rel(link), host.cli_name())
+        )
+    normalize(G.xbe, G.m)
+    return current()
+
+
 def names_text(names):
     shown = ", ".join(names[:LIST_MAX])
     more = len(names) - LIST_MAX
@@ -284,7 +423,10 @@ def warn(v, what=""):
 
 def record(v):
     """The manifest's xbe field."""
-    return {"sha256": v.sha, "verdict": v.verdict, "sections": list(v.sections)}
+    out = {"sha256": v.sha, "verdict": v.verdict, "sections": list(v.sections)}
+    if v.variant:
+        out["variant"] = v.variant
+    return out
 
 
 def plan_record(v):

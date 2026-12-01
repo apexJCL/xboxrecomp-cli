@@ -579,3 +579,225 @@ def test_fingerprint_command_names_a_header_only_release(d, capsys):
         "another release than this port's (title ID 0x4D530065, NTSC-U, version 6), "
         "with the same sections\n"
     )
+
+
+# ── [[xbe.variant]]: a known dump one patch away from a listed one ───────
+
+
+LISTED = changed(".text", b"\xeb")
+
+
+def variant_pair():
+    """(clean, listed, the variant's table): listed is clean with one
+    .text byte changed, as a ripper's disc-check patch changes it."""
+    clean, listed = image(STOCK), image(LISTED)
+    off = next(i for i, (a, b) in enumerate(zip(clean, listed)) if a != b)
+    e = {
+        "sha256": sha(clean),
+        "why": "the clean disc",
+        "patch": [{"offset": off, "from": 0x55, "to": 0xEB}],
+    }
+    return clean, listed, e
+
+
+def test_a_variant_is_judged_as_the_dump_it_patches_into():
+    clean, listed, e = variant_pair()
+    m = m_for(LISTED, listed=[sha(listed)])
+    m["xbe"]["variant"] = [e]
+    v = fingerprint.classify(clean, m)
+    assert (v.sha, v.verdict, v.variant) == (sha(clean), "known", "the clean disc")
+    assert fingerprint.record(v)["variant"] == "the clean disc"
+    assert fingerprint.note(v) == ""
+    # Without the table the clean disc is modded code, as before.
+    assert fingerprint.classify(clean, m_for(LISTED, listed=[sha(listed)])).verdict == "code"
+    assert "variant" not in fingerprint.record(fingerprint.classify(listed, m))
+
+
+def test_a_variant_table_that_does_not_fit_is_refused():
+    clean, listed, e = variant_pair()
+    m = m_for(LISTED, listed=[sha(listed)])
+    m["xbe"]["variant"] = [dict(e, patch=[dict(e["patch"][0], **{"from": 0x56})])]
+    with pytest.raises(fingerprint.CliError, match="is 0x55, not 0x56"):
+        fingerprint.classify(clean, m)
+    m["xbe"]["variant"] = [dict(e, patch=[dict(e["patch"][0], to=0xEC)])]
+    with pytest.raises(fingerprint.CliError, match="which xbe.sha256 does not list"):
+        fingerprint.classify(clean, m)
+
+
+def test_ensure_patches_the_game_files_xbe(d, capsys):
+    clean, listed, e = variant_pair()
+    with game_with(d, clean, xbe__sha256=[sha(listed)], xbe__variant=[e]) as G:
+        os.chmod(G.xbe, 0o444)
+        v = fingerprint.ensure()
+        assert (v.sha, v.verdict, v.variant) == (sha(listed), "known", "")
+        with open(G.xbe, "rb") as f:
+            assert f.read() == listed
+        assert os.stat(G.xbe).st_mode & 0o777 == 0o644
+        out = capsys.readouterr().out
+        assert "the clean disc; wrote 1 byte(s) at 0x" in out and sha(listed)[:12] in out
+        # Once patched there is nothing to do.
+        assert fingerprint.ensure().sha == sha(listed)
+        assert capsys.readouterr().out == ""
+
+
+def test_ensure_never_writes_into_a_linked_folder(d):
+    clean, listed, e = variant_pair()
+    with game_with(d, clean, xbe__sha256=[sha(listed)], xbe__variant=[e]) as G:
+        mine = os.path.join(d, "mine")
+        os.rename(G.game_files, mine)
+        os.symlink(mine, G.game_files)
+        with pytest.raises(fingerprint.CliError, match="import a copy"):
+            fingerprint.ensure()
+        with open(os.path.join(mine, os.path.basename(G.xbe)), "rb") as f:
+            assert f.read() == clean
+
+
+def test_ensure_leaves_a_hard_link_with_its_bytes(d):
+    clean, listed, e = variant_pair()
+    with game_with(d, clean, xbe__sha256=[sha(listed)], xbe__variant=[e]) as G:
+        mine = os.path.join(d, "mine.xbe")
+        os.link(G.xbe, mine)
+        fingerprint.ensure()
+        with open(G.xbe, "rb") as f:
+            assert f.read() == listed
+        with open(mine, "rb") as f:
+            assert f.read() == clean
+        assert not os.path.samefile(G.xbe, mine)
+
+
+def test_ensure_never_writes_through_a_linked_xbe(d):
+    clean, listed, e = variant_pair()
+    with game_with(d, clean, xbe__sha256=[sha(listed)], xbe__variant=[e]) as G:
+        mine = os.path.join(d, "mine.xbe")
+        os.rename(G.xbe, mine)
+        os.symlink(mine, G.xbe)
+        with pytest.raises(fingerprint.CliError) as ei:
+            fingerprint.ensure()
+        # The link is the XBE, not the real game_files/ around it.
+        assert "(%s is a link)" % G.rel(G.xbe) in str(ei.value)
+        with open(mine, "rb") as f:
+            assert f.read() == clean
+
+
+def test_a_patch_past_the_end_is_refused():
+    clean, listed, e = variant_pair()
+    m = m_for(LISTED, listed=[sha(listed)])
+    m["xbe"]["variant"] = [dict(e, patch=[dict(e["patch"][0], offset=len(clean) + 5)])]
+    with pytest.raises(fingerprint.CliError, match="is past the end"):
+        fingerprint.classify(clean, m)
+
+
+def test_a_failed_write_leaves_the_old_file_and_no_temp(d, monkeypatch):
+    clean, listed, e = variant_pair()
+    with game_with(d, clean, xbe__sha256=[sha(listed)], xbe__variant=[e]) as G:
+
+        def boom(src, dst):
+            raise OSError(28, "No space left on device")
+
+        monkeypatch.setattr(fingerprint.os, "replace", boom)
+        with pytest.raises(fingerprint.CliError, match="cannot write the patched XBE"):
+            fingerprint.ensure()
+        with open(G.xbe, "rb") as f:
+            assert f.read() == clean
+        assert not [n for n in os.listdir(os.path.dirname(G.xbe)) if n.startswith(".xbr-patch")]
+
+
+def test_package_patches_a_variant_before_it_builds(d, monkeypatch):
+    clean, listed, e = variant_pair()
+    with game_with(d, clean, xbe__sha256=[sha(listed)], xbe__variant=[e]) as G:
+        tid = G.m["xbe"]["title_id"]
+
+        class Lib:
+            TITLE_ID = tid
+
+            @staticmethod
+            def xbe_title_id(head):
+                return tid
+
+        class Built(Exception):
+            pass
+
+        def stop(target):
+            raise Built
+
+        monkeypatch.setattr(pkg, "build_target", stop)
+        with pytest.raises(Built):
+            pkg.stage_payload("windows", None, Lib)
+        with open(G.xbe, "rb") as f:
+            assert f.read() == listed
+
+
+def test_fingerprint_command_names_a_variant(d, capsys):
+    clean, listed, e = variant_pair()
+    with game_with(d, clean, xbe__sha256=[sha(listed)], xbe__variant=[e]) as G:
+        main.register()
+        ap, _ = main.make_parser()
+        main.cmd_fingerprint(ap.parse_args(["fingerprint", G.xbe]))
+        out = capsys.readouterr().out
+    assert ": known (sha256 %s)" % sha(clean) in out
+    assert "a known variant: the clean disc;" in out
+
+
+MANY = ", ".join("{ offset = %d, from = 1, to = 2 }" % i for i in range(65))
+
+
+def test_manifest_validates_variants(d):
+    shutil.copy(os.path.join(GAME, "game.toml"), d)
+    path = os.path.join(d, "game.toml")
+    base = open(path, encoding="utf-8").read()
+    listed = re.search(r'sha256 = \[\s*"([0-9a-f]{64})"', base).group(1)
+    ok = '\n[[xbe.variant]]\nsha256 = "%s"\nwhy = "clean"\npatch = [{ offset = 0x10, from = 0x7D, to = 0xEB }]\n'
+    for extra, err in (
+        (ok % ("b" * 64), None),
+        (ok % listed, "in xbe.sha256 already"),
+        (ok % "abc", "is not a sha256"),
+        ((ok % ("b" * 64)).replace('why = "clean"', 'why = " "'), "say what"),
+        ((ok % ("b" * 64)).replace("from = 0x7D", "from = 0xEB"), "the same byte"),
+        ((ok % ("b" * 64)).replace("to = 0xEB", "to = 0x1EB"), "are bytes"),
+        ((ok % ("b" * 64)).replace("patch = [{", "patch = []\nx = [{"), "unknown key x"),
+        ((ok % ("b" * 64)) * 2, "listed twice"),
+        (
+            (ok % ("b" * 64)).replace("}]", "}, { offset = 0x10, from = 1, to = 2 }]"),
+            "patched twice",
+        ),
+        (
+            (ok % ("b" * 64)).replace(
+                "patch = [{ offset = 0x10, from = 0x7D, to = 0xEB }]", "patch = []"
+            ),
+            "1 to 64",
+        ),
+        (
+            (ok % ("b" * 64)).replace(
+                "patch = [{ offset = 0x10, from = 0x7D, to = 0xEB }]", "patch = [%s]" % MANY
+            ),
+            "1 to 64",
+        ),
+        ((ok % ("b" * 64)).replace("from = 0x7D", 'from = "0x7D"'), "integers"),
+        ((ok % ("b" * 64)).replace("offset = 0x10", "offset = -1"), "a file offset, not -1"),
+        ((ok % ("b" * 64)).replace("from = 0x7D, ", ""), "a table of"),
+        ((ok % ("b" * 64)).replace('why = "clean"\n', ""), "why required"),
+    ):
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(base + extra)
+        if err is None:
+            v = manifest.load(d).m["xbe"]["variant"]
+            assert v[0]["patch"] == [{"offset": 0x10, "from": 0x7D, "to": 0xEB}]
+        else:
+            with pytest.raises(ManifestError, match=err):
+                manifest.load(d)
+
+
+def test_a_variant_needs_a_listed_dump(d):
+    shutil.copy(os.path.join(GAME, "game.toml"), d)
+    path = os.path.join(d, "game.toml")
+    base = open(path, encoding="utf-8").read()
+    base, n = re.subn(r'sha256 = \[\s*"[0-9a-f]{64}"[^\]]*\]', "sha256 = []", base, count=1)
+    assert n == 1
+    extra = (
+        '\n[[xbe.variant]]\nsha256 = "%s"\nwhy = "clean"\n'
+        "patch = [{ offset = 0x10, from = 0x7D, to = 0xEB }]\n" % ("b" * 64)
+    )
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(base + extra)
+    with pytest.raises(ManifestError, match="xbe.variant: needs xbe.sha256"):
+        manifest.load(d)

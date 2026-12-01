@@ -534,6 +534,10 @@ def run(a):
         sha = pack.write(path, entries, s, text_scale, spill=spill.path)
     finally:
         spill.discard()
+    # The pack names the dump the game runs: a variant's patched bytes.
+    from .. import fingerprint
+
+    fingerprint.ensure()
     with open(G.xbe, "rb") as f:
         xbe_sha = hashlib.sha256(f.read()).hexdigest()
     with open(os.path.join(out_dir, "hud-pack.toml"), "w", encoding="utf-8", newline="\n") as f:
