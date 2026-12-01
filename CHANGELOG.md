@@ -7,6 +7,8 @@ a release by its tag in `game.toml`'s `[cli]` table.
 
 ## [Unreleased]
 
+## [0.24.0] - 2026-12-01
+
 ### Added
 - `[[xbe.variant]]` in `game.toml`: a known dump one patch away from a
   listed one (BLiNX 1's clean retail XBE, whose listed dump carries a
@@ -26,6 +28,12 @@ a release by its tag in `game.toml`'s `[cli]` table.
   `<out>/hooks/hook_functions.json`, not the tracked `config/` file: an
   analyze of the other release leaves the clone clean for the wizard and
   bench integrate.
+- `xbr extract --placements` ships a Godot editor plugin with the
+  export: move, remove and copy placed entities, set a focus point, and
+  save a per-stage placement delta under `edits/`. `xbr extract
+  delta-check` validates a delta the way the game's runtime does
+  (release, record checks, finite numbers, caps, 8-digit hex ids), so a
+  file it passes is a file the mod applies.
 
 ## [0.23.0] - 2026-11-27
 
@@ -1214,7 +1222,8 @@ a release by its tag in `game.toml`'s `[cli]` table.
 - The bench and golden tools for testing under Proton and on the Mac.
 - `scripts/audit-public.sh` for checking a push before it goes public.
 
-[Unreleased]: https://github.com/apexJCL/xboxrecomp-cli/compare/v0.23.0...HEAD
+[Unreleased]: https://github.com/apexJCL/xboxrecomp-cli/compare/v0.24.0...HEAD
+[0.24.0]: https://github.com/apexJCL/xboxrecomp-cli/compare/v0.23.0...v0.24.0
 [0.23.0]: https://github.com/apexJCL/xboxrecomp-cli/compare/v0.22.0...v0.23.0
 [0.22.0]: https://github.com/apexJCL/xboxrecomp-cli/compare/v0.21.0...v0.22.0
 [0.21.0]: https://github.com/apexJCL/xboxrecomp-cli/compare/v0.20.0...v0.21.0
