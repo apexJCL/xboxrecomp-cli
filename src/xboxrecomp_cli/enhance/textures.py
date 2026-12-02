@@ -5,6 +5,8 @@
   estimate   the bytes, VRAM and minutes of a preset, from that inventory
   export     a dump's textures as <hash>.png, to edit and bring back with
              enhance hud --import
+  unpack     a pack's entries as <hash>.png, to edit and bring back with repack
+  repack     the whole pack again, with the edited PNG files in it
   build      the pack, from your own game files; it stays with you
   compare    every upscaler on a few of the game's textures, side by side
   pick       a class's upscaler and scale, written into the config
@@ -36,6 +38,7 @@ from . import (
     textures_cfg,
     tiles,
     traced,
+    unpack,
 )
 from .sources import SourceError
 from .upscalers import UpscalerError, command
@@ -136,6 +139,38 @@ def configure(p):
         metavar="LOG",
         help="only the textures this RECOMP_TRACE=tex_pack log missed (repeatable)",
     )
+    u = sub.add_parser(
+        "unpack",
+        description="a texture pack's entries as <hash>.png (level 0, at the pack's size) and "
+        "an index.json, to edit and put back with enhance textures repack",
+    )
+    u.add_argument("pack", metavar="PACK", help="the pack file (textures.pack, hud.pack)")
+    u.add_argument("--out", help="the folder (default dist/enhance/unpack/)")
+    u.add_argument(
+        "--only",
+        action="append",
+        default=[],
+        metavar="HASH",
+        help="only this hash; wildcards work (repeatable). The rest are carried as they are",
+    )
+    u.add_argument("--list", action="store_true", help="print the entries, write nothing")
+    resources.add_jobs(u, "processes for the decode (default: the free memory and the cores)")
+    resources.add_flag(u)
+    r = sub.add_parser(
+        "repack",
+        description="the whole pack again from a folder unpack wrote: edited PNG files "
+        "re-encoded, every other entry copied as it is",
+    )
+    r.add_argument("dir", metavar="DIR", help="the folder unpack wrote")
+    r.add_argument("--out", help="the output folder (default dist/enhance/repack/)")
+    r.add_argument(
+        "--base",
+        metavar="PACK",
+        help="the pack the folder was unpacked from, when it has moved since",
+    )
+    r.add_argument("--list", action="store_true", help="print the edited entries, write nothing")
+    resources.add_jobs(r, "processes for the encode (default: the free memory and the cores)")
+    resources.add_flag(r)
     b = sub.add_parser(
         "build",
         description="the texture pack, from your own game files and dumps: "
@@ -989,6 +1024,8 @@ def run(a):
     verbs = {
         "inventory": run_inventory,
         "export": imported.run_export,
+        "unpack": unpack.run_unpack,
+        "repack": unpack.run_repack,
         "build": run_build,
         "compare": run_compare,
         "pick": run_pick,

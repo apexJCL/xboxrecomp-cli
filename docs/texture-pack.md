@@ -270,6 +270,36 @@ entries a rule asks it for, the build deciding; the manifest says
 detile = "hex"
 ```
 
+## Customising a pack
+
+`unpack` opens a pack up as PNG files and `repack` puts it back, so you can
+change a few textures of the pack `build` made and keep the rest.
+
+```sh
+mygame enhance textures unpack dist/enhance/textures/textures.pack
+# edit dist/enhance/unpack/<hash>.png: any size of the same aspect
+mygame enhance textures repack dist/enhance/unpack
+```
+
+- `unpack`: level 0 of each entry at the pack's size, decoded from BC1 or
+  BC3 where it is block-encoded, and `index.json` with each entry's size,
+  levels, encoding, kind, marks and digests.
+- `repack`: every entry again. The unedited ones are the pack's own bytes,
+  each checked against its digest, so an untouched folder gives the same
+  file. An edited one is encoded as its entry was (see
+  [commands.md](commands.md#mygame-enhance-textures)).
+- Carried as they are: recolour entries, whose texels are palette indices
+  with no picture to edit, and entries `--only` left out.
+- Editing a BC entry and saving it re-encodes it, so expect the encoder's
+  loss once per save, not per repack: untouched entries are never decoded
+  into the new pack.
+- An editor that zeroes the colour under alpha 0 on save changes the
+  texels, so that entry counts as edited and is re-encoded even if you
+  changed nothing you can see.
+- With no edit the new pack is the old one's size; edits at a larger size
+  grow it. It needs about twice the old pack plus the edits free while it is
+  written.
+
 ## Palettized textures
 
 A P8 texture's hash folds in the palette the game binds, so one picture has a
@@ -395,6 +425,9 @@ through AUTOMATIC1111 or ComfyUI, and `enhance serve` is the server to run on
 that machine. See [upscale-service.md](upscale-service.md).
 
 ## Reading a pack
+
+`enhance textures unpack PACK --list` prints each entry's size, levels,
+encoding and kind.
 
 The format is the toolkit's. A newer pack than a runtime reads is refused by it
 at load, in its log, and the game runs stock. The class switches

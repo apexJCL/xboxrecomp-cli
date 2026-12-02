@@ -7,6 +7,13 @@ a release by its tag in `game.toml`'s `[cli]` table.
 
 ## [Unreleased]
 
+### Added
+- `enhance textures unpack PACK` and `enhance textures repack DIR`: a
+  pack's entries as `<hash>.png` at the pack's size, and the whole pack
+  again with the edited ones re-encoded and the rest copied byte for byte,
+  so an owner customises the pack `build` made without losing it.
+  `enhance hud --import` on an unpacked folder repacks it.
+
 ## [0.24.0] - 2026-12-01
 
 ### Added

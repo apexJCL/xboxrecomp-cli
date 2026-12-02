@@ -35,6 +35,7 @@ of taking the nearest. The build marks the chains of `mips = "guest"` and
 writes version 6 only when an entry is marked.
 """
 
+import contextlib
 import hashlib
 import json
 import os
@@ -88,6 +89,7 @@ class PackEntry:
         "recolour",
         "blend",
         "spilled",
+        "from_base",
     )
 
     def __init__(
@@ -122,6 +124,9 @@ class PackEntry:
         self.recolour = recolour
         self.blend = blend
         self.spilled = None  # (offset, length, sha256) in the spill file
+        # spilled names a payload in write's base pack instead (a repack's
+        # unchanged entry, copied as it is).
+        self.from_base = False
 
     @property
     def flags(self):
@@ -217,7 +222,7 @@ def _check_entry(e, version):
         )
 
 
-def write(path, entries, scale, text_scale=0, spill=None, version=VERSION):
+def write(path, entries, scale, text_scale=0, spill=None, version=VERSION, base=None):
     """Write the pack; returns its sha256. Entries are sorted by hash here,
     and two entries with one hash are an error (the index must be unique).
     `text_scale` is what text entries were upscaled by, 0 when it is
@@ -226,7 +231,8 @@ def write(path, entries, scale, text_scale=0, spill=None, version=VERSION):
     order in COPY_CHUNK pieces, then removed; the bytes are the same as
     from texels held in memory. version: 2, or 3 for what `build` makes (4
     when an entry is marked detile, 5 when one is a recolour entry, 6 when
-    one is marked mip blend)."""
+    one is marked mip blend). base: a pack the entries marked from_base are
+    copied from, each checked against its sha256 as it goes; never removed."""
     entries = sorted(entries, key=lambda e: e.hash)
     for a, b in zip(entries, entries[1:]):
         if a.hash == b.hash:
@@ -243,7 +249,7 @@ def write(path, entries, scale, text_scale=0, spill=None, version=VERSION):
         word = text_scale
         if version >= VERSION_CHAINS:
             word |= _classes(entries) << 32
-        _write_body(tmp, entries, scale, word, spill, h, index_off, payload_off, version)
+        _write_body(tmp, entries, scale, word, spill, h, index_off, payload_off, version, base)
         os.replace(tmp, path)
     except BaseException:
         # Disk full, a short spill file or Ctrl-C: a KUF-sized pack.tmp is
@@ -265,7 +271,7 @@ def _classes(entries):
     return bits
 
 
-def _write_body(tmp, entries, scale, word, spill, h, index_off, payload_off, version):
+def _write_body(tmp, entries, scale, word, spill, h, index_off, payload_off, version, base=None):
     with open(tmp, "wb") as f:
         head = HEADER.pack(MAGIC, version, len(entries), scale, index_off, word)
         f.write(head)
@@ -276,28 +282,42 @@ def _write_body(tmp, entries, scale, word, spill, h, index_off, payload_off, ver
             f.write(rec)
             h.update(rec)
             off += e.nbytes
-        if spill is None:
+        with contextlib.ExitStack() as files:
+            src = files.enter_context(open(spill, "rb")) if spill is not None else None
+            old = files.enter_context(open(base, "rb")) if base is not None else None
             for e in entries:
-                f.write(e.texels)
-                h.update(e.texels)
-        else:
-            with open(spill, "rb") as src:
-                for e in entries:
+                if e.from_base:
+                    _copy_range(old, e.spilled[0], e.spilled[1], f, h, e.name, e.spilled[2])
+                elif e.spilled is not None:
                     _copy_range(src, e.spilled[0], e.spilled[1], f, h, e.name)
+                else:
+                    f.write(e.texels)
+                    h.update(e.texels)
 
 
 COPY_CHUNK = 1 << 20
 
 
-def _copy_range(src, off, n, dst, h, name):
+def _copy_range(src, off, n, dst, h, name, sha=None):
+    """sha: what the bytes must hash to (a base pack's payload, which may have
+    changed since it was read)."""
     src.seek(off)
+    mine = hashlib.sha256() if sha else None
     while n:
         b = src.read(min(n, COPY_CHUNK))
         if not b:
-            raise ValueError("spill file ends inside %s's payload" % name)
+            what = "the base pack" if sha else "spill file"
+            raise ValueError("%s ends inside %s's payload" % (what, name))
         dst.write(b)
         h.update(b)
+        if mine:
+            mine.update(b)
         n -= len(b)
+    if mine and mine.hexdigest() != sha:
+        raise ValueError(
+            "%s's payload in %s is not the one unpacked: the pack changed since"
+            % (name, os.path.basename(src.name))
+        )
 
 
 def read_header(path):

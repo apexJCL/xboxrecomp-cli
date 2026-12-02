@@ -422,6 +422,36 @@ A cube map is listed and never packable (the runtime looks up no cube in a pack)
 | `--only HASH` | only this hash; wildcards work (repeatable) |
 | `--misses LOG` | only the textures this `RECOMP_TRACE=tex_pack` log missed (repeatable) |
 
+`unpack PACK`: a pack's entries as `<hash>.png` for `repack` (below), level 0 at the pack's own size, plus `index.json`. A PNG already in the folder is never overwritten.
+
+| Option | Effect |
+|---|---|
+| `--out DIR` | the folder (default `dist/enhance/unpack/`) |
+| `--only HASH` | only this hash; wildcards work (repeatable). The rest are carried as they are |
+| `--list` | print each entry (size, levels, encoding, kind), write nothing |
+| `--jobs N`, `--ignore-disk-space` | as `build` |
+
+`repack DIR`: the whole pack again from a folder `unpack` wrote, into `dist/enhance/repack/` under the pack's own name (`textures.pack`, `hud.pack`). `enhance hud --import DIR` on such a folder does the same.
+
+| Option | Effect |
+|---|---|
+| `--out DIR` | the output folder; never the unpacked pack's own |
+| `--base PACK` | the pack the folder came from, when it has moved since |
+| `--list` | print the edited entries, write nothing |
+| `--jobs N`, `--ignore-disk-space` | as `build` |
+
+```sh
+mygame enhance textures unpack dist/enhance/textures/textures.pack
+# edit some of dist/enhance/unpack/<hash>.png, at any size of the same aspect
+mygame enhance textures repack dist/enhance/unpack
+mygame package steamos --texture-pack dist/enhance/repack
+```
+
+- Untouched entries are copied from the pack byte for byte: a folder with no edit repacks to the same file. "Untouched" is the PNG file as written, or the same texels re-saved by an editor. A deleted PNG keeps its entry.
+- An edit keeps its entry's kind and its detile and mip-blend marks. Its encoding stays, except BC1 given alpha (BC3) and a size not in whole blocks (raw). A full mip chain stays full at the new size, a shorter one keeps its smallest level, one level stays one; the levels are made from the edit, as `build` makes them (straight, with the colour under alpha 0 kept, when that colour is an image).
+- Carried, never unpacked: recolour entries (palette indices, not a picture) and what `--only` left out. A pack holds no cube map.
+- Refused: another aspect than the entry's, over 16384 a side, a base whose index differs from the folder's, and a payload changed since the unpack. A PNG of a hash the pack lacks, or of a carried entry, is named and left out: new textures go in with `enhance hud --import`.
+
 `build`: the owner's texture pack, from their game files and dumps, into `dist/enhance/textures/textures.pack` and `textures-pack.toml`. A pack is owner-generated and never published. See [texture-pack.md](texture-pack.md).
 
 | Option | Effect |
@@ -527,7 +557,7 @@ mygame enhance hud --import dist/enhance/export
 
 | Option | Effect |
 |---|---|
-| `--import DIR` | the pack from this folder's `<hash>.png` files (not its subfolders), each at its own size |
+| `--import DIR` | the pack from this folder's `<hash>.png` files (not its subfolders), each at its own size. A folder `enhance textures unpack` wrote is repacked whole instead (`repack`, above) |
 | `--from-dumps DIR` | a dump (repeatable). Alone: its packable textures upscaled with xBR at `--scale` (default 2). With `--import`: what the PNGs are checked against, when the folder has no `index.json` |
 | `--misses LOG` | with `--from-dumps` alone: only the textures this log's `RECOMP_TRACE=tex_pack` lines miss (repeatable). The runtime records misses only while a pack is loaded |
 | `--only HASH` | only this hash; wildcards work (repeatable) |

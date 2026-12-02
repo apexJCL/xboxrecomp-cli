@@ -19,9 +19,11 @@ A guest with a mip chain gets a new one from the entry's level 0: the guest's
 own levels hold its old colours, and a recolour would show them at a distance.
 """
 
+import collections
 import concurrent.futures
 import fnmatch
 import hashlib
+import itertools
 import json
 import os
 import re
@@ -329,8 +331,20 @@ def _results(fn, tasks, jobs):
     if jobs == 1 or n <= 1:
         yield from map(fn, tasks)
         return
+    # A bounded window, not ex.map: map submits every task at once, and the
+    # results that finish ahead of the one awaited (a repack's encoded
+    # payloads) would pile up in memory until the loop reaches them.
+    ahead = jobs * 2
     with concurrent.futures.ProcessPoolExecutor(max_workers=jobs) as ex:
-        yield from ex.map(fn, tasks)
+        pending = collections.deque()
+        it = iter(tasks)
+        for t in itertools.islice(it, ahead):
+            pending.append(ex.submit(fn, t))
+        while pending:
+            r = pending.popleft().result()
+            for t in itertools.islice(it, 1):
+                pending.append(ex.submit(fn, t))
+            yield r
 
 
 # ---- enhance hud --import and --from-dumps -------------------------------------
@@ -463,7 +477,10 @@ def _dump_tasks(a, entries, xtd):
 
 def run(a):
     from .. import __version__
+    from . import unpack
 
+    if a.import_dir and os.path.isdir(a.import_dir) and unpack.is_unpacked(a.import_dir):
+        return unpack.from_import(a)
     _check_options(a)
     G = host.g()
     t0 = time.time()

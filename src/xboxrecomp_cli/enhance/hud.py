@@ -106,7 +106,8 @@ def configure(p):
         dest="import_dir",
         metavar="DIR",
         help="make the pack from this folder's <hash>.png files, each at its own size "
-        "(default output dist/enhance/import/; no [enhance.hud] needed)",
+        "(default output dist/enhance/import/; no [enhance.hud] needed). A folder "
+        "enhance textures unpack wrote is repacked whole, to dist/enhance/repack/",
     )
     p.add_argument(
         "--from-dumps",
