@@ -23,7 +23,7 @@ the name below is its default.
 | `config/seed_functions.json`, `config/setup-pins.json` | required | |
 | `scripts/test_gitignore.py` | required | the one test every game has (Gates) |
 | `openspec/config.yaml`, `openspec/specs/`, `openspec/changes/` | with `[public]` | without it, a note |
-| the env doc | with `[game] env_header` | `[game] env_doc`, default `docs/env.md`; a note when missing |
+| the env doc | with `[game] env_header` | `[game] env_doc`, default `docs/env.md`; a note when missing, and one when `src/env/recomp_env_game.h` exists but `env_header` is unset |
 | `.github/workflows/release-wizard.yml` | with `[wizard]` | the CLI's template (`workflow --check`) |
 | `.github/workflows/checks.yml` | with `[public]` | the CLI's template (`workflow --check`) |
 | `config/spin_waits.json`, `packaging/` files | when `[pipeline]` or `[package]` names them | a file with a template fallback is not required |
@@ -152,7 +152,9 @@ private repo with the public URL under another name keeps the problems.
 `public audit` and `export` always check them.
 
 Notes: no `openspec/` without `[public]`; an unknown top-level name; an env
-header without its doc; a plain clone of the public repo.
+header without its doc; a `src/env/recomp_env_game.h` that `[game]
+env_header` does not name (set it, and `env_doc` when the rows are not in
+`docs/env.md`); a plain clone of the public repo.
 
 ## Publishing
 

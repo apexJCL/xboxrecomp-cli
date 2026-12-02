@@ -144,6 +144,53 @@ def test_doctor_line_without_a_file_or_with_a_bad_one(tmp_path):
     assert config_defaults.doctor_line(p).startswith("config.default.toml: unreadable (")
 
 
+def test_missing_names_the_template_rows_a_file_leaves_out(tmp_path):
+    p = str(tmp_path / "config.default.toml")
+    tmpl = config_defaults.template_text("G")
+    write(p, tmpl)
+    assert config_defaults.missing(p) == []
+    assert config_defaults.missing_line(p) == ""
+    # The template's commented rows count as rows: [present] shader and the
+    # whole [textures] table are listed but not set.
+    listed = config_defaults.listed_keys(tmpl)
+    for k in ("present.shader", "present.profile", "textures.pack", "textures.text"):
+        assert k in listed
+    assert "render.scale" in listed and "system.language" in listed
+    # A row set, or commented under its own header, is there; the menu rows
+    # are menu_warnings' and never named here.
+    write(
+        p,
+        tmpl.replace("ao_suited = true", "#ao_suited = true")
+        .replace("\nvolume = 100", "\n")
+        .replace('# shader = "none"', "")
+        .replace("# [textures]", "")
+        .replace("enabled = true", "")
+        .replace("menu.open =", "menu.oops ="),
+    )
+    # Its header gone, the [textures] rows sit under [system] in a comment.
+    assert config_defaults.missing(p) == [
+        "present.shader",
+        "audio.volume",
+        "textures.pack",
+        "textures.font",
+        "textures.text",
+    ]
+    line = config_defaults.missing_line(p)
+    assert line.startswith(
+        "config.default.toml lacks the template's rows present.shader, audio.volume,"
+    )
+    assert line.endswith("templates/new-game/packaging/config.default.toml")
+    # A comment's indented continuation is no row, nor is a key outside any
+    # table; a quoted key is one.
+    write(p, 'stray = 1\n[render]\n                # aniso = 0\n"scale" = 1\n')
+    assert "render.aniso" in config_defaults.missing(p)
+    assert "render.scale" not in config_defaults.missing(p)
+    # No file, or an unreadable one: doctor_line says so, missing_line is quiet.
+    assert config_defaults.missing_line(str(tmp_path / "none.toml")) == ""
+    write(p, "[present\n")
+    assert config_defaults.missing_line(p) == ""
+
+
 @pytest.mark.skipif(
     not TOOLKIT,
     reason="no toolkit checkout beside the CLI",

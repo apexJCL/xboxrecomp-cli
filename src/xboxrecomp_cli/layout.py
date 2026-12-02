@@ -657,6 +657,22 @@ def template_problems(game):
     return out
 
 
+def env_header_notes(game):
+    """A game env header at the standard path that game.toml does not name:
+    doctor's game env line, the env doc note above and the CLI's readers
+    of [game] env_header all pass it over. env_doc goes with it when the
+    rows are documented elsewhere than docs/env.md."""
+    from . import adx
+
+    m = game.m
+    if m["game"]["env_header"] or not os.path.isfile(game.path(adx.ENV_HEADER)):
+        return []
+    return [
+        '%s exists but [game] env_header is unset: set env_header = "%s", and env_doc'
+        " unless its rows are in %s" % (adx.ENV_HEADER, adx.ENV_HEADER, env_doc(m))
+    ]
+
+
 def report(game, strict=False):
     """{"problems": [...], "notes": [...]}: the layout block of the working
     tree. Never raises unless strict: doctor runs it on any tree, a
@@ -685,6 +701,7 @@ def _report(game, strict=False):
         notes.append(
             "%s has no doc: every env key gets a row in %s" % (m["game"]["env_header"], env_doc(m))
         )
+    notes += env_header_notes(game)
     pub = m.get("public")
     w = m.get("wizard")
     if pub and w and w["repo"] and manifest.repo_id(w["repo"]) != manifest.repo_id(pub["url"]):

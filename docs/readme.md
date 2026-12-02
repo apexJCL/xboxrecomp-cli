@@ -58,8 +58,8 @@ or enhancement the in-game menu lists, in four columns:
 
 - **Mod**: the name as the menu shows it: a mod's page title on the Mods
   page, or the option's label on the other pages.
-- **Menu page**: where it is (Render, Shaders, Pack, Game, Mods,
-  Controls).
+- **Menu page**: where it is (Render, Shaders, Pack, Audio, Game, Mods,
+  Controls), in the menu's own order.
 - **What it does**: one plain sentence, from the mod's own summary, About
   text or help line; no internals.
 - **Default**: the value the menu shows on a fresh install, in the menu's

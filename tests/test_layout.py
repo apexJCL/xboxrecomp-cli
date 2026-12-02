@@ -129,6 +129,23 @@ def test_public_needs_checks_and_openspec(g):
 
 
 @needs_git
+def test_an_unnamed_env_header_is_a_note(g):
+    def notes():
+        return [n for n in layout.report(g)["notes"] if "env_header is unset" in n]
+
+    assert notes() == []
+    write(g.path("src", "env", "recomp_env_game.h"), "/* rows */\n")
+    assert notes() == [
+        "src/env/recomp_env_game.h exists but [game] env_header is unset: set env_header ="
+        ' "src/env/recomp_env_game.h", and env_doc unless its rows are in docs/env.md'
+    ]
+    assert layout.report(g)["problems"] == []
+    # Named, the note goes; the doc note covers a missing env_doc file.
+    g.m["game"]["env_header"] = "src/env/recomp_env_game.h"
+    assert notes() == []
+
+
+@needs_git
 def test_layout_main_and_extra(g):
     os.makedirs(g.path("src", "host"))
     os.rename(g.path("src", "main.c"), g.path("src", "host", "main.c"))

@@ -237,6 +237,11 @@ the file `new` writes, and names each key set to another value, such as
 `present.pacing = "spin" (toolkit "sleep")`. A game may keep one on
 purpose, so it is a note: it never changes `next:` or the exit status.
 Keys the toolkit file lacks (the game's own, `[input]`) are not compared.
+A second note names the template's rows the file leaves out, commented
+rows included (`present.shader`, the `[textures]` table): the toolkit's
+default holds for them, but a player reads the file for the options there
+are, so each goes in, set or as a comment. The menu rows are left to the
+`warning: menu:` lines.
 Only a build with the enhancements layer (`-DXBOXRECOMP_ENHANCE=ON`) reads
 the file; without it the line still checks the file the release ships.
 

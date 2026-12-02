@@ -902,9 +902,44 @@ def config_argv():
 def load_golden():
     with open(GOLDEN_JSON, encoding="utf-8") as f:
         g = json.load(f)
+    check_stock_pins(g)
     check_anchor_chains(g)
     check_pad_scripts(g)
     return g
+
+
+# The env every golden.json pins for all its scenarios: the menu and the
+# stats strip draw over the frame, and a ported game ships the menu on
+# (config.default.toml), so a golden must say off itself; RECOMP_CONFIG=none
+# keeps the player's saved config, and the defaults file, out of the run.
+# A scenario may not lift them: its frames would not be stock.
+STOCK_PINS = {"RECOMP_MENU": "0", "RECOMP_OVERLAY_STATS": "0", "RECOMP_CONFIG": "none"}
+
+
+def stock_pin_errors(g):
+    """What golden.json leaves out of STOCK_PINS, or a scenario overrides."""
+    env = g.get("env", {})
+    out = [
+        "env pins %s=%s, not %r" % (k, v, env[k]) if k in env else "env lacks %s=%s" % (k, v)
+        for k, v in STOCK_PINS.items()
+        if env.get(k) != v
+    ]
+    for scen, sc in g.get("scenarios", {}).items():
+        over = [k for k in STOCK_PINS if k in sc.get("env", {})]
+        if over:
+            out.append("%s: sets %s, which golden.json env pins" % (scen, ", ".join(over)))
+    return out
+
+
+def check_stock_pins(g):
+    """Exit when golden.json does not keep every scenario stock: the menu,
+    the stats strip and the player's config off (STOCK_PINS)."""
+    errs = stock_pin_errors(g)
+    if errs:
+        sys.exit(
+            "golden: golden.json must pin %s in env and no scenario may set them: %s"
+            % (" ".join("%s=%s" % kv for kv in STOCK_PINS.items()), "; ".join(errs))
+        )
 
 
 def check_pad_scripts(g):

@@ -366,6 +366,9 @@ def doctor_report():
     dl = config_defaults.doctor_line(cfg)
     if dl:
         lines.append("defaults:   " + dl)
+    ml = config_defaults.missing_line(cfg)
+    if ml:
+        lines.append("            " + ml)
     from . import manifest
 
     if manifest.builds_enhance(g.m):

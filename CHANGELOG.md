@@ -13,6 +13,15 @@ a release by its tag in `game.toml`'s `[cli]` table.
   again with the edited ones re-encoded and the rest copied byte for byte,
   so an owner customises the pack `build` made without losing it.
   `enhance hud --import` on an unpacked folder repacks it.
+- Doctor notes the template's `config.default.toml` rows a game's file
+  leaves out, commented rows included, and a `src/env/recomp_env_game.h`
+  that `[game] env_header` does not name.
+
+### Changed
+- `golden` refuses a `golden.json` whose `env` does not pin
+  `RECOMP_MENU=0`, `RECOMP_OVERLAY_STATS=0` and `RECOMP_CONFIG=none`, or
+  a scenario that sets one of them: a ported game ships the menu on, so a
+  golden must turn it off itself.
 
 ## [0.24.0] - 2026-12-01
 

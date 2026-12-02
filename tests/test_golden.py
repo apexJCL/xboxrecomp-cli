@@ -155,6 +155,7 @@ def test_anchor_after_unknown_or_cyclic_exits():
 
 def make_golden(tmp, frame, anchors=None, extra=None):
     g = {
+        "env": dict(G.STOCK_PINS),
         "compare": {
             "pixel_tol": 8,
             "max_channel_mae": 1.0,
@@ -957,6 +958,33 @@ def test_anchor_chains_checked_at_load():
         assert G.load_golden()["scenarios"]["s"]["anchors"]["f"]["after"] == "e"
 
 
+def test_stock_pins_checked_at_load():
+    """golden.json pins the menu, the stats strip and the player's config
+    off for every scenario (cat's own test, moved into the CLI)."""
+    pins = {"RECOMP_MENU": "0", "RECOMP_OVERLAY_STATS": "0", "RECOMP_CONFIG": "none"}
+    assert G.STOCK_PINS == pins
+    with tempfile.TemporaryDirectory() as tmp:
+        frame = paced_frame(tmp)
+        G.GOLDEN_JSON = make_golden(tmp, frame)
+        assert G.load_golden()["env"] == pins
+        assert G.stock_pin_errors({"env": pins, "scenarios": {"s": {"env": {}}}}) == []
+        for key in pins:
+            env = {k: v for k, v in pins.items() if k != key}
+            assert G.stock_pin_errors({"env": env}) == ["env lacks %s=%s" % (key, pins[key])]
+            assert G.stock_pin_errors({"env": dict(pins, **{key: "1"})}) == [
+                "env pins %s=%s, not '1'" % (key, pins[key])
+            ]
+            # A scenario may not set one, even to the pinned value.
+            g = {"env": pins, "scenarios": {"s": {"env": {key: pins[key]}}}}
+            assert G.stock_pin_errors(g) == ["s: sets %s, which golden.json env pins" % key]
+            G.GOLDEN_JSON = make_golden(tmp, frame, extra={"env": {key: "1"}})
+            assert exits(G.load_golden)
+        G.GOLDEN_JSON = os.path.join(tmp, "golden.json")
+        with open(G.GOLDEN_JSON, "w", encoding="utf-8") as f:
+            json.dump({"scenarios": {}}, f)
+        assert exits(G.load_golden)
+
+
 def test_verdict_window_widens_dumps_and_needs():
     from xboxrecomp_cli import golden_run as GR
 
@@ -1084,7 +1112,9 @@ def test_skipped_frames_are_not_planned_on_their_backend():
     with tempfile.TemporaryDirectory() as tmp:
         G.GOLDEN_JSON = os.path.join(tmp, "golden.json")
         with open(G.GOLDEN_JSON, "w", encoding="utf-8") as f:
-            json.dump({"compare": {}, "scenarios": {"s": dict(sc, seconds=1)}}, f)
+            json.dump(
+                {"env": G.STOCK_PINS, "compare": {}, "scenarios": {"s": dict(sc, seconds=1)}}, f
+            )
         log = os.path.join(tmp, "log")
         with open(log, "w", encoding="utf-8") as f:
             f.write("\n".join(metal_log({n: 1 for n in range(1, 130)})) + "\n")

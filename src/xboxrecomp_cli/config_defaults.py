@@ -120,6 +120,44 @@ def drift(path):
     ]
 
 
+# A key line, set or commented out ("# shader = ..."), and a table header,
+# commented out too ("# [textures]"): the rows a defaults file lists. A
+# comment's continuation lines are indented, so they never match.
+_ROW = re.compile(r"(?:#\s*)?([A-Za-z0-9_-]+|\"[^\"]+\")\s*=")
+_HEADER = re.compile(r"(?:#\s*)?\[([A-Za-z0-9_.-]+)\]\s*(?:#.*)?$")
+
+
+def listed_keys(text):
+    """{dotted key} of the rows text lists, the commented-out ones included,
+    in the file's order: the reader of a defaults file finds an option there
+    whether it is set or shown at its default in a comment."""
+    out, cur = {}, None
+    for line in text.splitlines():
+        m = _HEADER.match(line)
+        if m:
+            cur = m.group(1)
+            continue
+        m = _ROW.match(line)
+        if m and cur:
+            out[cur + "." + m.group(1).strip('"')] = None
+    return list(out)
+
+
+def missing(path):
+    """[dotted key] of the template's rows (its commented ones included) that
+    the game's file neither sets nor lists in a comment, in the template's
+    order. The menu rows are left to menu_warnings, which says more. Raises
+    OSError, UnicodeDecodeError or tomllib.TOMLDecodeError."""
+    with open(path, encoding="utf-8") as f:
+        text = f.read()
+    have = set(flatten(tomllib.loads(text))) | set(listed_keys(text))
+    return [
+        k
+        for k in listed_keys(template_text(""))
+        if k not in have and k not in PORT and not k.startswith(ACTIONS)
+    ]
+
+
 def toml_value(v):
     if isinstance(v, bool):
         return "true" if v else "false"
@@ -147,6 +185,24 @@ def doctor_line(path):
             % (k, toml_value(g), "new games" if k in PORT else "toolkit", toml_value(t))
             for k, g, t in diff
         ),
+    )
+
+
+def missing_line(path):
+    """doctor's note on the template's rows the game's file leaves out, or ''
+    (none, or no readable file: doctor_line says so). A note, not a
+    problem: the toolkit's default holds for a key the file leaves out, but
+    a player reads the file for the options there are, so each one goes in,
+    set or as a comment, with the template's line and comment."""
+    try:
+        keys = missing(path)
+    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError):
+        return ""
+    if not keys:
+        return ""
+    return (
+        "%s lacks the template's rows %s: copy each line and its comment, set or"
+        " commented, from the CLI's templates/new-game/packaging/%s" % (NAME, ", ".join(keys), NAME)
     )
 
 
