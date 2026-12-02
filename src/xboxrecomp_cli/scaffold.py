@@ -152,6 +152,12 @@ game_files = "game_files"
 # [public.recomp]). Only facts the repo vouches for; no unchecked IDs.
 # [public.recomp]
 # status = "exploring"
+# The DecompBuddy listing: every export writes .decompbuddy.json from
+# these keys and their defaults (docs/manifest.md, [public.decompbuddy]).
+# Plain text, https links only.
+# [public.decompbuddy]
+# description = "A native port of @NAME@ (original Xbox), built from your own disc."
+# art = "docs/images/cover.png"
 
 # The player's build wizard (needs [package]): `@SLUG@ wizard build` makes
 # its Windows, macOS and Linux downloads for a release tag, and
@@ -174,6 +180,12 @@ game_files = "game_files"
 # kind = "bool"
 # default = false
 # config = "present.fullscreen"
+# # RecompLauncher's recomplauncher.json in each wizard archive
+# # (docs/manifest.md, [wizard.launcher]).
+# [wizard.launcher]
+# help = "Point it at the disc image you made from your own copy."
+# # Redump's name, size and crc32 for each verified dump; never a guess.
+# # [[wizard.launcher.dumps]]
 """
 
 # Files `new` copies from this CLI's templates/new-game/, @KEY@ filled.

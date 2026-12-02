@@ -429,6 +429,28 @@ two entries share a url.
 | `url` | required | Its page, `https://` with no spaces or control characters: the GitHub page when there is one. |
 | `own` | `false` | `true` for the game's own repository: listed with my repos, first. |
 
+## [wizard.launcher]
+
+This table is optional. The keys add to the `recomplauncher.json` that
+[RecompLauncher](https://recomplauncher.com) reads from the top of each
+wizard archive (`wizard launcher` prints it, and `wizard launcher --check
+FILE` checks any file). Every key has a default, so a game without the table
+gets a complete file. The file asks the player for their disc, an Xbox disc
+image (`.iso`, `.xiso`) or its extracted folder, and checks it for
+`default.xbe`. The wizard is the one program it names: `prepare` builds the
+game from the disc and `start` plays it. Those need the wizard's headless
+`--prepare` and `--play`, so `wizard build` embeds the file only once the
+wizard has them (the CLI's `launcher.WIZARD_HEADLESS`). Until then, the
+file is printed and checked only.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `label` | `"Your <name> disc: an Xbox disc image (.iso) or its extracted folder"` | What the setup screen asks for. |
+| `help` | `""` | A line under the label. |
+| `dumps` | `[]` | `[[wizard.launcher.dumps]]`: `name` (required, "Matches the verified <name> disc"), `size` (bytes), `crc32` (required, 8 hex digits). Taken from Redump; never made up. A disc that matches gets the verified badge, and one that doesn't still works. |
+
+Without dumps, doctor's layout block notes it for a public wizard.
+
 
 ## [public]
 
@@ -490,6 +512,31 @@ primary source stays empty.
 | `help` | `[]` | Short phrases, one per thing the project would welcome a hand with. |
 | `tags` | `[]` | Free tags. |
 | `notes` | `""` | What works, what is next. |
+
+Without the table, doctor's layout block notes it for a game with
+`[public]`.
+
+## [public.decompbuddy]
+
+This table is optional. Every export writes a `.decompbuddy.json` at the
+public tree's root, the listing [DecompBuddy](https://decompbuddy.com)
+reads, from these keys and their defaults (in history mode `public
+decompbuddy --write` writes it, and once the table exists the layout block
+wants it current).
+`public decompbuddy` prints it, and `public decompbuddy --check FILE`
+checks any file. DecompBuddy ignores a file that breaks any rule, so the
+manifest does not load unless the file passes. Every text is plain: no `<`
+or `>`, no markdown links or headings. `discord` and `video` are
+`https://`. Lengths count UTF-16 units, as the site does.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `title` | `[game] name` | 80 characters at most. |
+| `description` | "A native port of <name> (original Xbox) for <`[wizard] targets`>, made by static recompilation." | 600 characters at most. |
+| `art` | `""` (left out) | An image's path in the repo (`.png`, `.jpg`, `.jpeg`, `.webp`, `.gif`); the export refuses one that is not in the tree. |
+| `install_notes` | the wizard builds the game from the player's own disc, and no game files are included | 1500 characters at most. |
+| `discord` | `""` (left out) | `https://discord.gg/<code>` or `https://discord.com/invite/<code>`. |
+| `video` | `""` (left out) | A YouTube link. |
 
 Without the table, doctor's layout block notes it for a game with
 `[public]`.

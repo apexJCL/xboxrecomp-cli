@@ -343,7 +343,7 @@ is a follow-up.
 ## For players
 
 1. Open the game's **Releases** page and download the wizard for your
-   computer: the file whose name ends in `windows-x64.zip`, `macos.zip`
+   computer: the file whose name ends in `windows-x64.zip`, `macos-arm64.zip`
    or `linux-x64.tar.gz` (`SHA256SUMS` on the same page is optional: it
    lets you verify the download).
 2. Open it (below, for your computer).
@@ -635,7 +635,7 @@ to `dist/wizard/`:
 
 | Asset | Built on | How |
 |---|---|---|
-| `<slug>-wizard-<tag>-macos.zip` | macOS | `go build` for arm64 and amd64, `lipo`, `fyne package` (the app bundle, its `.icns` from `Icon.png`), a zip with fixed dates |
+| `<slug>-wizard-<tag>-macos-arm64.zip` | macOS | `go build` for arm64 and amd64, `lipo`, `fyne package` (the app bundle, its `.icns` from `Icon.png`), a zip with fixed dates. The app is universal, but the name says `arm64`: the games build for Apple silicon only, and launchers pick a file by its OS and CPU words |
 | `<slug>-wizard-<tag>-windows-x64.zip` | macOS or Linux | `go build` with llvm-mingw's clang (`-H windowsgui`) and the icon as a resource (`llvm-windres` into `cmd/wizard/rsrc_windows_amd64.syso`), a zip with fixed dates |
 | `<slug>-wizard-<tag>-linux-x64.tar.gz` | any host with Docker | `docker build --output` from `wizard/linux/Dockerfile` on the pinned builder image; no bind mounts. The tar holds the binary, `<slug>-wizard.png`, `<slug>-wizard.desktop` and `NOTICES.txt` |
 | `SHA256SUMS` | | the archives |

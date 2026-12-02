@@ -817,7 +817,7 @@ def test_parse_only():
 
 def test_names_and_ids():
     assert wizard_build.asset_names("blinx2", "v0.4.0") == {
-        "macos": "blinx2-wizard-v0.4.0-macos.zip",
+        "macos": "blinx2-wizard-v0.4.0-macos-arm64.zip",
         "windows": "blinx2-wizard-v0.4.0-windows-x64.zip",
         "linux": "blinx2-wizard-v0.4.0-linux-x64.tar.gz",
     }

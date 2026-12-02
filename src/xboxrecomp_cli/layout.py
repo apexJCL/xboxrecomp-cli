@@ -30,6 +30,7 @@ OPTIONAL = (
     "NOTICE",
     "TESTING.md",
     ".recomp.json",
+    ".decompbuddy.json",
 )
 # Private working notes: never exported, and never tracked in history mode
 # (globs as glob_match() reads them). [public] exclude adds to these and
@@ -713,7 +714,9 @@ def _report(game, strict=False):
             "no [public.recomp]: the public repo has no .recomp.json for recomp.fyi"
             " (docs/manifest.md)"
         )
+    notes += launcher_notes(m)
     problems += recomp_problems(game)
+    problems += decompbuddy_problems(game)
     problems += template_problems(game)
     problems += ignore_problems(game)
     problems += shared_features.problems(game)
@@ -788,6 +791,67 @@ def recomp_problems(game):
     if have is not None:
         out += ["%s: %s" % (recomp_json.FILE, e) for e in recomp_json.check_text(have)]
     return out
+
+
+def launcher_notes(m):
+    """The launcher listing keys a public game leaves to their defaults."""
+    from . import launcher
+
+    out = []
+    if "public" in m and "decompbuddy" not in m["public"]:
+        out.append(
+            "no [public.decompbuddy]: %s has only the default title, description and install"
+            " notes (docs/manifest.md)" % launcher.DB_FILE
+        )
+    if launcher.rl_wanted(m) and not (m["wizard"].get("launcher") or {}).get("dumps"):
+        out.append(
+            "no [[wizard.launcher.dumps]]: %s gives no verified-disc badge (Redump name,"
+            " size, crc32; docs/manifest.md)" % launcher.RL_FILE
+        )
+    return out
+
+
+def decompbuddy_problems(game):
+    """The working tree's .decompbuddy.json: export mode makes it, so a copy
+    at the root is a second source; history mode pushes the tree, so the
+    file is there and says what the manifest does."""
+    from . import launcher
+
+    m = game.m
+    path = game.path(launcher.DB_FILE)
+    have = None
+    if os.path.isfile(path):
+        with open(path, encoding="utf-8", errors="replace") as f:
+            have = f.read()
+    if launcher.db_wanted(m):
+        if m["public"]["mode"] == "export":
+            if have is not None:
+                return [
+                    "%s at the root: public export makes it (remove the file)" % launcher.DB_FILE
+                ]
+            return []
+        # History mode pushes the tree as it is, so a tracked copy must say
+        # what the manifest does; without the table a game keeps none, as
+        # an older game did (the note asks for the table).
+        if have is None and "decompbuddy" not in m["public"]:
+            return []
+        out = []
+        art = launcher.db_document(m).get("art")
+        if art and not os.path.isfile(game.path(*art.split("/"))):
+            out.append("%s: art %s is not in the tree" % (launcher.DB_FILE, art))
+        if have != launcher.db_text(m):
+            return out + [
+                "%s %s game.toml: %s public decompbuddy --write, and commit it"
+                % (
+                    launcher.DB_FILE,
+                    "missing, wanted by" if have is None else "differs from",
+                    game.slug,
+                )
+            ]
+        return out
+    if have is not None:
+        return ["%s: %s" % (launcher.DB_FILE, e) for e in launcher.db_check_text(have)]
+    return []
 
 
 def text_lines(rep):

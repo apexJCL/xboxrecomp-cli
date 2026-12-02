@@ -354,6 +354,17 @@ SPEC = {
         "option": (TABLES, []),
         "credit": (TABLES, []),
     },
+    # recomplauncher.json in the wizard's release archives (RecompLauncher;
+    # launcher.py): what it asks the player for. Every key has a default;
+    # dumps only from Redump, never made up (none: no verified badge).
+    "wizard.launcher": {
+        # Empty: "Your <name> disc: an Xbox disc image (.iso) or its
+        # extracted folder".
+        "label": (STR, ""),
+        "help": (STR, ""),
+        # [[wizard.launcher.dumps]]: name, size (bytes), crc32 (8 hex).
+        "dumps": (TABLES, []),
+    },
     # The public repo and how a round reaches it (public.py; docs/layout.md).
     # Published with the tree, so nothing private goes here: the patterns
     # and rewrite rules live in $XBR_PUBLIC_DIR.
@@ -409,6 +420,25 @@ SPEC = {
         "help": (STRS, []),
         "tags": (STRS, []),
         "notes": (STR, ""),
+    },
+    # The public tree's .decompbuddy.json (DecompBuddy; launcher.py): every
+    # export writes one, and these keys replace its defaults. Plain text,
+    # no < or >, no markdown links.
+    "public.decompbuddy": {
+        # Empty: [game] name. 80 characters at most.
+        "title": (STR, ""),
+        # Empty: "A native port of <name> (original Xbox) for <targets>, made
+        # by static recompilation." 600 at most.
+        "description": (STR, ""),
+        # An image's path in the repo (it must be in the export).
+        "art": (STR, ""),
+        # Empty: the wizard builds the game from the player's own disc, no
+        # game files included. 1500 at most.
+        "install_notes": (STR, ""),
+        # https://discord.gg/<code> or https://discord.com/invite/<code>.
+        "discord": (STR, ""),
+        # A YouTube link.
+        "video": (STR, ""),
     },
     # Mod hook slots (mod-connectivity-layer D3): the functions recomp
     # wraps with a pre and post dispatch, by VA ("0x0003B180") or by a
@@ -896,6 +926,9 @@ def _check_public(m):
         # What the file would say, checked against the schema: a manifest
         # that cannot make a valid .recomp.json does not load.
         errors += ["public.recomp: " + e for e in recomp_json.validate(recomp_json.document(m))]
+    from . import launcher
+
+    errors += launcher.db_problems(m)
     # A [wizard] repo naming another repo is doctor's layout problem, not
     # a load error: the game still builds while it moves.
     return errors
@@ -1606,6 +1639,9 @@ def _check_values(m):
     if m["pipeline"]["split"] <= 0:
         errors.append("pipeline.split: must be positive")
     errors += _check_wizard(m)
+    from . import launcher
+
+    errors += launcher.rl_problems(m)
     errors += _check_public(m)
     errors += _check_mods(m)
     errors += _check_extract(m)

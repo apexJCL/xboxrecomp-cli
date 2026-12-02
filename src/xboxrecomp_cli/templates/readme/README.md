@@ -21,7 +21,7 @@
 > | Your computer | Download |
 > |---|---|
 > | Windows 10 or 11 (x86-64) | `@SLUG@-wizard-<version>-windows-x64.zip` |
-> | Mac (Apple silicon) | `@SLUG@-wizard-<version>-macos.zip` |
+> | Mac (Apple silicon) | `@SLUG@-wizard-<version>-macos-arm64.zip` |
 > | Steam Deck or Linux PC | `@SLUG@-wizard-<version>-linux-x64.tar.gz` |
 <!-- /xbr:readme:download -->
 

@@ -855,7 +855,7 @@ head for each `[cli]` and `[toolkit]` pin. Needs the network.
 and MinGit releases (the player's downloads, by sha256); the build's own
 pins move by hand ([wizard.md](wizard.md#the-pins)).
 
-### `mygame wizard <config|build|check|font>`
+### `mygame wizard <config|build|check|font|launcher>`
 
 The player's build wizard for a release tag ([wizard.md](wizard.md)).
 Needs `[wizard]` in `game.toml` and a CLI checkout (the bootstrap's).
@@ -866,6 +866,7 @@ Needs `[wizard]` in `game.toml` and a CLI checkout (the bootstrap's).
 | `build` | the macOS, Windows and Linux assets and `SHA256SUMS` in `dist/wizard/` |
 | `check` | the Go module's gates, then two builds with equal sha256s |
 | `font [--json]` | whether `[enhance.hud] font` is installed here, by `enhance hud`'s own lookup: `{"font", "found", "path"}` with `--json`; the wizard's `font_hint` reads it |
+| `launcher` | print the `recomplauncher.json` ([RecompLauncher](https://recomplauncher.com)) that `[wizard.launcher]` and its defaults make at the tag; `--check FILE` checks any file instead. `build` puts it at the top of every archive once the wizard has its headless `--prepare` and `--play` ([manifest.md](manifest.md#wizardlauncher)) |
 
 | Option | Effect |
 |---|---|
@@ -875,8 +876,9 @@ Needs `[wizard]` in `game.toml` and a CLI checkout (the bootstrap's).
 | `--out DIR` | `build`: the output folder (default `dist/wizard/`) |
 | `--no-build` | `check`: the gates only |
 | `--name NAME` | `font`: look for this full name instead (to try the missing case) |
+| `--check FILE` | `launcher`: check FILE against the schema's rules; exit 1 on a problem |
 
-### `mygame public <init|export|pr|audit|recomp>`
+### `mygame public <init|export|pr|audit|recomp|decompbuddy>`
 
 Maintainers: the game's public repository, from `[public]`
 ([layout.md](layout.md#publishing) has the modes, the guard and the private
@@ -889,6 +891,7 @@ inputs). The CLI never pushes; `export` prints the push.
 | `pr NAME [REF]` | a fork's upstream PR branch (needs `[public] upstream`): REF's commits upstream lacks (default HEAD), audited as history mode does, put in `refs/public-pr/NAME`, and the push to `pr/NAME` and its close printed |
 | `audit [BASE..TIP]` | what the push would publish (default `<remote>/<branch>..refs/public/<branch>`): added lines, paths, messages, identities, new tags, the tree, the layout block and the `[cli]` and `[toolkit]` tags |
 | `recomp` | prints the `.recomp.json` (the [recomp.fyi](https://recomp.fyi/spec) format) that `[public.recomp]` makes; exit 1 without the table |
+| `decompbuddy` | prints the `.decompbuddy.json` (DecompBuddy's listing) that `[public.decompbuddy]` and its defaults make; every export writes it |
 
 | Option | Effect |
 |---|---|
@@ -900,6 +903,7 @@ inputs). The CLI never pushes; `export` prints the push.
 | `--all` | `audit`: in export mode a dry-run export of HEAD, in history mode every tracked file and the whole history |
 | `--write` | `recomp`: write the file at the game root for history mode to track; refused in export mode, which makes it in the public tree |
 | `--check [FILE]` | `recomp`: check FILE (default the root's `.recomp.json`) against the v1 schema; exit 1 on a problem. Needs no `[public]` |
+| `--write`, `--check [FILE]` | `decompbuddy`: the same, for `.decompbuddy.json` and DecompBuddy's rules |
 
 Exit 1 on a hit (no ref moves), 2 when a check cannot run: no private
 patterns, no network, an `XBR_PUBLIC_DIR` inside the work tree, no

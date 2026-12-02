@@ -14,6 +14,7 @@ import argparse
 import json
 import os
 import subprocess
+import sys
 import tomllib
 
 from . import credits, gitpin, host, manifest, toolkit
@@ -277,10 +278,9 @@ def without_enhance(options, reads, pin, layer_off=False):
     return kept, left
 
 
-def resolve(G, tag="", dev=False):
-    """(config dict, icon bytes) for game G at the release: the manifest
-    read from the tag's tree, validated, with the file rules. The icon is
-    None when the game sets none (the wizard's own then applies)."""
+def release_manifest(G, tag="", dev=False):
+    """(manifest, release, reader) for game G at the release: game.toml as
+    the tag's tree has it, loaded, with a [wizard] table."""
     if "wizard" not in G.m:
         raise CliError("game.toml has no [wizard] table: this game has no wizard (docs/wizard.md)")
     rel = release(G.root, tag, dev)
@@ -291,6 +291,14 @@ def resolve(G, tag="", dev=False):
     m = manifest.parse_text(text.decode("utf-8"), "%s:%s" % (rel["tag"] or ".", manifest.FILE))
     if "wizard" not in m:
         raise CliError("%s's game.toml has no [wizard] table" % rel["tag"])
+    return m, rel, read
+
+
+def resolve(G, tag="", dev=False):
+    """(config dict, icon bytes) for game G at the release: the manifest
+    read from the tag's tree, validated, with the file rules. The icon is
+    None when the game sets none (the wizard's own then applies)."""
+    m, rel, read = release_manifest(G, tag, dev)
     errors, options = problems(m, read, package_flags(), package_flags(valued=True))
     if errors:
         raise CliError("game.toml [wizard]:\n  " + "\n  ".join(errors))
@@ -341,6 +349,34 @@ def font_report(m, name=""):
     return {"font": want, "found": path is not None, "path": path}
 
 
+def launcher_cmd(G, a):
+    from . import launcher
+
+    if a.check:
+        try:
+            with open(a.check, encoding="utf-8") as f:
+                text = f.read()
+        except (OSError, UnicodeDecodeError) as e:
+            raise CliError("%s: %s" % (a.check, e)) from e
+        problems = launcher.rl_check_text(text)
+        for e in problems:
+            print("%s: %s" % (a.check, e))
+        if not problems:
+            print("%s: valid (%s)" % (a.check, launcher.RL_SCHEMA_URL))
+        return 1 if problems else 0
+    m = release_manifest(G, a.tag, a.dev)[0]
+    if not launcher.rl_wanted(m):
+        raise CliError("a private [wizard] has no release to carry %s" % launcher.RL_FILE)
+    print(launcher.rl_text(m), end="")
+    if not launcher.WIZARD_HEADLESS:
+        print(
+            "note: wizard build leaves it out of the archives until the wizard has"
+            " --prepare and --play (openspec launcher-manifests, phase 2)",
+            file=sys.stderr,
+        )
+    return 0
+
+
 def config_json(cfg):
     return json.dumps(cfg, indent=2, sort_keys=True, ensure_ascii=False) + "\n"
 
@@ -357,6 +393,16 @@ def configure(p):
             action="store_true",
             help="developers: the working tree as it is, no tag (what --game DIR mode reads)",
         )
+    r = sub.add_parser(
+        "launcher",
+        description="the recomplauncher.json (RecompLauncher) the wizard archives carry, from"
+        " [wizard.launcher] and its defaults: print it, or check a file",
+    )
+    r.add_argument("--tag", default="", help="the release tag (default: the one on HEAD)")
+    r.add_argument("--dev", action="store_true", help="developers: the working tree, no tag")
+    r.add_argument(
+        "--check", default="", metavar="FILE", help="check FILE against the schema's rules instead"
+    )
     f = sub.add_parser(
         "font",
         description="whether [enhance.hud] font is installed here, by the lookup "
@@ -396,6 +442,8 @@ def run(a):
         cfg, _ = resolve(G, a.tag, a.dev)
         print(config_json(cfg), end="")
         return 0
+    if a.action == "launcher":
+        return launcher_cmd(G, a)
     if a.action == "font":
         r = font_report(G.m, a.name)
         if a.json:

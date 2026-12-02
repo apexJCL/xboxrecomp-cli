@@ -37,7 +37,7 @@ import subprocess
 import sys
 import time
 
-from . import host, layout, manifest, recomp_json
+from . import host, launcher, layout, manifest, recomp_json
 from .host import CliError
 
 EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
@@ -506,6 +506,7 @@ def build_tree(ctx, ref, rules=None):
     finally:
         blobs.close()
     problems += recomp_entry(ctx, keep, rules)
+    problems += decompbuddy_entry(ctx, keep, rules)
     names = sorted(
         {
             "/".join(path.split("/")[: i + 1])
@@ -563,6 +564,27 @@ def recomp_entry(ctx, keep, rules):
     problems += [h + " (a !fail check)" for h in line_hits(rules.fails, recomp_json.FILE, text)]
     sha = ctx.git.out("hash-object", "-w", "--stdin", input=text.encode()).strip()
     keep.append(("100644", sha, recomp_json.FILE))
+    return problems
+
+
+def decompbuddy_entry(ctx, keep, rules):
+    """The export's .decompbuddy.json, from [public.decompbuddy] and its
+    defaults, added to keep; its art must be a file of the same tree. A
+    tracked copy is refused: the manifest is the one source. Checked like
+    every exported blob, never rewritten."""
+    f = launcher.DB_FILE
+    if any(e[2] == f for e in keep):
+        return ["refused %s: tracked, and public export writes it (drop the file)" % f]
+    m = ctx.game.m
+    text = launcher.db_text(m)
+    problems = ["%s: %s" % (f, e) for e in launcher.db_check_text(text)]
+    art = launcher.db_document(m).get("art")
+    if art and not any(e[2] == art for e in keep):
+        problems.append("%s: art %s is not in the exported tree" % (f, art))
+    problems += line_hits(ctx.builtin + ctx.patterns, f, text)
+    problems += [h + " (a !fail check)" for h in line_hits(rules.fails, f, text)]
+    sha = ctx.git.out("hash-object", "-w", "--stdin", input=text.encode()).strip()
+    keep.append(("100644", sha, f))
     return problems
 
 
@@ -758,6 +780,7 @@ def export(ctx, a):
         host.say("    " + f)
     if recomp_json.wanted(ctx.game.m):
         host.say("  %s: from [public.recomp]" % recomp_json.FILE)
+    host.say("  %s: from [public.decompbuddy] and its defaults" % launcher.DB_FILE)
     if tag:
         host.say("  tag refs/public-tags/%s %s" % (tag, tag_sha[:12]))
         # The new tag and its map line are both written: the db's
@@ -1144,6 +1167,7 @@ def audit(ctx, a):
             what = "a dry-run export of HEAD"
             if recomp_json.wanted(ctx.game.m):
                 what += ", %s from [public.recomp]" % recomp_json.FILE
+            what += ", %s" % launcher.DB_FILE
         else:
             up = p["upstream"]
             hits = content_hits(ctx, EMPTY_TREE, "HEAD")
@@ -1536,6 +1560,40 @@ def recomp(game, a):
     return 0
 
 
+def decompbuddy(game, a):
+    """Print the .decompbuddy.json the manifest makes, write it (history
+    mode tracks it), or check a file against DecompBuddy's rules."""
+    f = launcher.DB_FILE
+    if a.check is not None:
+        path = a.check or game.path(f)
+        try:
+            with open(path, encoding="utf-8") as fh:
+                text = fh.read()
+        except (OSError, UnicodeDecodeError) as e:
+            raise CliError("%s: %s" % (path, e)) from e
+        problems = launcher.db_check_text(text)
+        for e in problems:
+            print("%s: %s" % (path, e))
+        if not problems:
+            print("%s: valid" % path)
+        return 1 if problems else 0
+    if not launcher.db_wanted(game.m):
+        raise CliError("game.toml has no [public] table: no public repo to list")
+    text = launcher.db_text(game.m)
+    if not a.write:
+        sys.stdout.write(text)
+        return 0
+    if game.m["public"]["mode"] == "export":
+        raise CliError(
+            "public decompbuddy --write: export mode makes %s in the public tree;"
+            " a tracked copy is refused (print it with `public decompbuddy`)" % f
+        )
+    with open(game.path(f), "w", encoding="utf-8", newline="\n") as fh:
+        fh.write(text)
+    host.say("public decompbuddy: wrote %s" % f)
+    return 0
+
+
 # ── the command ──────────────────────────────────────────────────────────
 
 
@@ -1593,6 +1651,24 @@ def configure(p):
         metavar="FILE",
         help="check FILE (default the game root's .recomp.json) against the v1 schema",
     )
+    d = sub.add_parser(
+        "decompbuddy",
+        description="the public tree's .decompbuddy.json (DecompBuddy) from [public.decompbuddy]"
+        " and its defaults: print it, write it, or check a file",
+    )
+    d.add_argument(
+        "--write",
+        action="store_true",
+        help="write it at the game root, for history mode to track (export mode makes it, so refuses)",
+    )
+    d.add_argument(
+        "--check",
+        nargs="?",
+        const="",
+        default=None,
+        metavar="FILE",
+        help="check FILE (default the game root's .decompbuddy.json) against DecompBuddy's rules",
+    )
     u = sub.add_parser("audit", description="what a push would publish, checked")
     u.add_argument(
         "range", nargs="?", default="", help="BASE..TIP (default <remote>/<branch>..<tip>)"
@@ -1609,6 +1685,8 @@ def run(a):
     try:
         if a.action == "recomp":
             return recomp(G, a)
+        if a.action == "decompbuddy":
+            return decompbuddy(G, a)
         if a.action == "init":
             return init(Ctx(G, need_patterns=False))
         ctx = Ctx(G)

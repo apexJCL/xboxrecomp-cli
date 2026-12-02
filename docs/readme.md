@@ -135,7 +135,7 @@ from the manifest:
 
 | Block | Restates |
 |---|---|
-| `download` | the release page and the three wizard file names (`<slug>-wizard-<version>-windows-x64.zip`, `-macos.zip`, `-linux-x64.tar.gz`), for the targets `[wizard]` offers |
+| `download` | the release page and the three wizard file names (`<slug>-wizard-<version>-windows-x64.zip`, `-macos-arm64.zip`, `-linux-x64.tar.gz`), for the targets `[wizard]` offers |
 | `release` | the `[xbe]` keys, the region in words (`NTSC-U`, `PAL`, `region-free`: the CLI's `xbe.region_text`) and the check (`<slug> fingerprint`) |
 | `wizard` | the feature list, with one line per `[[wizard.option]]` label |
 

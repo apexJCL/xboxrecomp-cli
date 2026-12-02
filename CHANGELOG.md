@@ -8,6 +8,17 @@ a release by its tag in `game.toml`'s `[cli]` table.
 ## [Unreleased]
 
 ### Added
+- Launcher listings from `game.toml`. Every `public export` writes a
+  `.decompbuddy.json` (DecompBuddy) from the optional
+  `[public.decompbuddy]` and its defaults. The defaults are the title, a
+  one-line description, and install notes that say the wizard builds from
+  the player's own disc. `public decompbuddy` prints, writes or checks it.
+  `wizard launcher` prints or checks the `recomplauncher.json`
+  (RecompLauncher) that the optional `[wizard.launcher]` makes. That
+  table holds Redump `dumps`; the CLI never invents one. `wizard build`
+  embeds it at the top of each archive once the wizard has its headless
+  `--prepare` and `--play`. Doctor notes a public game with neither
+  table.
 - `enhance textures unpack PACK` and `enhance textures repack DIR`: a
   pack's entries as `<hash>.png` at the pack's size, and the whole pack
   again with the edited ones re-encoded and the rest copied byte for byte,
@@ -22,6 +33,14 @@ a release by its tag in `game.toml`'s `[cli]` table.
   `RECOMP_MENU=0`, `RECOMP_OVERLAY_STATS=0` and `RECOMP_CONFIG=none`, or
   a scenario that sets one of them: a ported game ships the menu on, so a
   golden must turn it off itself.
+
+### Changed
+- The wizard's macOS asset is `<slug>-wizard-<tag>-macos-arm64.zip` (was
+  `-macos.zip`): launchers pick a release file by its OS and CPU words,
+  and the games build for Apple silicon only. The wizard's update check
+  compares tags, not asset names, so older wizards still find the new
+  release. The README template names the new asset; a game's existing
+  README keeps the old name until it is edited by hand.
 
 ## [0.24.0] - 2026-12-01
 
