@@ -240,6 +240,51 @@ def report_mem(log, out=print):
         out(line)
 
 
+_ICALL_MISS = re.compile(r"\[ICALL\] Failed to resolve VA 0x([0-9A-Fa-f]{1,8})")
+
+
+def icall_misses(stdio_log):
+    """{va: count} of the run's `[ICALL] Failed to resolve VA` lines (the
+    game's recomp_icall_fail_log): each one is an indirect call into code
+    the disassembler never made a function. {} without a log."""
+    seen = {}
+    for m in _ICALL_MISS.finditer(_read(stdio_log) or ""):
+        va = int(m.group(1), 16)
+        seen[va] = seen.get(va, 0) + 1
+    return seen
+
+
+def icall_summary(stdio_log, limit=8):
+    """The warning for a run that logged unresolved indirect calls, else
+    None. An address outside an XBE's range (below 0x10000, or kernel
+    space) is a bad pointer the game itself made, not a missed function,
+    and says so."""
+    seen = icall_misses(stdio_log)
+    if not seen:
+        return None
+
+    def word(va):
+        tag = "" if 0x10000 <= va < 0x80000000 else " (not code)"
+        return "0x%08X x%d%s" % (va, seen[va], tag)
+
+    vas = sorted(seen)
+    more = " +%d more" % (len(vas) - limit) if len(vas) > limit else ""
+    return "icall: %d unresolved VA(s): %s%s" % (
+        len(vas),
+        ", ".join(word(v) for v in vas[:limit]),
+        more,
+    )
+
+
+def report_icall(log, out=print):
+    """A run's unresolved indirect calls as one WARNING line, for a run
+    dir; silent without any. Never a verdict: the point is that a
+    discovery gap shows up in the gate that hit it."""
+    line = icall_summary(os.path.join(log, "game-stdio.log"))
+    if line:
+        out("WARNING " + line)
+
+
 def _git(d, *args):
     r = subprocess.run(
         ["git", "-C", d] + list(args), stdout=subprocess.PIPE, stderr=subprocess.DEVNULL

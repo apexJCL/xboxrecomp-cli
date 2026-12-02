@@ -636,6 +636,7 @@ class Bench:
             else:
                 checks.report_flips(log, out=self.say)
             checks.report_mem(log, out=self.say)
+            checks.report_icall(log, out=self.say)
             if (
                 checks.check_present_mismatch(os.path.join(log, "game-stdio.log"), out=self.say)
                 != 0

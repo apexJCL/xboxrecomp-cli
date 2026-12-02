@@ -637,7 +637,7 @@ def cmd_run(args):
         print(msg)
         sys.stdout.flush()
 
-    from .bench.checks import mem_summary
+    from .bench.checks import icall_summary, mem_summary
     from .benchdb import live
 
     o["exe_sha256"] = sha256_file(o["exe"])
@@ -662,6 +662,9 @@ def cmd_run(args):
                 bw = frame_files.budget_warning(os.path.join(d, "game-stdio.log"))
                 if bw:
                     say("golden run: WARNING " + bw)
+                miss = icall_summary(os.path.join(d, "game-stdio.log"))
+                if miss:
+                    say("golden run: WARNING " + miss)
                 erc, lines = end_check(d, why, rc, game.m["bench"]["crash_tag"])
                 for x in lines:
                     say(x)
