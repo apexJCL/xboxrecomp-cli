@@ -13,6 +13,15 @@ a release by its tag in `game.toml`'s `[cli]` table.
   `external/sdl3-ios/{iphoneos,iphonesimulator}/`. It checks the sha256
   first, skips a prefix whose stamp matches, and refuses without Xcode.
   This is the SDL3 that a game's iOS build links (the iPadOS port).
+- `hud-map` knows the HUD table's `[[projection]]` and `[[split]]` rows and
+  a group's `full`, as the toolkit's layer parser reads them. `emit
+  --check` accepted no table that had them ("unknown key"); it now refuses
+  what the parser refuses in each row, and reports a projection or split
+  function without a `[mods] hook_functions` slot. The merge, `propose`
+  and the capture's copy of the table keep the rows.
+- A `[[split]]` row's optional `count_at` (the mesh record's vertex count,
+  a multiple of 4 in 0..0xFFFC) passes `hud-map emit --check`, as the
+  toolkit's parser reads it.
 - Launcher listings from `game.toml`. Every `public export` writes a
   `.decompbuddy.json` (DecompBuddy) from the optional
   `[public.decompbuddy]` and its defaults. The defaults are the title, a

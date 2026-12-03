@@ -940,7 +940,11 @@ See [names.md](names.md).
 Developers: the game's HUD table for the toolkit's HUD layer, from runs of
 the game ([manifest.md](manifest.md#hud) has `[hud]`). The table's schema
 is the layer parser's (`src/enhance/hud_anchor.c` in the toolkit): version,
-canvas, layout, wrappers, groups, sites and `[capture] draws`.
+canvas, layout, wrappers, groups, sites, `[[projection]]` rows (a
+screen-space 3D model's camera, moved with a left, right or centre group),
+`[[split]]` rows (a static mesh widened about its centre) and
+`[capture] draws`. `docs/runtime/config.md` in the toolkit documents each
+row; `emit` writes the model rows after the sites, addresses in hex.
 
 `[capture] draws` (level 0 of the toolkit's mapping capture) is either a
 short list of VAs, `"0x..."` and `"sig:NAME"` strings, or
@@ -984,8 +988,9 @@ first), then the row test against the analysis (`analyze` first): each
 `ret_va` follows a direct call to a function in `[mods] hook_functions` or a
 listed wrapper (a call reaching it through a thunk or a tail jump is
 refused: the hook sees the thunk's return address, not the site's), and
-none lies inside a wrapper's body; every wrapper and every
-`[capture] draws` entry is in `[mods] hook_functions` and is a row the
+none lies inside a wrapper's body; every wrapper, every `[[projection]]`
+and `[[split]]` function (once, whatever rows share it) and every
+`[capture] draws` entry is in `[mods] hook_functions`, each draw a row the
 capture can use (the toolkit skips the others with a line); and the text is one
 the toolkit's TOML reader takes (no inline tables, no nested arrays, no
 `[[capture.draws]]` beside a `[capture]` table: draws given as tables are

@@ -5,8 +5,8 @@ a merge that keeps the file's comments.
 parse_table) in Python, message for message where it can be, so that
 `hud-map emit --check` refuses what the game's mod would refuse at init.
 It reports every error, where the parser stops at the first. What the
-parser asks of the running game (a wrapper's hook slot) is emit's check
-against the analysis, not this one.
+parser asks of the running game (a hook slot for each wrapper, projection
+and split function) is emit's check, not this one.
 
 tomllib has no writer, so `dumps` writes the schema's few shapes by hand:
 strings, numbers, booleans and flat arrays, with addresses in hex. The
@@ -48,16 +48,60 @@ KEYS = {
     ),
     "layout": ("stride", "x_off", "u_off", "prim"),
     "wrapper": ("va", "name"),
-    "group": ("name", "kind", "ref_x", "park"),
+    "group": ("name", "kind", "ref_x", "park", "full"),
     "site": ("ret_va", "element", "group", "kind", "note"),
+    "projection": (
+        "fn",
+        "name",
+        "out",
+        "order",
+        "caller",
+        "chain",
+        "group",
+        "viewport_w",
+        "note",
+    ),
+    "split": (
+        "fn",
+        "name",
+        "mesh",
+        "vertices",
+        "physical",
+        "stride",
+        "count",
+        "count_at",
+        "x_off",
+        "bbox",
+        "tol",
+        "centre",
+        "px_per_unit",
+        "note",
+    ),
 }
+# The parser's bounds for the two rows (hud_anchor.c HUD_PROJ_MAX,
+# HUD_CHAIN_MAX, HUD_SPLIT_MAX, HUD_SPLIT_PATH, HUD_SPLIT_VERTS).
+PROJ_MAX = 16
+CHAIN_MAX = 8
+SPLIT_MAX = 16
+SPLIT_PATH = 4
+SPLIT_VERTS = 1024
 # Keys a proposal adds to rows; never in a table.
 PROPOSAL_KEYS = ("proposed", "evidence")
 # Rows by identity: the key that names each array entry.
-ROW_ID = {"site": "ret_va", "group": "name", "wrapper": "va"}
+ROW_ID = {
+    "site": "ret_va",
+    "group": "name",
+    "wrapper": "va",
+    "projection": "name",
+    "split": "name",
+}
+# The arrays of tables, in the order dumps writes them and merge places a
+# new kind.
+ROW_KINDS = ("wrapper", "group", "site", "projection", "split")
 # Written in hex: these and any *_va key (the canvas's memory addresses,
-# a draw row's fn or va, the short form's draws).
-VA_KEYS = ("va", "ret_va", "w_va", "h_va", "view_va", "fn", "draws")
+# a draw row's or a projection's or split's fn, the short form's draws, a
+# projection's caller and chain).
+VA_KEYS = ("va", "ret_va", "w_va", "h_va", "view_va", "fn", "draws", "caller", "chain")
 
 
 def _is_va_key(key):
@@ -106,7 +150,7 @@ def flatten(doc, prefix=""):
     return out
 
 
-_AOT_RE = re.compile(r"^(wrapper|group|site)\.\d+\.(.+)$")
+_AOT_RE = re.compile(r"^(wrapper|group|site|projection|split)\.\d+\.(.+)$")
 
 
 def check_keys(doc, proposal=False):
@@ -207,9 +251,10 @@ def _rows(doc, name):
 
 
 def check_rows(doc):
-    """Errors in the groups, sites and wrappers (parse_table)."""
+    """Errors in the groups, sites, wrappers, projections and splits
+    (parse_table)."""
     errs = []
-    groups = set()
+    groups = {}
     for i, g in enumerate(_rows(doc, "group")):
         name = g.get("name")
         if not _name_ok(name):
@@ -222,7 +267,7 @@ def check_rows(doc):
         if kind is None:
             errs.append("group %s: unknown kind %s" % (name, g.get("kind", "(none)")))
             continue
-        groups.add(name)
+        groups[name] = kind
         if "ref_x" in g and not _num(g["ref_x"]):
             errs.append("group %s: ref_x is not a number" % name)
         if "park" in g:
@@ -230,6 +275,11 @@ def check_rows(doc):
                 errs.append("group %s: park is for world groups" % name)
             elif not (_num(g["park"]) and g["park"] > 0):
                 errs.append("group %s: park is not a positive number" % name)
+        if "full" in g:
+            if kind in ("stretch", "world"):
+                errs.append("group %s: full is for groups that move or keep" % name)
+            elif g["full"] not in ("stretch", "keep"):
+                errs.append('group %s: full must be "stretch" or "keep"' % name)
     seen = {}
     for i, s in enumerate(_rows(doc, "site")):
         ret = s.get("ret_va")
@@ -259,6 +309,153 @@ def check_rows(doc):
         va = w.get("va")
         if not _u32(va) or not va:
             errs.append("wrapper %d: va is not an address" % i)
+    return errs + check_projections(doc, groups) + check_splits(doc)
+
+
+def _stack_ok(v):
+    """The N of "stack:N" as the parser reads it: strtoul base 0, a
+    multiple of 4 below 4096."""
+    n = c_ulong(v)
+    return n is not None and n % 4 == 0 and n < 4096
+
+
+def _loc_error(row, key, regs, what):
+    """A [[projection]] out or a [[split]] mesh: one of regs or
+    "stack:N"; None when it is one, else the parser's message."""
+    v = row.get(key)
+    if not isinstance(v, str):
+        return "%s is needed (%s or stack:N)" % (key, ", ".join(regs))
+    if v in regs:
+        return None
+    if v.startswith("stack:"):
+        if _stack_ok(v[6:]):
+            return None
+        return "%s %s is not stack:N (N a multiple of 4)" % (key, v)
+    return "%s %s is not %s or stack:N" % (key, v, what)
+
+
+def _is_va(v):
+    return _u32(v) and v != 0
+
+
+def _projection_error(p, groups):
+    """The first error the parser (parse_projs) raises on a named row,
+    in its order, or None. Stricter on one point: an order that is not a
+    string is refused, where the parser reads "row"."""
+    if not _is_va(p.get("fn")):
+        return "fn is not an address"
+    err = _loc_error(p, "out", ("ecx", "edx", "eax"), "ecx, edx, eax")
+    if err:
+        return err
+    if p.get("order", "row") not in ("row", "column"):
+        return 'order must be "row" or "column"'
+    if "caller" in p and not _is_va(p["caller"]):
+        return "caller is not an address"
+    if "chain" in p:
+        chain = p["chain"]
+        if not isinstance(chain, list) or not 0 < len(chain) <= CHAIN_MAX:
+            return "chain needs 1..%d addresses" % CHAIN_MAX
+        if not all(_is_va(v) for v in chain):
+            return "chain has a value that is not an address"
+    gn = p.get("group")
+    if not isinstance(gn, str) or gn not in groups:
+        return "unknown group %s" % (gn if isinstance(gn, str) else "(none)")
+    if groups[gn] not in ("left", "right", "centre"):
+        return "group %s is %s; a projection moves with a left, right or centre group" % (
+            gn,
+            groups[gn],
+        )
+    if "viewport_w" in p and not _dim_ok(p["viewport_w"]):
+        return "viewport_w is not a number in (0, 4096]"
+    return None
+
+
+def check_projections(doc, groups):
+    """Errors in the [[projection]] rows (parse_projs). groups: the
+    table's named groups by kind (a site's own group is not one)."""
+    rows = _rows(doc, "projection")
+    if len(rows) > PROJ_MAX:
+        return ["more than %d projection rows" % PROJ_MAX]
+    errs, names = [], set()
+    for i, p in enumerate(rows):
+        name = p.get("name")
+        if not _name_ok(name):
+            errs.append("projection %d: a name of 1..%d characters is needed" % (i, NAME_MAX - 1))
+            continue
+        err = _projection_error(p, groups)
+        if err:
+            errs.append("projection %s: %s" % (name, err))
+        elif name in names:
+            errs.append("projection %s: listed twice" % name)
+        names.add(name)
+    return errs
+
+
+def _split_error(r):
+    """The first error the parser (parse_splits) raises on a named row
+    past its name, in its order, or None. Stricter on two points: a
+    vertices that is not an array and a physical that is not a boolean
+    are refused, where the parser reads none and false."""
+    if not _is_va(r.get("fn")):
+        return "fn is not an address"
+    err = _loc_error(r, "mesh", ("ecx", "edx"), "ecx, edx")
+    if err:
+        return err
+    if "vertices" in r:
+        path = r["vertices"]
+        if not isinstance(path, list):
+            return "vertices is not an array of offsets"
+        if len(path) > SPLIT_PATH:
+            return "vertices has more than %d hops" % SPLIT_PATH
+        if not all(_int(v) and 0 <= v <= 0xFFFF for v in path):
+            return "vertices has an offset that is not 0..0xFFFF"
+    if "physical" in r and not isinstance(r["physical"], bool):
+        return "physical is not true or false"
+    stride = r.get("stride")
+    if not (_u32(stride) and 8 <= stride <= 256):
+        return "stride must be 8..256"
+    if "x_off" in r and not (_u32(r["x_off"]) and r["x_off"] + 8 <= stride):
+        return "x_off and the y after it must lie in the stride"
+    if not (_u32(r.get("count")) and 1 <= r["count"] <= SPLIT_VERTS):
+        return "count must be 1..%d" % SPLIT_VERTS
+    if "count_at" in r and not (
+        _u32(r["count_at"]) and r["count_at"] <= 0xFFFC and r["count_at"] % 4 == 0
+    ):
+        return "count_at is not a multiple of 4 in 0..0xFFFC"
+    bbox = r.get("bbox")
+    if not isinstance(bbox, list) or len(bbox) != 4:
+        return "bbox is not [x0, y0, x1, y1]"
+    if not all(_num(v) for v in bbox):
+        return "bbox has a value that is not a number"
+    if bbox[0] >= bbox[2] or bbox[1] > bbox[3]:
+        return "bbox is not x0 < x1, y0 <= y1"
+    if "tol" in r and not (_num(r["tol"]) and r["tol"] >= 0):
+        return "tol is not a number >= 0"
+    if "centre" in r and not _num(r["centre"]):
+        return "centre is not a number"
+    if not _dim_ok(r.get("px_per_unit")):
+        return "px_per_unit is not a number in (0, 4096]"
+    return None
+
+
+def check_splits(doc):
+    """Errors in the [[split]] rows (parse_splits)."""
+    rows = _rows(doc, "split")
+    if len(rows) > SPLIT_MAX:
+        return ["more than %d split rows" % SPLIT_MAX]
+    errs, names = [], set()
+    for i, r in enumerate(rows):
+        name = r.get("name")
+        if not _name_ok(name):
+            errs.append("split %d: a name of 1..%d characters is needed" % (i, NAME_MAX - 1))
+            continue
+        if name in names:
+            errs.append("split %s: listed twice" % name)
+            continue
+        names.add(name)
+        err = _split_error(r)
+        if err:
+            errs.append("split %s: %s" % (name, err))
     return errs
 
 
@@ -476,8 +673,8 @@ def capture_blocks(cap):
 
 def dumps(doc, head=()):
     """A table or proposal as TOML text: head (comment lines) first, then
-    version, the canvas, the layout, the capture, the wrappers, the groups
-    and the sites."""
+    version, the canvas, the layout, the capture, the wrappers, the groups,
+    the sites, the projections and the splits."""
     lines = ["# " + h if h else "#" for h in head]
     lines.append("version = %s" % value(doc.get("version", VERSION)))
     for name in ("canvas", "layout"):
@@ -485,7 +682,7 @@ def dumps(doc, head=()):
             lines += [""] + block(name, doc[name])
     for header, aot, row in capture_blocks(doc.get("capture")):
         lines += [""] + block(header, row, aot=aot)
-    for name in ("wrapper", "group", "site"):
+    for name in ROW_KINDS:
         for row in _rows(doc, name):
             lines += [""] + block(name, row, aot=True)
     return "\n".join(lines) + "\n"
@@ -657,7 +854,7 @@ def _capture_changed(blocks, cap):
         new.append(nb)
     if at is None:
         at = min(
-            (i for i, b in enumerate(blocks) if b.kind() in ("wrapper", "group", "site")),
+            (i for i, b in enumerate(blocks) if b.kind() in ROW_KINDS),
             default=len(blocks),
         )
     elif new and lead:
@@ -669,9 +866,10 @@ def _capture_changed(blocks, cap):
 
 def merge(text, changes):
     """text with changes applied: changes is [(kind, row)] where kind is
-    canvas, layout, capture, wrapper, group or site. A row whose identity
-    (a site's ret_va, a group's name, a wrapper's va; the one block for
-    the others) is in the file replaces that block's keys when it differs
+    canvas, layout, capture, wrapper, group, site, projection or split. A
+    row whose identity (a site's ret_va, a wrapper's va, a group's,
+    projection's or split's name; the one block for the others) is in
+    the file replaces that block's keys when it differs
     (rebody: its comments kept) and leaves it as it is otherwise; a new
     row goes after the last block of its kind. capture is the [capture]
     block and its [[capture.draws]], replaced as one. Returns (text,
@@ -710,7 +908,7 @@ def merge(text, changes):
         nb.lines = body(row)
         at = max((i for i, b in enumerate(blocks) if b.kind() == kind), default=None)
         if at is None:
-            order = ("canvas", "layout", "capture", "wrapper", "group", "site")
+            order = ("canvas", "layout", "capture") + ROW_KINDS
             later = order[order.index(kind) + 1 :]
             at = min((i for i, b in enumerate(blocks) if b.kind() in later), default=len(blocks))
             blocks.insert(at, nb)

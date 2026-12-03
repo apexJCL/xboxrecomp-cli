@@ -1195,3 +1195,372 @@ def test_capture_table_resolves_sig_draws(d, monkeypatch):
     open(tp, "w", encoding="utf-8").write(T.dumps(table(capture={"draws": ["sig:Other"]})))
     with pytest.raises(CliError, match="sig:Other: no VA"):
         RUN.capture_table(G, tp, out)
+
+
+# ── [[projection]] and [[split]] (toolkit hud_anchor.c parse_projs, parse_splits) ──
+
+PROJECTION = {
+    "fn": 0x14000,
+    "name": "gauge_camera",
+    "out": "stack:0",
+    "order": "row",
+    "caller": 0x14100,
+    "chain": [0x13000],
+    "group": "gauges",
+    "viewport_w": 640,
+    "note": "free text",
+}
+SPLIT = {
+    "fn": 0x15000,
+    "name": "frame",
+    "mesh": "stack:0",
+    "vertices": [0x1C, 0x04],
+    "physical": True,
+    "stride": 36,
+    "x_off": 0,
+    "count": 120,
+    "bbox": [-33.35, -24.19, 33.35, 24.19],
+    "tol": 0.05,
+    "centre": 0,
+    "px_per_unit": 10.92,
+    "note": "free text",
+}
+
+
+def model_table(**over):
+    doc = table(
+        wrapper=[{"va": 0x13000, "name": "set_projection"}],
+        projection=[dict(PROJECTION)],
+        split=[dict(SPLIT), dict(SPLIT, name="bezel")],
+    )
+    doc["group"].append({"name": "gauges", "kind": "right", "full": "keep"})
+    doc.update(over)
+    return doc
+
+
+def test_projection_and_split_rows_are_valid():
+    assert T.validate(model_table()) == []
+    # The bare rows: everything optional left out.
+    doc = model_table(
+        projection=[{k: PROJECTION[k] for k in ("fn", "name", "out", "group")}],
+        split=[
+            {k: SPLIT[k] for k in ("fn", "name", "mesh", "stride", "count", "bbox", "px_per_unit")}
+        ],
+    )
+    assert T.validate(doc) == []
+    for out in ("ecx", "edx", "eax", "stack:0x10", "stack:4092"):
+        assert T.validate(model_table(projection=[dict(PROJECTION, out=out)])) == [], out
+    for order in ("row", "column"):
+        assert T.validate(model_table(projection=[dict(PROJECTION, order=order)])) == []
+    for kind in ("left", "centre", "center"):
+        doc = model_table()
+        doc["group"][1]["kind"] = kind
+        assert T.validate(doc) == [], kind
+
+
+# The toolkit's docs/runtime/config.md example rows, as written there.
+CONFIG_MD_ROWS = """\
+version = 1
+
+[canvas]
+w = 640
+h = 480
+
+[layout]
+stride = 24
+x_off = 0
+
+[[group]]
+name = "right"
+kind = "right"
+
+[[projection]]               # a matrix a screen-space 3D model is drawn with
+fn = 0x00012340              # the function that writes it (hooked by the layer)
+name = "gauge_camera"
+out = "stack:0"
+order = "row"
+caller = 0x00012400          # optional: [esp] at entry must be this
+chain = [0x00012500]         # optional: one of these on the wrapper chain
+group = "right"
+viewport_w = 640
+note = "free text"
+
+[[split]]                    # a static mesh widened about its centre
+fn = 0x00012600              # the function that draws it (hooked by the layer)
+name = "frame"
+mesh = "stack:0"
+vertices = [0x1C, 0x04]      # pointer hops from the record to the vertex data
+physical = true
+stride = 36
+x_off = 0
+count = 120
+bbox = [-32, -24, 32, 24]
+tol = 0.05
+centre = 0
+px_per_unit = 10
+note = "free text"
+"""
+
+
+def test_the_toolkit_docs_example_rows_pass_emit(d):
+    tp = os.path.join(d, "hud.toml")
+    open(tp, "w", encoding="utf-8").write(CONFIG_MD_ROWS)
+    hooked = E.Hooked(["0x00012340", "0x00012600"])
+    assert E.emit(tp, None, hooked, None) == (0, [], [])
+    rc, msgs, _ = E.emit(tp, None, E.Hooked([]), None)
+    assert rc == 1 and msgs == [
+        "projection 0x00012340: not in [mods] hook_functions (no hook slot)",
+        "split 0x00012600: not in [mods] hook_functions (no hook slot)",
+    ]
+
+
+@pytest.mark.parametrize(
+    "change, err",
+    [
+        (lambda d: d["projection"][0].update(colour=1), "unknown key projection.0.colour"),
+        (lambda d: d["split"][0].update(colour=1), "unknown key split.0.colour"),
+        (lambda d: d["group"][1].update(full="wide"), 'full must be "stretch" or "keep"'),
+        (lambda d: d["group"][1].update(kind="world"), "full is for groups that move or keep"),
+        # [[projection]]
+        (
+            lambda d: d.update(projection=[dict(PROJECTION, name="p%d" % i) for i in range(17)]),
+            "more than 16 projection rows",
+        ),
+        (lambda d: d["projection"][0].pop("name"), "projection 0: a name of 1..47"),
+        (lambda d: d["projection"][0].update(name="x" * 48), "projection 0: a name of 1..47"),
+        (
+            lambda d: d["projection"][0].update(fn=0),
+            "projection gauge_camera: fn is not an address",
+        ),
+        (lambda d: d["projection"][0].update(fn="0x14000"), "fn is not an address"),
+        (lambda d: d["projection"][0].pop("out"), "out is needed (ecx, edx, eax or stack:N)"),
+        (lambda d: d["projection"][0].update(out="esi"), "out esi is not ecx, edx, eax or stack:N"),
+        (lambda d: d["projection"][0].update(out="stack:2"), "out stack:2 is not stack:N"),
+        (lambda d: d["projection"][0].update(out="stack:4096"), "out stack:4096 is not stack:N"),
+        (lambda d: d["projection"][0].update(out="stack:"), "out stack: is not stack:N"),
+        (lambda d: d["projection"][0].update(order="col"), 'order must be "row" or "column"'),
+        (lambda d: d["projection"][0].update(caller=0), "caller is not an address"),
+        (lambda d: d["projection"][0].update(chain=[]), "chain needs 1..8 addresses"),
+        (lambda d: d["projection"][0].update(chain=[1] * 9), "chain needs 1..8 addresses"),
+        (lambda d: d["projection"][0].update(chain=0x13000), "chain needs 1..8 addresses"),
+        (lambda d: d["projection"][0].update(chain=[0x13000, 0]), "chain has a value that is not"),
+        (lambda d: d["projection"][0].update(chain=["0x13000"]), "chain has a value that is not"),
+        (lambda d: d["projection"][0].pop("group"), "unknown group (none)"),
+        (lambda d: d["projection"][0].update(group="nope"), "unknown group nope"),
+        # A site's own group (named after its element) is not a group a row can name.
+        (lambda d: d["projection"][0].update(group="clock"), "unknown group clock"),
+        (
+            lambda d: d["group"][1].update(kind="proportional"),
+            "group gauges is proportional; a projection moves with a left, right or centre group",
+        ),
+        (lambda d: d["group"][1].update(kind="stretch"), "group gauges is stretch"),
+        (
+            lambda d: d["group"][1].update(kind="world", full=None) or d["group"][1].pop("full"),
+            "group gauges is world",
+        ),
+        (
+            lambda d: d["projection"][0].update(viewport_w=0),
+            "viewport_w is not a number in (0, 4096]",
+        ),
+        (lambda d: d["projection"][0].update(viewport_w=5000), "viewport_w is not a number"),
+        (
+            lambda d: d["projection"].append(dict(PROJECTION)),
+            "projection gauge_camera: listed twice",
+        ),
+        # [[split]]
+        (
+            lambda d: d.update(split=[dict(SPLIT, name="s%d" % i) for i in range(17)]),
+            "more than 16 split rows",
+        ),
+        (lambda d: d["split"][0].update(name=""), "split 0: a name of 1..47"),
+        (lambda d: d["split"][1].update(name="frame"), "split frame: listed twice"),
+        (lambda d: d["split"][0].update(fn=-1), "split frame: fn is not an address"),
+        (lambda d: d["split"][0].pop("mesh"), "mesh is needed (ecx, edx or stack:N)"),
+        (lambda d: d["split"][0].update(mesh="eax"), "mesh eax is not ecx, edx or stack:N"),
+        (lambda d: d["split"][0].update(mesh="stack:6"), "mesh stack:6 is not stack:N"),
+        (lambda d: d["split"][0].update(vertices=[0, 4, 8, 12, 16]), "more than 4 hops"),
+        (lambda d: d["split"][0].update(vertices=[0x10000]), "offset that is not 0..0xFFFF"),
+        (lambda d: d["split"][0].update(vertices=[-4]), "offset that is not 0..0xFFFF"),
+        (lambda d: d["split"][0].update(vertices=[1.5]), "offset that is not 0..0xFFFF"),
+        (lambda d: d["split"][0].update(vertices=4), "vertices is not an array"),
+        (lambda d: d["split"][0].update(physical=1), "physical is not true or false"),
+        (lambda d: d["split"][0].pop("stride"), "stride must be 8..256"),
+        (lambda d: d["split"][0].update(stride=4), "stride must be 8..256"),
+        (lambda d: d["split"][0].update(stride=260), "stride must be 8..256"),
+        (
+            lambda d: d["split"][0].update(x_off=29),
+            "x_off and the y after it must lie in the stride",
+        ),
+        (lambda d: d["split"][0].update(x_off=-1), "x_off and the y after it"),
+        (lambda d: d["split"][0].pop("count"), "count must be 1..1024"),
+        (lambda d: d["split"][0].update(count=0), "count must be 1..1024"),
+        (lambda d: d["split"][0].update(count=1025), "count must be 1..1024"),
+        (lambda d: d["split"][0].update(count_at=0x2A), "count_at is not a multiple of 4"),
+        (lambda d: d["split"][0].update(count_at=0x10000), "count_at is not a multiple of 4"),
+        (lambda d: d["split"][0].update(count_at=-4), "count_at is not a multiple of 4"),
+        (lambda d: d["split"][0].update(count_at=1.0), "count_at is not a multiple of 4"),
+        (lambda d: d["split"][0].pop("bbox"), "bbox is not [x0, y0, x1, y1]"),
+        (lambda d: d["split"][0].update(bbox=[0, 0, 1]), "bbox is not [x0, y0, x1, y1]"),
+        (lambda d: d["split"][0].update(bbox=[0, 0, 1, "1"]), "bbox has a value that is not"),
+        (lambda d: d["split"][0].update(bbox=[0, 0, 1, True]), "bbox has a value that is not"),
+        (lambda d: d["split"][0].update(bbox=[1, 0, 1, 1]), "bbox is not x0 < x1, y0 <= y1"),
+        (lambda d: d["split"][0].update(bbox=[0, 2, 1, 1]), "bbox is not x0 < x1, y0 <= y1"),
+        (lambda d: d["split"][0].update(tol=-0.1), "tol is not a number >= 0"),
+        (lambda d: d["split"][0].update(centre="0"), "centre is not a number"),
+        (lambda d: d["split"][0].pop("px_per_unit"), "px_per_unit is not a number in (0, 4096]"),
+        (lambda d: d["split"][0].update(px_per_unit=0), "px_per_unit is not a number"),
+    ],
+)
+def test_projection_and_split_rules(change, err):
+    doc = model_table()
+    change(doc)
+    errs = T.validate(doc)
+    assert any(err in e for e in errs), errs
+
+
+def test_split_count_at_accepted():
+    # The record's vertex count (toolkit hud-model-offset 55f27046).
+    doc = model_table(split=[dict(SPLIT, count_at=0x28)])
+    assert T.validate(doc) == []
+
+
+def test_split_bbox_may_be_flat_in_y():
+    doc = model_table(split=[dict(SPLIT, bbox=[0, 1, 2, 1])])
+    assert T.validate(doc) == []
+
+
+def test_projection_and_split_rows_round_trip_in_hex():
+    doc = model_table()
+    for r in doc["projection"] + doc["split"]:
+        r.pop("note")
+    text = T.dumps(doc)
+    assert tomllib.loads(text) == doc
+    assert "caller = 0x00014100" in text and "chain = [0x00013000]" in text
+    assert "fn = 0x00015000" in text and "vertices = [28, 4]" in text
+    assert T.c_readable(text) == []
+    # Site rows come before the model rows.
+    assert text.index("[[site]]") < text.index("[[projection]]") < text.index("[[split]]")
+
+
+def test_emit_projection_and_split_functions_need_hook_slots(d):
+    an = write_analysis(d)
+    doc = model_table(split=[dict(SPLIT), dict(SPLIT, name="bezel"), dict(SPLIT, name="screen")])
+    errs = E.check(doc, E.Hooked(["0x11000", "0x13000"]), an)
+    # One line per function, whatever rows share it.
+    assert errs == [
+        "projection 0x00014000: not in [mods] hook_functions (no hook slot)",
+        "split 0x00015000: not in [mods] hook_functions (no hook slot)",
+    ]
+    assert E.check(doc, E.Hooked(["0x11000", "0x13000", "0x14000", "0x15000"]), an) == []
+    # A sig: entry resolved by analyze gives the slot.
+    hooked = E.Hooked(
+        ["0x11000", "0x13000", "sig:Cam", "0x15000"], [{"entry": "sig:Cam", "va": "0x00014000"}]
+    )
+    assert E.check(doc, hooked, an) == []
+
+
+MODEL_EXISTING = (
+    EXISTING
+    + """
+[[group]]
+name = "gauges"
+kind = "right"
+
+# The gauge cluster's camera.
+[[projection]]
+fn = 0x00014000
+name = "gauge_camera"
+out = "stack:0"
+chain = [
+  0x00013000,  # set_projection
+]
+group = "gauges"
+
+[[split]]
+fn = 0x00015000
+name = "frame"
+mesh = "stack:0"
+stride = 36
+count = 120
+bbox = [-32, -24, 32, 24]  # the surround
+px_per_unit = 10
+"""
+)
+
+
+def test_merge_keeps_projection_and_split_blocks():
+    text, report = T.merge(
+        MODEL_EXISTING,
+        [
+            ("site", {"ret_va": 0x12105, "element": "clock", "kind": "right"}),
+            ("group", {"name": "g", "kind": "centre"}),
+        ],
+    )
+    assert report == [("site", 0x12105, "added"), ("group", "g", "added")]
+    assert MODEL_EXISTING[MODEL_EXISTING.index("# The gauge cluster") :] in text
+    doc = tomllib.loads(text)
+    assert doc["projection"][0]["chain"] == [0x13000] and doc["split"][0]["name"] == "frame"
+    # New sites and groups land with their kind, before the model rows.
+    assert text.index("ret_va = 0x00012105") < text.index("# The gauge cluster's camera.")
+    assert text.index('name = "g"') < text.index("# The gauge cluster's camera.")
+
+
+def test_merge_changes_and_adds_projection_and_split_rows():
+    text, report = T.merge(
+        MODEL_EXISTING,
+        [
+            (
+                "projection",
+                {"fn": 0x14000, "name": "gauge_camera", "out": "ecx", "group": "gauges"},
+            ),
+            ("split", dict(SPLIT, name="bezel", proposed=True, evidence={})),
+            ("split", {k: v for k, v in tomllib.loads(MODEL_EXISTING)["split"][0].items()}),
+        ],
+    )
+    assert report == [("projection", "gauge_camera", "changed"), ("split", "bezel", "added")]
+    assert "# The surround" not in text and "# the surround" in text
+    doc = tomllib.loads(text)
+    assert doc["projection"][0]["out"] == "ecx" and "chain" not in doc["projection"][0]
+    assert [s["name"] for s in doc["split"]] == ["frame", "bezel"]
+    assert "evidence" not in doc["split"][1]
+    # Into a table with no model rows: after the sites.
+    text, _ = T.merge(EXISTING, [("split", dict(SPLIT))])
+    assert text.index("[[site]]") < text.index("[[split]]")
+
+
+def test_emit_merges_a_proposal_with_model_rows(d):
+    an = write_analysis(d)
+    tp = os.path.join(d, "config", "hud.toml")
+    os.makedirs(os.path.dirname(tp))
+    open(tp, "w", encoding="utf-8").write(T.dumps(model_table()))
+    hooked = E.Hooked(["0x11000", "0x13000", "0x14000", "0x15000"])
+    assert E.emit(tp, None, hooked, an) == (0, [], [])
+    prop = os.path.join(d, "proposal.toml")
+    p = {"version": 1, "projection": [dict(PROJECTION, proposed=True, evidence={"rule": "x"})]}
+    p["split"] = [dict(SPLIT, name="screen", proposed=True)]
+    open(prop, "w", encoding="utf-8").write(T.dumps(p))
+    rc, msgs, _ = E.emit(tp, prop, hooked, an)
+    assert rc == 1 and msgs[1:] == ["  split screen"]
+    rc, msgs, report = E.emit(tp, prop, hooked, an, accept=True)
+    assert (rc, msgs, report) == (0, [], [("split", "screen", "added")])
+    assert [s["name"] for s in tomllib.load(open(tp, "rb"))["split"]] == [
+        "frame",
+        "bezel",
+        "screen",
+    ]
+    # A proposal row the parser refuses fails the merged table.
+    p["split"] = [dict(SPLIT, name="wide", count=0)]
+    open(prop, "w", encoding="utf-8").write(T.dumps(p))
+    rc, msgs, _ = E.emit(tp, prop, hooked, an)
+    assert rc == 1 and msgs == ["split wide: count must be 1..1024"]
+
+
+def test_propose_keeps_the_tables_model_rows_and_their_groups(d):
+    sprites = [sprite(f, 0x12105, [290, -230, 300, -220]) for f in (0, 1, 2)]
+    cap = C.Capture(write_capture(d, sprites))
+    known = model_table()
+    doc, _ = P.propose([cap], known, FakeAnalysis([(0x12100, 0x12200, "")]))
+    assert doc["projection"] == known["projection"] and doc["split"] == known["split"]
+    # No site uses the gauges group, but the projection names it.
+    assert "gauges" in [g["name"] for g in doc["group"]]
+    assert T.validate(doc, proposal=True) == []

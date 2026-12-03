@@ -7,7 +7,8 @@ against the analysis:
   wrapper;
 - no ret_va lies inside a wrapper's body (that names the wrapper's own
   call, which every caller shares);
-- every wrapper and every [capture] draw is in [mods] hook_functions, and
+- every wrapper, every [[projection]] and [[split]] function and every
+  [capture] draw is in [mods] hook_functions, and
   every draw row is one the capture can use (table.check_draws);
 - the text is one the toolkit's reader takes (table.c_readable).
 
@@ -74,6 +75,14 @@ def check_hooks(doc, hooked):
         va = w.get("va")
         if T._u32(va) and va and va not in hooked.vas:
             errs.append("wrapper 0x%08X: not in [mods] hook_functions (no hook slot)" % va)
+    # The layer hooks each function once, whatever rows share it.
+    for kind in ("projection", "split"):
+        seen = set()
+        for r in T._rows(doc, kind):
+            fn = r.get("fn")
+            if T._u32(fn) and fn and fn not in seen and fn not in hooked.vas:
+                errs.append("%s 0x%08X: not in [mods] hook_functions (no hook slot)" % (kind, fn))
+            seen.add(fn)
     for entry, _ in T.draws(doc):
         if not T._draw_va_ok(entry):
             continue  # check_draws reports it
@@ -133,12 +142,12 @@ def parse(text, where):
 
 def changes(proposal):
     """[(kind, row)] from a proposal: its canvas, layout and capture
-    tables, then its wrappers, groups and sites."""
+    tables, then its wrappers, groups, sites, projections and splits."""
     out = []
     for k in ("canvas", "layout", "capture"):
         if isinstance(proposal.get(k), dict):
             out.append((k, proposal[k]))
-    for k in ("wrapper", "group", "site"):
+    for k in T.ROW_KINDS:
         out += [(k, r) for r in T._rows(proposal, k)]
     return out
 

@@ -243,7 +243,7 @@ def propose(captures, known=None, analysis=None):
         doc["layout"] = known["layout"]
     else:
         notes.append("no [layout]: add the vertex stride, x_off and prim before emit")
-    for k in ("capture", "wrapper"):
+    for k in ("capture", "wrapper", "projection", "split"):
         if known.get(k):
             doc[k] = known[k]
 
@@ -339,6 +339,8 @@ def propose(captures, known=None, analysis=None):
             del row["kind"]
             row["group"] = name
     used = {r.get("group") for r in rows.values()}
+    # A projection's group stays, so the proposal's projections still name one.
+    used |= {p.get("group") for p in T._rows(known, "projection")}
     known_groups = [g for g in T._rows(known, "group") if g.get("name") in used]
     if known_groups or groups:
         doc["group"] = known_groups + groups
