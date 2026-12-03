@@ -507,6 +507,18 @@ SPEC = {
     "system": {
         "languages": (STRS, []),
     },
+    # The overlay's game colour theme (xbr enhance overlay; toolkit
+    # overlay.theme = game). accent and tint: the reviewed public preset,
+    # "#RRGGBB" each, which build passes to the toolkit
+    # (XBOXRECOMP_OVERLAY_THEME); textures: the entry-name patterns
+    # (fnmatch, '/' separators, lower case, as `enhance textures` names
+    # them) of the menu textures the palette is taken from.
+    "overlay": {},
+    "overlay.theme": {
+        "accent": (STR, ""),
+        "tint": (STR, ""),
+        "textures": (STRS, []),
+    },
     # hud-map (docs/commands.md): the game's HUD table for the toolkit's
     # HUD layer, the scenarios check runs by default, and the mod id that
     # switches the layer (capture --level 1 and check run it on and off).
@@ -534,7 +546,19 @@ LANGUAGES = ("en", "ja", "de", "fr", "es", "it", "ko", "zh", "pt")
 # one without [hud] has no HUD table.
 TEXTURE_SOURCES = ("archive", "hook", "loose", "paired", "dump")
 TEXTURE_CLASS_KEYS = ("font", "text", "ui", "world", "grid")
-OPTIONAL = {"package", "enhance", "wizard", "public", "layout", "extract", "hud", "saves"}
+OPTIONAL = {
+    "package",
+    "enhance",
+    "wizard",
+    "public",
+    "layout",
+    "extract",
+    "hud",
+    "saves",
+    "overlay",
+}
+# "#RRGGBB": [overlay.theme] accent and tint.
+HEX_COLOUR = re.compile(r"^#[0-9A-Fa-f]{6}$")
 PUBLIC_MODES = ("export", "history")
 # "Name <email>", as git writes an identity.
 IDENTITY_RE = re.compile(r"^([^<>\n]*[^<>\s])\s+<([^<>\s]+@[^<>\s]+)>$")
@@ -1542,6 +1566,13 @@ def _check_values(m):
                 "golden.enhance_stock: %r is a toolkit key, which the golden check knows already"
                 % k
             )
+    theme = m.get("overlay", {}).get("theme")
+    if theme:
+        for k in ("accent", "tint"):
+            if theme[k] and not HEX_COLOUR.match(theme[k]):
+                errors.append('overlay.theme.%s: a colour as "#RRGGBB"' % k)
+        if bool(theme["accent"]) != bool(theme["tint"]):
+            errors.append("overlay.theme: accent and tint go together (the preset is both)")
     tex = m.get("enhance", {}).get("textures")
     if tex:
         for src in tex["sources"]:

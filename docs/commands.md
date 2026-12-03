@@ -528,6 +528,39 @@ Save writes `config/enhance-textures.toml`, editing only the keys that changed s
 
 The page listens on 127.0.0.1 only and takes a token in its URL, which the CLI prints to the terminal and writes nowhere. It refuses another host or origin and any POST that is not JSON. The page drops the token from the address bar once it has read it; to reload, open the printed URL again. Treat that URL like a shell: the page runs your local upscalers, templates included, so whoever has the token can run them. It shows your game's textures: keep it on this machine.
 
+### `mygame enhance overlay`
+
+The overlay's game colour theme from the owner's own dump (toolkit
+`overlay.theme = "game"`). It reads the menu textures `[overlay.theme]
+textures` names (or `--only`), crops each to the 640x480 the game draws
+in, drops near-black, near-white and mostly clear texels, and clusters the
+rest (k-means, k = 6, in OKLab, weighted by alpha). The accent is the
+cluster with the most chroma times population at OKLab lightness .55 to
+.85; the tint is the most populous cluster with a hue. A mirror of the
+toolkit's contrast solver then prints every overlay colour the two seeds
+give, each held to its guard over a white and a black frame, with any
+colour it sent back to stock. It writes `dist/enhance/overlay/theme.toml`.
+
+`package` does not ship it: a bundle never carries what was made from the
+game's art. To use it, copy it by hand to `enhance/overlay/theme.toml` in
+the folder that holds `config/` (the user's data folder), or beside the
+executable in an installed bundle. The runtime reads it from there, after
+`overlay.accent` and the game's preset, when `overlay.theme = "game"` (the
+menu's Render page, Menu colours).
+
+The printed seeds are for review: once a maintainer approves them, they go
+in `game.toml` as `[overlay.theme] accent` and `tint`, the game's public
+preset. The textures, the clusters, `theme.toml` and the swatch come from
+the game's art: keep them on this machine.
+
+| Option | Meaning |
+|---|---|
+| `--only PATTERN` | the textures to read (repeatable; default `[overlay.theme] textures`) |
+| `--seeds ACCENT,TINT` | solve two `#RRGGBB` seeds and print what they give; reads and writes nothing (a preset's review) |
+| `--swatch PNG` | also write a swatch: the clusters, and each colour over the panel on a white and a black frame |
+| `--out DIR` | where `theme.toml` goes (default `dist/enhance/overlay/`) |
+| `--list` | print the textures read, write nothing |
+
 ### `mygame enhance hud`
 
 The HUD texture pack from the owner's own dump, into `dist/enhance/hud/hud.pack`.

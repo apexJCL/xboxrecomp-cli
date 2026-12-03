@@ -8,6 +8,15 @@ a release by its tag in `game.toml`'s `[cli]` table.
 ## [Unreleased]
 
 ### Added
+- `enhance overlay`: the toolkit overlay's game colour theme from the
+  owner's dump. It clusters the menu textures `[overlay.theme] textures`
+  names in OKLab, picks an accent and a tint, runs a mirror of the
+  toolkit's contrast solver and prints every colour for review; it writes
+  `dist/enhance/overlay/theme.toml` for the runtime. `--seeds` reviews a
+  preset, `--swatch` draws one.
+- `game.toml [overlay.theme]` (optional): `accent` and `tint`, a reviewed
+  preset that `build` passes to the toolkit (`XBOXRECOMP_OVERLAY_THEME`),
+  and `textures`, the patterns `enhance overlay` reads.
 - `setup --ios` builds the SDL3 source tarball that `[toolchain] sdl3`
   pins, static for iPadOS (arm64, iOS 17.0), into
   `external/sdl3-ios/{iphoneos,iphonesimulator}/`. It checks the sha256

@@ -40,6 +40,10 @@ Commands:
   @slug@ enhance hud [--font FONT]      your HUD texture pack from your own dump
                                         (dist/enhance/hud/; package --hud-pack
                                         puts it in your bundle; never share it)
+  @slug@ enhance overlay [--seeds A,T]  the menu's game colours from your dump:
+                                        prints the hex for review (theme.toml
+                                        in dist/enhance/overlay/; copy it to
+                                        enhance/overlay/ beside config/)
   @slug@ enhance hud --import DIR       a pack from your edited <hash>.png files
                                         (dist/enhance/import/; --from-dumps DIR
                                         upscales a dump's textures instead)

@@ -249,25 +249,41 @@ def pool_args(bdir, gen_jobs):
     ]
 
 
+def overlay_preset(m):
+    """game.toml's [overlay.theme] preset as the toolkit takes it,
+    "#RRGGBB,#RRGGBB" (accent, tint), or "" for a game with none."""
+    theme = m.get("overlay", {}).get("theme") or {}
+    if theme.get("accent") and theme.get("tint"):
+        return "%s,%s" % (theme["accent"].upper(), theme["tint"].upper())
+    return ""
+
+
 def game_args(bdir=None):
     """The -D values game.toml sets in the toolkit: [system] languages, the
-    languages the title ships. Passed on every configure and compared with
-    the cache like the pool's, so a new list reaches a configured tree; none
-    for a game that names none (the toolkit's default), unless bdir's cache
-    still holds a list from before: CMake keeps a cache value it is not
-    given, so the empty one clears it."""
-    langs = host.g().m["system"]["languages"]
-    if langs:
-        return ["-DXBOXRECOMP_LANGUAGES=" + ",".join(langs)]
-    if bdir and cached(bdir, "XBOXRECOMP_LANGUAGES"):
-        return ["-DXBOXRECOMP_LANGUAGES="]
-    return []
+    languages the title ships, and [overlay.theme]'s preset. Passed on
+    every configure and compared with the cache like the pool's, so a new
+    value reaches a configured tree; none for a game that sets none (the
+    toolkit's default), unless bdir's cache still holds one from before:
+    CMake keeps a cache value it is not given, so the empty one clears
+    it."""
+    m = host.g().m
+    out = []
+    for var, val in (
+        ("XBOXRECOMP_LANGUAGES", ",".join(m["system"]["languages"])),
+        ("XBOXRECOMP_OVERLAY_THEME", overlay_preset(m)),
+    ):
+        if val:
+            out.append("-D%s=%s" % (var, val))
+        elif bdir and cached(bdir, var):
+            out.append("-D%s=" % var)
+    return out
 
 
 def check_game_args(tk):
     """Refuse a game.toml value the toolkit cannot take. An older toolkit
     has no XBOXRECOMP_LANGUAGES, and CMake only warns of an unused -D, so
-    the game would build without its language setting and say nothing."""
+    the game would build without its language setting and say nothing.
+    The same for the overlay's theme preset."""
     if host.g().m["system"]["languages"] and not os.path.isfile(
         os.path.join(tk, "src", "kernel", "kernel_language.c")
     ):
@@ -276,6 +292,15 @@ def check_game_args(tk):
             " (src/kernel/kernel_language.c), not %s: update the toolkit"
             " (XBOXRECOMP_DIR or the [toolkit] pin) or drop [system] languages"
             " from game.toml" % tk
+        )
+    if overlay_preset(host.g().m) and not os.path.isfile(
+        os.path.join(tk, "src", "enhance", "enhance_theme.c")
+    ):
+        raise CliError(
+            "[overlay.theme] accent and tint need a toolkit with the game theme"
+            " (src/enhance/enhance_theme.c), not %s: update the toolkit"
+            " (XBOXRECOMP_DIR or the [toolkit] pin) or drop the preset from"
+            " game.toml" % tk
         )
 
 
@@ -414,9 +439,7 @@ def configure_and_compile(
         # and a build host runs the CLI from its ssh home.
         timer.timed(
             "configure",
-            lambda: host.run(
-                [cmake, "-S", g.root, "-B", bdir] + list(cmake_args) + extra, env=env
-            ),
+            lambda: host.run([cmake, "-S", g.root, "-B", bdir] + list(cmake_args) + extra, env=env),
             "reconfigure",
         )
     timer.timed(

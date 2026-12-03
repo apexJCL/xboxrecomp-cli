@@ -624,6 +624,16 @@ def _cfg_enhance(p):
         "pack would cost (game.toml [enhance.textures]); never share what it reads",
     )
     textures.configure(t)
+    from .enhance import overlay
+
+    overlay.configure(
+        sub.add_parser(
+            "overlay",
+            description="the overlay's game colour theme from your own dump: the accent and "
+            "tint of the menu textures game.toml's [overlay.theme] names, solved for contrast "
+            "and printed for review; writes dist/enhance/overlay/theme.toml",
+        )
+    )
     from .enhance import serve
 
     serve.configure(
@@ -657,6 +667,10 @@ def cmd_enhance(a):
         from .enhance import preview
 
         return preview.run(a)
+    if a.asset == "overlay":
+        from .enhance import overlay
+
+        return overlay.run(a)
     assert a.asset == "hud", a.asset
     return hud.run(a)
 

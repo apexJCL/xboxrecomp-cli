@@ -751,6 +751,18 @@ Each name is non-empty and unique once lower-cased with `\` turned into `/` (the
 
 Each pack entry has a kind the runtime switches off on its own (`textures.font`, `textures.text`): the `font_atlas` entry is **font**, the language archives' entries and the `text` patterns' are **text**, the rest is **art**. Text is built at 2x in BC3 (a quarter of the raw bytes; the sources are DXT already), art and the atlas at `scale` as A8R8G8B8. `hud-pack.toml` beside the pack gives per kind the entries, scale, BC3 count and bytes.
 
+## [overlay.theme]
+
+This table is optional: the toolkit overlay's game colour theme
+(`overlay.theme = "game"` in the player's config; the default stays
+`"stock"`). See `enhance overlay` in [commands.md](commands.md).
+
+| Key | Default | Meaning |
+|---|---|---|
+| `accent` | `""` | The reviewed preset's accent, `"#RRGGBB"`. `build` passes it with `tint` to the toolkit (`-DXBOXRECOMP_OVERLAY_THEME=#RRGGBB,#RRGGBB`, compared with the cache on every build), and refuses a toolkit without the game theme (`src/enhance/enhance_theme.c`). Commit only values a maintainer reviewed from `enhance overlay`'s printout. |
+| `tint` | `""` | The preset's tint, `"#RRGGBB"`: its hue tints the panels, and its chroma caps theirs. Set with `accent` or not at all. |
+| `textures` | `[]` | fnmatch patterns, `/` separators, lower case, of the menu textures `enhance overlay` takes the colours from, by the names `enhance textures` gives them (`"dds/pause_*"`). Read through `[enhance.textures]`'s sources (or `[enhance.hud]`'s archives). |
+
 ## [bench]
 
 | Key | Default | Meaning |
