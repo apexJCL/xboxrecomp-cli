@@ -458,8 +458,9 @@ def test_config_refusals(game, d, src, scratch, capsys, monkeypatch):
     raises(disc.Config, {"disc": {"on": "mac"}}, match="disc.on")
     raises(disc.Config, {"disc": {"pc": {"host": "x"}}}, match="disc.pc.host: unknown key")
     raises(disc.Config, {"disc": {"source": 3}}, match="want a string")
-    # No source anywhere: the key to set, never a guess.
-    workspace(d, '[disc]\non = "local"\n')
+    # No source anywhere: the key to set, never a guess. min_free_gb = 0 as
+    # in config_text: the default floor would check this Mac's real disk.
+    workspace(d, '[disc]\non = "local"\nmin_free_gb = 0\n')
     assert xbr(game, "run") == 1
     err = capsys.readouterr().err
     assert "[disc] source" in err and disc.ENV_SOURCE in err and "refused: no-disc-source" in err
