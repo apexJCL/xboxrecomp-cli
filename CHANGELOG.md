@@ -13,6 +13,9 @@ a release by its tag in `game.toml`'s `[cli]` table.
   `external/sdl3-ios/{iphoneos,iphonesimulator}/`. It checks the sha256
   first, skips a prefix whose stamp matches, and refuses without Xcode.
   This is the SDL3 that a game's iOS build links (the iPadOS port).
+- `setup --ios` also writes the iOS app icon, `build-ios-icon/AppIcon.png`:
+  the PC packages' icon from the XBE's title image, as one 1024x1024 opaque
+  square, cached on the XBE's sha256. The toolkit's iOS app uses it.
 - `hud-map` knows the HUD table's `[[projection]]` and `[[split]]` rows and
   a group's `full`, as the toolkit's layer parser reads them. `emit
   --check` accepted no table that had them ("unknown key"); it now refuses

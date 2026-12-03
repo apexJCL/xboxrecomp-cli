@@ -779,6 +779,15 @@ tarball hash and deployment target is skipped. `--force` rebuilds it. It
 needs a full Xcode: `DEVELOPER_DIR` when that names one, else
 `/Applications/Xcode.app`. The Command Line Tools have no iOS SDK.
 
+`--ios` also writes the app icon to `build-ios-icon/AppIcon.png`: the
+icon the PC packages get, from the XBE's title image (`[package] icon =
+"xbe"`), as one 1024x1024 opaque RGB square, or the generic icon when there
+is no XBE or no title image yet. The toolkit's `xboxrecomp_ios_app` makes
+it the app's icon. It is game data, so it stays in the git-ignored
+`build-*` folder; `icon.key` holds the XBE's sha256, so it is rewritten only
+when the XBE changes (or with `--force`). Run `setup --ios` again after
+`import`.
+
 ## Developer commands
 
 ### The pipeline

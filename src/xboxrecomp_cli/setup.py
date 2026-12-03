@@ -27,6 +27,8 @@ def run_setup(dev=False, force=False, no_toolkit=False, need_uv=True, ios=False)
 
         host.step("setup: SDL3 for iPadOS")
         ios_sdl3.setup_ios(fetch.load_pins(), force)
+        host.step("setup: the iOS app icon")
+        ios_sdl3.setup_ios_icon(force)
     if not no_toolkit:
         host.step("setup: toolkit")
         toolkit.clone_toolkit()

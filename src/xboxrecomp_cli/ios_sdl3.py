@@ -140,3 +140,30 @@ def setup_ios(pins, force=False, env=None):
         os.rename(part, prefix)
         host.say("SDL3 %s -> %s" % (pin["version"], os.path.relpath(prefix, host.g().root)))
     shutil.rmtree(work, ignore_errors=True)
+
+
+# The app icon for the iOS build (the toolkit's xboxrecomp_ios_app reads
+# it from here): the PC packages' icon, from the game's own XBE title
+# image, as one 1024 square. Game data, so in an ignored build-* folder.
+ICON_DIR = "build-ios-icon"
+
+
+def icon_dir():
+    return os.path.join(host.g().root, ICON_DIR)
+
+
+def setup_ios_icon(force=False):
+    from .package import icon
+
+    g = host.g()
+    xbe = g.xbe if g.package["icon"] == "xbe" else ""
+    if xbe and not os.path.isfile(xbe):
+        host.say(
+            "iOS app icon: no %s yet; the generic icon until '%s import' and setup --ios again"
+            % (os.path.relpath(xbe, g.root), host.prog())
+        )
+    desc, rebuilt = icon.make_ios_icon(xbe, icon_dir(), g.root, force)
+    host.say(
+        "iOS app icon: %s%s (%s)"
+        % (desc, "" if rebuilt else ", cached", os.path.join(ICON_DIR, icon.IOS_FILE))
+    )

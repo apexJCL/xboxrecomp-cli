@@ -251,6 +251,57 @@ def test_staged_icon_check(d):
     assert sorted(p.split(":")[0] for p in probs) == ["BLiNX2.ico", "game_files/icon.png"], probs
 
 
+def read_png(blob):
+    """(w, h, channels, rows) from png_bytes' own layout: one IDAT, 8-bit
+    RGBA or RGB, filter 0 on every row."""
+    assert blob[:8] == b"\x89PNG\r\n\x1a\n"
+    w, h, depth, ctype = struct.unpack(">IIBB", blob[16:26])
+    assert depth == 8 and ctype in (2, 6)
+    ch = 4 if ctype == 6 else 3
+    n = struct.unpack(">I", blob[33:37])[0]
+    assert blob[37:41] == b"IDAT"
+    raw = zlib.decompress(blob[41 : 41 + n])
+    stride = 1 + ch * w
+    rows = [raw[i * stride + 1 : (i + 1) * stride] for i in range(h)]
+    assert all(raw[i * stride] == 0 for i in range(h))
+    return w, h, ch, rows
+
+
+def test_ios_icon(d):
+    """The iOS icon: one 1024 square, opaque (iOS fills transparency with
+    black), the art edge to edge, cached on the XBE like the others."""
+    good = xpr0(gi.FMT_DXT1, 16, checker_dxt1())
+    path = os.path.join(d, "default.xbe")
+    with open(path, "wb") as f:
+        f.write(xbe([("$$XTIMAGE", good)]))
+    root = os.path.join(d, "tree")
+    out = os.path.join(root, "build-ios-icon")
+    desc, rebuilt = gi.make_ios_icon(path, out, root)
+    assert desc == "game title image (16x16)" and rebuilt
+    assert sorted(os.listdir(out)) == ["AppIcon.png", "icon.key"]
+    with open(os.path.join(out, gi.IOS_FILE), "rb") as f:
+        w, h, ch, rows = read_png(f.read())
+    # No alpha channel at all: Xcode warns about one in an app icon.
+    assert (w, h, ch) == (1024, 1024, 3)
+    # Edge to edge: the corner is the art's red, not a margin.
+    assert tuple(rows[0][:3]) == (255, 0, 0)
+    assert gi.make_ios_icon(path, out, root)[1] is False
+    with open(path, "ab") as f:
+        f.write(b"\0")
+    assert gi.make_ios_icon(path, out, root)[1] is True
+    try:
+        gi.make_ios_icon(path, os.path.join(root, "src"), root)
+        raise AssertionError("wrote into the tree")
+    except ValueError:
+        pass
+    # No XBE: the generic icon, still opaque.
+    desc, _ = gi.make_ios_icon("", os.path.join(d, "generic"), root)
+    assert desc.startswith("generic")
+    transparent = (2, 2, [bytearray(b"\xff\x00\x00\x00" * 2)] * 2)
+    w, h, ch, rows = read_png(gi.ios_icon_png(transparent))
+    assert rows[0][:3] == b"\x00\x00\x00"
+
+
 def main():
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     for t in tests:

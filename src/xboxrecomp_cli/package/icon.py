@@ -297,8 +297,11 @@ def generic_icon(size=128):
 # ── files ────────────────────────────────────────────────────────────────
 
 
-def png_bytes(img):
+def png_bytes(img, alpha=True):
+    """8-bit RGBA, or RGB with alpha False (the rows stay RGBA)."""
     w, h, rows = img
+    if not alpha:
+        rows = [bytes(r[i] for i in range(len(r)) if i % 4 != 3) for r in rows]
 
     def chunk(kind, body):
         c = kind + body
@@ -307,7 +310,7 @@ def png_bytes(img):
     raw = b"".join(b"\0" + bytes(r) for r in rows)
     return (
         b"\x89PNG\r\n\x1a\n"
-        + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 6, 0, 0, 0))
+        + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 6 if alpha else 2, 0, 0, 0))
         + chunk(b"IDAT", zlib.compress(raw, 9))
         + chunk(b"IEND", b"")
     )
@@ -416,6 +419,57 @@ def make_icons(xbe_path, out, name, root, force=False):
     for fn, blob in build_icons(img, name).items():
         with open(os.path.join(out, fn), "wb") as f:
             f.write(blob)
+    with open(key_path, "w", encoding="utf-8") as f:
+        json.dump({"key": key, "source": desc}, f)
+        f.write("\n")
+    return desc, True
+
+
+# The iOS and iPadOS app icon: one 1024x1024 square that Xcode's asset
+# catalog scales for every place the icon shows. The system rounds the
+# corners itself and fills transparency with black, so the art goes edge to
+# edge on an opaque canvas, not in the macOS grid, and the PNG has no alpha
+# channel (Xcode warns about one in an app icon).
+IOS_SIZE = 1024
+IOS_FILE = "AppIcon.png"
+
+
+def ios_icon_png(img):
+    """The opaque 1024 square: the art over black, as an RGB PNG."""
+    w, h, rows = resize(img, IOS_SIZE, IOS_SIZE)
+    out = []
+    for row in rows:
+        r2 = bytearray(row)
+        for o in range(0, len(r2), 4):
+            a = r2[o + 3]
+            if a != 255:
+                r2[o] = r2[o] * a // 255
+                r2[o + 1] = r2[o + 1] * a // 255
+                r2[o + 2] = r2[o + 2] * a // 255
+                r2[o + 3] = 255
+        out.append(r2)
+    return png_bytes((w, h, out), alpha=False)
+
+
+def make_ios_icon(xbe_path, out, root, force=False):
+    """Write out/AppIcon.png unless icon.key says it is current, as
+    make_icons. Returns (description, rebuilt)."""
+    if not out_dir_allowed(out, root):
+        raise ValueError("refusing to write the icon (game data) into the source tree: %s" % out)
+    os.makedirs(out, exist_ok=True)
+    key_path = os.path.join(out, "icon.key")
+    key = dict(icon_key(xbe_path), kind="ios")
+    try:
+        with open(key_path, encoding="utf-8") as f:
+            old = json.load(f)
+    except (OSError, ValueError):
+        old = None
+    target = os.path.join(out, IOS_FILE)
+    if not force and old and old.get("key") == key and os.path.isfile(target):
+        return old.get("source", "cached"), False
+    img, desc = source_image(xbe_path)
+    with open(target, "wb") as f:
+        f.write(ios_icon_png(img))
     with open(key_path, "w", encoding="utf-8") as f:
         json.dump({"key": key, "source": desc}, f)
         f.write("\n")
