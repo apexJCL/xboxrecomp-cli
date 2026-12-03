@@ -171,6 +171,8 @@ DATA_EXT = (
 REFUSED_NAMES = {
     "hud-pack.toml": "a HUD texture pack's manifest (made from game data)",
     "textures-pack.toml": "a texture pack's manifest (made from game data)",
+    "hud-edits.toml": "an edit pack's record (made from game data)",
+    "textures-edits.toml": "an edit pack's record (made from game data)",
     "enhance-textures.local.toml": "this machine's upscaler paths (never tracked)",
 }
 # Directories refused wherever they are, as the baseline ignores them

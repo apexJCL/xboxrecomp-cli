@@ -300,6 +300,31 @@ mygame enhance textures repack dist/enhance/unpack
   grow it. It needs about twice the old pack plus the edits free while it is
   written.
 
+### An edit pack instead of a full repack
+
+`repack --edits` writes only the edited entries, as an edit pack
+(`textures.edits.pack`), and leaves the pack as it is. The runtime layers it
+over the pack named by `textures.pack` when `textures.edits` names it
+(toolkit `docs/formats/texture-pack.md`, "Edit pack"): an edit pack entry
+wins over the pack's of the same hash, every other texture comes from the
+pack. A round of edits then costs a few MB instead of writing the whole pack
+again, and the edits survive a rebuilt pack.
+
+```toml
+[textures]
+pack = "textures.pack"
+edits = "textures.edits.pack"
+```
+
+- Unset, nothing changes. A bad edit pack is refused alone, and the pack
+  loads as without it; with no pack it is not used at all.
+- `textures-edits.toml` beside it records the edited hashes and the pack it
+  was made over (`base`, and the sha256 of that pack's header and index).
+- A pack `enhance hud --import` made serves as an edit pack too: its new
+  hashes are added over the pack.
+- `package` ships the pack, not an edit pack: keep yours in your own
+  `textures` folder.
+
 ## Palettized textures
 
 A P8 texture's hash folds in the palette the game binds, so one picture has a

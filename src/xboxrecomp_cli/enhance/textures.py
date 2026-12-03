@@ -168,6 +168,12 @@ def configure(p):
         metavar="PACK",
         help="the pack the folder was unpacked from, when it has moved since",
     )
+    r.add_argument(
+        "--edits",
+        action="store_true",
+        help="write only the edited entries, as an edit pack the runtime layers over the "
+        "pack (textures.edits; default name textures.edits.pack)",
+    )
     r.add_argument("--list", action="store_true", help="print the edited entries, write nothing")
     resources.add_jobs(r, "processes for the encode (default: the free memory and the cores)")
     resources.add_flag(r)

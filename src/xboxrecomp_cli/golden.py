@@ -1183,6 +1183,14 @@ ENHANCE_OVERSCAN_RE = re.compile(
 # "[ENHANCE] textures.pack=none", or "=<path> (N entries, scale S)", or
 # "=<path>: <reason>; no pack" (refused, so stock: the value is "none").
 ENHANCE_PACK_RE = re.compile(r"\[ENHANCE\] textures\.pack=(?!.*; no pack$)(\S+?):?(?:\s|$)")
+# "[ENHANCE] textures.edits=<path> (N entries: ...)" when an edit pack loaded
+# over the pack; refused ("...; base pack alone") or with no base ("...
+# ignored: no base pack") it changes nothing, so it reads as none. Unset
+# logs no line: stock.
+ENHANCE_EDITS_RE = re.compile(
+    r"\[ENHANCE\] textures\.edits=(?!.*(?:; base pack alone| ignored: no base pack)$)"
+    r"(\S+?):?(?:\s|$)"
+)
 
 
 def game_key_re(key):
@@ -1203,6 +1211,7 @@ ENHANCE_STOCK = (
     ("display.overscan", ENHANCE_OVERSCAN_RE, "0"),
     ("present.pacing", ENHANCE_PACING_RE, "spin"),
     ("textures.pack", ENHANCE_PACK_RE, "none"),
+    ("textures.edits", ENHANCE_EDITS_RE, "none"),
     # On the pack's own line, so only a run with a pack shows them.
     ("textures.art", game_key_re("textures.art"), "on"),
     ("textures.font", game_key_re("textures.font"), "on"),

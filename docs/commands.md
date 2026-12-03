@@ -442,6 +442,7 @@ A cube map is listed and never packable (the runtime looks up no cube in a pack)
 |---|---|
 | `--out DIR` | the output folder; never the unpacked pack's own |
 | `--base PACK` | the pack the folder came from, when it has moved since |
+| `--edits` | only the edited entries, as an edit pack (`textures.edits.pack`, `hud.edits.pack`, and a `textures-edits.toml` record naming the base) that the runtime layers over the pack: set `textures.edits` beside `textures.pack`. Nothing edited writes nothing |
 | `--list` | print the edited entries, write nothing |
 | `--jobs N`, `--ignore-disk-space` | as `build` |
 
@@ -450,6 +451,9 @@ mygame enhance textures unpack dist/enhance/textures/textures.pack
 # edit some of dist/enhance/unpack/<hash>.png, at any size of the same aspect
 mygame enhance textures repack dist/enhance/unpack
 mygame package steamos --texture-pack dist/enhance/repack
+# or keep the pack and write only the edits (a few MB):
+mygame enhance textures repack dist/enhance/unpack --edits
+# then in config/config.toml: textures.edits = ".../dist/enhance/repack/textures.edits.pack"
 ```
 
 - Untouched entries are copied from the pack byte for byte: a folder with no edit repacks to the same file. "Untouched" is the PNG file as written, or the same texels re-saved by an editor. A deleted PNG keeps its entry.

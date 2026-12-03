@@ -579,3 +579,69 @@ def test_the_disk_need_counts_larger_edits(d, monkeypatch):
         monkeypatch.setattr(resources, "check_disk", lambda n, ignore=False: needs.extend(n))
         textures.run(repack_args(out))
         assert needs[0].n == 2 * (os.path.getsize(src) + 64 * 64 * 16 // 3)
+
+
+# ---- repack --edits: an edit pack over the base -----------------------------------
+
+
+def test_repack_edits_writes_only_the_edited_entries(d, capsys):
+    with fake_tree(d):
+        src = a_pack(d)
+        textures.run(unpack_args(src))
+        out, rep = dirs()
+        png.write(os.path.join(out, WORLD + ".png"), 32, 32, gradient(32, 32, seed=9))
+        png.write(os.path.join(out, BC1W + ".png"), 16, 16, gradient(16, 16, alpha=100, seed=7))
+        assert textures.run(repack_args(out, edits=True)) == 0
+        edits = os.path.join(rep, "textures.edits.pack")
+        said = capsys.readouterr().out
+        assert "an edit pack of 2 entries over textures.pack" in said
+        assert 'textures.edits = "%s"' % edits in said
+        got = rows_of(edits)
+        assert set(got) == {WORLD, BC1W}
+        # The same entries a full repack writes, header scales and version kept.
+        assert textures.run(repack_args(out, out=os.path.join(d, "full"))) == 0
+        full = rows_of(os.path.join(d, "full", "textures.pack"))
+        for h in got:
+            assert got[h] == full[h]
+        assert pack.read_index(edits)[:3] == pack.read_index(src)[:3]
+        assert not os.path.exists(os.path.join(rep, "textures.pack"))
+        with open(os.path.join(rep, "textures-edits.toml"), encoding="utf-8") as f:
+            record = f.read()
+        assert "edits = true" in record and 'base = "textures.pack"' in record
+        assert 'edited = ["%s", "%s"]' % (WORLD, BC1W) in record
+        assert unpack._head_sha256(src) in record
+
+
+def test_repack_edits_with_nothing_edited_writes_nothing(d, capsys):
+    with fake_tree(d):
+        textures.run(unpack_args(a_pack(d)))
+        out, rep = dirs()
+        assert textures.run(repack_args(out, edits=True)) == 0
+        assert "no edit pack written" in capsys.readouterr().out
+        assert not os.path.exists(os.path.join(rep, "textures.edits.pack"))
+        assert not [f for f in os.listdir(rep) if f.endswith(".tmp")]
+
+
+def test_repack_edits_of_a_hud_pack_names_its_files(d):
+    with fake_tree(d):
+        entries = [
+            entry(RAW, 16, 8, 1, kind=pack.KIND_ART),
+            entry(FONT, 16, 16, 1, "bc3", kind=pack.KIND_TEXT),
+        ]
+        src = os.path.join(d, "hud.pack")
+        pack.write(src, entries, 2)
+        textures.run(unpack_args(src))
+        out, rep = dirs()
+        png.write(os.path.join(out, RAW + ".png"), 32, 16, gradient(32, 16, seed=3))
+        assert textures.run(repack_args(out, edits=True)) == 0
+        assert set(rows_of(os.path.join(rep, "hud.edits.pack"))) == {RAW}
+        assert os.path.exists(os.path.join(rep, "hud-edits.toml"))
+
+
+def test_edit_records_are_refused_for_publishing():
+    from xboxrecomp_cli import layout
+
+    assert "textures-edits.toml" in layout.REFUSED_NAMES
+    assert "hud-edits.toml" in layout.REFUSED_NAMES
+    assert unpack.edits_name("textures.pack") == "textures.edits.pack"
+    assert unpack.edits_name("hud.pack") == "hud.edits.pack"

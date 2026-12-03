@@ -10,6 +10,12 @@ So an owner customises the pack `enhance textures build` made without losing
 it: the unchanged entries are copied from the pack byte for byte, and an
 untouched folder repacks to the same file.
 
+  enhance textures repack DIR --edits
+                                only the edited entries, as an edit pack the
+                                runtime layers over the pack (textures.edits,
+                                toolkit docs/formats/texture-pack.md): a few
+                                MB per round of edits, the pack left as it is
+
 The index records, per entry, everything the pack's index holds (size, levels,
 encoding, kind, detile and mip-blend marks) and three digests: of the payload,
 which the copy checks so a pack changed since is never mixed in; of the PNG
@@ -501,6 +507,33 @@ def _growth(tasks):
     return n
 
 
+def _edits_need(directory, tasks):
+    """What an edit pack may take, from the files changed since the unpack
+    (newer than its index.json): each one's chain raw at its new size, or
+    its payload at the same size. An estimate for the disk check only: the
+    repack itself compares digests."""
+    try:
+        since = os.path.getmtime(os.path.join(directory, INDEX))
+    except OSError:
+        since = 0
+    n = 0
+    for _h, path, row, _only in tasks:
+        try:
+            if os.path.getmtime(path) <= since:
+                continue
+            w, h = png.size(path)
+        except (OSError, png.PngError):
+            continue
+        n += row["bytes"] if (w, h) == (row["width"], row["height"]) else w * h * 16 // 3
+    return n
+
+
+def edits_name(name):
+    """The edit pack's file name beside the pack's: textures.edits.pack."""
+    stem, ext = os.path.splitext(name or "textures.pack")
+    return stem + ".edits" + (ext or ".pack")
+
+
 def _same_head(path, base, count):
     """Whether two packs' header and index are the same bytes."""
     n = pack.HEADER.size + count * pack.ENTRY.size
@@ -554,18 +587,25 @@ def run_repack(a):
         )
     names = [h for h in sorted(entries) if not entries[h].get("carried")]
     tasks = [(h, os.path.join(directory, h + ".png"), entries[h], a.list) for h in names]
+    edits_only = bool(getattr(a, "edits", False))
     out_dir = os.path.abspath(a.out) if a.out else os.path.join(G.dist, "enhance", "repack")
-    path = os.path.join(out_dir, info.get("name") or "textures.pack")
+    name = info.get("name") or "textures.pack"
+    path = os.path.join(out_dir, edits_name(name) if edits_only else name)
     if os.path.abspath(path) == os.path.abspath(base):
         raise CliError("--out %s would write over the pack it reads from" % G.rel(out_dir))
     if not a.list:
+        need = (
+            2 * _edits_need(directory, tasks)
+            if edits_only
+            else 2 * (os.path.getsize(base) + _growth(tasks))
+        )
         resources.check_disk(
             [
                 resources.Need(
                     "enhance textures repack",
                     out_dir,
-                    2 * (os.path.getsize(base) + _growth(tasks)),
-                    "the pack",
+                    need,
+                    "the edit pack" if edits_only else "the pack",
                 )
             ],
             a.ignore_disk_space,
@@ -617,6 +657,10 @@ def run_repack(a):
                     notes.append("%s: %s" % (h, note))
                 spill.add(e, payload)
                 payload = None
+            elif edits_only:
+                # The runtime takes the base's own entry for every hash the
+                # edit pack lacks.
+                continue
             else:
                 e.spilled = (row["offset"], row["bytes"], row["payload_sha256"])
                 e.from_base = True
@@ -632,6 +676,9 @@ def run_repack(a):
             )
             return 0
         spill.close()
+        if edits_only and not edited:
+            host.say("nothing was edited: no edit pack written")
+            return 0
         try:
             sha = pack.write(
                 path, built, scale, text_scale, spill=spill.path, version=version, base=base
@@ -642,6 +689,8 @@ def run_repack(a):
     finally:
         if spill is not None:
             spill.discard()
+    if edits_only:
+        return _say_edits(a, G, path, base, built, edited, scale, sha, info, notes, missing, t0)
     _write_record(path, built, edited, scale, sha, info, "xboxrecomp-cli " + __version__)
     for n in notes:
         host.say(n)
@@ -681,10 +730,60 @@ def run_repack(a):
     return 0
 
 
-def _write_record(path, built, edited, scale, sha, info, tool):
+def _say_edits(a, G, path, base, built, edited, scale, sha, info, notes, missing, t0):
+    from .. import __version__
+
+    _write_record(
+        path,
+        built,
+        edited,
+        scale,
+        sha,
+        info,
+        "xboxrecomp-cli " + __version__,
+        base=(os.path.basename(base), _head_sha256(base)),
+    )
+    for n in notes:
+        host.say(n)
+    if missing:
+        host.say(
+            "%d PNG files are gone from the folder: the pack keeps their entries as they are"
+            % missing
+        )
+    host.say(
+        "wrote %s: an edit pack of %d entries over %s, %.1f MB, sha256 %s, %.0f s"
+        % (
+            G.rel(path),
+            len(built),
+            os.path.basename(base),
+            os.path.getsize(path) / 1e6,
+            sha[:12],
+            time.time() - t0,
+        )
+    )
+    host.say(
+        'to use it: textures.edits = "%s" in config.toml, beside textures.pack = "%s"'
+        % (path, base)
+    )
+    host.say("the edit pack is made from your game files: keep it private")
+    return 0
+
+
+def _head_sha256(path):
+    """The sha256 of a pack's header and index: which base an edit pack was
+    made over, without reading a pack of gigabytes."""
+    _v, _s, _t, _c, rows = pack.read_index(path)
+    with open(path, "rb") as f:
+        return hashlib.sha256(f.read(pack.HEADER.size + len(rows) * pack.ENTRY.size)).hexdigest()
+
+
+def _write_record(path, built, edited, scale, sha, info, tool, base=None):
     """The record beside the pack, in build's file name: what was repacked,
     no path. It has no config key, so package never tries to remake it."""
-    name = "hud-pack.toml" if os.path.basename(path) == "hud.pack" else "textures-pack.toml"
+    hud = os.path.basename(path) in ("hud.pack", edits_name("hud.pack"))
+    name = "hud-pack.toml" if hud else "textures-pack.toml"
+    if base is not None:
+        name = name.replace("-pack.toml", "-edits.toml")
     lines = [
         "# Texture pack record, written by xbr enhance textures repack. The pack is",
         "# made from your own game files: keep it private.",
@@ -696,6 +795,16 @@ def _write_record(path, built, edited, scale, sha, info, tool):
         "version = %d" % info.get("version", 0),
         "entries = %d" % len(built),
         "edited = [%s]" % ", ".join('"%s"' % h for h in edited),
+    ]
+    if base is not None:
+        # The runtime layers it over whatever pack loads: the record says
+        # which one it was made over.
+        lines += [
+            "edits = true",
+            'base = "%s"' % base[0],
+            'base_index_sha256 = "%s"' % base[1],
+        ]
+    lines += [
         "",
     ]
     with open(os.path.join(os.path.dirname(path), name), "w", encoding="utf-8", newline="\n") as f:

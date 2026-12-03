@@ -425,6 +425,41 @@ def test_enhance_pack_none_or_refused_passes():
         assert rc == 0 and "EXACT" in out, out
 
 
+def test_enhance_edit_pack_fails_only_when_it_loaded():
+    """textures.edits: an edit pack that loaded over a pack is
+    not stock; refused or with no base it changes nothing."""
+    with tempfile.TemporaryDirectory() as tmp:
+        rc, out = enhance_case(
+            tmp,
+            [
+                STOCK,
+                "[ENHANCE] textures.pack=none",
+                "[ENHANCE] textures.edits=e.pack (3 entries: 2 replace, 1 new)",
+            ],
+        )
+        assert rc == 1 and "textures.edits=e.pack" in out, out
+    with tempfile.TemporaryDirectory() as tmp:
+        rc, out = enhance_case(
+            tmp,
+            [
+                STOCK,
+                "[ENHANCE] textures.pack=none",
+                "[ENHANCE] textures.edits=e.pack ignored: no base pack",
+            ],
+        )
+        assert rc == 0 and "EXACT" in out, out
+    with tempfile.TemporaryDirectory() as tmp:
+        rc, out = enhance_case(
+            tmp,
+            [
+                STOCK,
+                "[ENHANCE] textures.edits=e.pack: cannot open (/opt/g/textures/e.pack); "
+                "base pack alone",
+            ],
+        )
+        assert rc == 0 and "EXACT" in out, out
+
+
 def test_enhance_shader_fails():
     """present.shader is logged only when on; the goldens read the frame
     before the present, but such a run is still not stock."""

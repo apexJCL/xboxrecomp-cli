@@ -24,6 +24,11 @@ a release by its tag in `game.toml`'s `[cli]` table.
   again with the edited ones re-encoded and the rest copied byte for byte,
   so an owner customises the pack `build` made without losing it.
   `enhance hud --import` on an unpacked folder repacks it.
+- `enhance textures repack DIR --edits`: only the edited entries, as an
+  edit pack the runtime layers over the pack (`textures.edits`), so a
+  round of edits costs a few MB instead of the whole pack.
+  The golden check counts `textures.edits` as a toolkit key whose stock
+  value is `none`.
 - Doctor notes the template's `config.default.toml` rows a game's file
   leaves out, commented rows included, and a `src/env/recomp_env_game.h`
   that `[game] env_header` does not name.
