@@ -8,6 +8,11 @@ a release by its tag in `game.toml`'s `[cli]` table.
 ## [Unreleased]
 
 ### Added
+- `setup --ios` builds the SDL3 source tarball that `[toolchain] sdl3`
+  pins, static for iPadOS (arm64, iOS 17.0), into
+  `external/sdl3-ios/{iphoneos,iphonesimulator}/`. It checks the sha256
+  first, skips a prefix whose stamp matches, and refuses without Xcode.
+  This is the SDL3 that a game's iOS build links (the iPadOS port).
 - Launcher listings from `game.toml`. Every `public export` writes a
   `.decompbuddy.json` (DecompBuddy) from the optional
   `[public.decompbuddy]` and its defaults. The defaults are the title, a

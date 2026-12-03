@@ -766,6 +766,18 @@ checked out at the pin. This is the fix that `build`, the pipeline and
 | `--dev` | also the dev group: pytest, ruff and the toolkit's test dependencies |
 | `--no-toolkit` | do not clone the toolkit |
 | `--force` | fetch the toolchain again |
+| `--ios` | also build SDL3 for iPadOS (macOS with Xcode only; see below) |
+
+`--ios` downloads the SDL3 source tarball that `[toolchain] sdl3` pins in
+`config/setup-pins.json`, checks its sha256, and builds it static for arm64
+with iOS 17.0 as the deployment target, once per SDK, into
+`external/sdl3-ios/iphoneos/` and `external/sdl3-ios/iphonesimulator/`. A
+game's iOS configure puts the prefix for its SDK on `CMAKE_PREFIX_PATH`.
+iOS has no SDL3 package, so this is the only source. The step is
+idempotent: a prefix whose `.sdl3-ios` stamp names the same version,
+tarball hash and deployment target is skipped. `--force` rebuilds it. It
+needs a full Xcode: `DEVELOPER_DIR` when that names one, else
+`/Applications/Xcode.app`. The Command Line Tools have no iOS SDK.
 
 ## Developer commands
 

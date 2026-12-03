@@ -1,6 +1,6 @@
 """setup: the game's tools environment, llvm-mingw, NSIS on Windows, the
-toolkit at its pin; and what setup would fetch or cannot fix (the package
-plan and doctor ask)."""
+toolkit at its pin, SDL3 for iPadOS on request (--ios); and what setup
+would fetch or cannot fix (the package plan and doctor ask)."""
 
 import os
 
@@ -8,7 +8,7 @@ from . import cli_dir, doctor, env, fetch, host, toolkit
 from .host import CliError
 
 
-def run_setup(dev=False, force=False, no_toolkit=False, need_uv=True):
+def run_setup(dev=False, force=False, no_toolkit=False, need_uv=True, ios=False):
     """Every step skips what is already in place, so package can run it
     whenever something is missing (with need_uv False: a working .venv
     does not make a missing uv an error there)."""
@@ -22,6 +22,11 @@ def run_setup(dev=False, force=False, no_toolkit=False, need_uv=True):
         fetch.fetch_mingw(pins, force)
         if host.host_os() == "windows":
             step_nsis(pins, force)
+    if ios:
+        from . import ios_sdl3
+
+        host.step("setup: SDL3 for iPadOS")
+        ios_sdl3.setup_ios(fetch.load_pins(), force)
     if not no_toolkit:
         host.step("setup: toolkit")
         toolkit.clone_toolkit()

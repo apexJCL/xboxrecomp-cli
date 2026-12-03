@@ -197,10 +197,15 @@ def _cfg_setup(p):
     )
     p.add_argument("--no-toolkit", action="store_true", help="do not clone the toolkit")
     p.add_argument("--force", action="store_true", help="fetch the toolchain again")
+    p.add_argument(
+        "--ios",
+        action="store_true",
+        help="also build the pinned SDL3 static for iPadOS (device and Simulator; needs Xcode)",
+    )
 
 
 def cmd_setup(a):
-    setup.run_setup(a.dev, a.force, a.no_toolkit)
+    setup.run_setup(a.dev, a.force, a.no_toolkit, ios=a.ios)
     return cmd_doctor(a)
 
 
