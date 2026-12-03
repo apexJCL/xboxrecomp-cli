@@ -1,10 +1,14 @@
 """Pinned downloads: llvm-mingw and NSIS, each checked against the sha256 in
 the game's config/setup-pins.json before anything is unpacked."""
 
+import http.client
 import json
 import os
+import re
 import shutil
+import ssl
 import tarfile
+import urllib.error
 import urllib.request
 import zipfile
 
@@ -20,6 +24,24 @@ MINGW_ASSETS = {
     ("macos", "x86_64"): "llvm-mingw-{tag}-ucrt-macos-universal.tar.xz",
     ("macos", "aarch64"): "llvm-mingw-{tag}-ucrt-macos-universal.tar.xz",
 }
+
+# A SourceForge /download link sends each host to a mirror picked by its
+# location, and one of those can be broken: freefr's certificate expired in
+# February 2026 and players in France got it every time. After
+# the pinned link fails, the same file is asked for on these mirrors by
+# name (SourceForge honours use_mirror). The sha256 guards every source.
+SF_DOWNLOAD = re.compile(r"^https://sourceforge\.net/projects/([^/]+)/files/(.+)/download$")
+SF_MIRRORS = ("gigenet", "netix", "phoenixnap", "deac-fra")
+
+# What a bad source raises, as opposed to this host's own disk: a full disk
+# or a locked file fails the same way on every mirror, so it stops at once.
+SOURCE_ERRORS = (
+    urllib.error.URLError,
+    http.client.HTTPException,
+    ssl.SSLError,
+    ConnectionError,
+    TimeoutError,
+)
 
 
 def load_pins(path=None):
@@ -93,29 +115,82 @@ def mingw_dir_for(asset):
     raise CliError("unknown archive type: %s" % asset)
 
 
+def sources(url):
+    """url, then the other places the same file can come from: for a
+    SourceForge /download link, its named mirrors."""
+    m = SF_DOWNLOAD.match(url)
+    if not m:
+        return [url]
+    direct = "https://downloads.sourceforge.net/project/%s/%s" % m.groups()
+    return [url] + ["%s?use_mirror=%s" % (direct, name) for name in SF_MIRRORS]
+
+
 def download(url, dest, want_sha256, want_size=None):
     """Fetch to dest.part, check the pinned sha256, then rename. A mismatch
-    deletes the download: nothing unpinned is ever unpacked or run."""
+    deletes the download: nothing unpinned is ever unpacked or run. A
+    source that fails (network, TLS, HTTP or checksum) gives way to the
+    next one from sources(); when all fail, the error names each."""
+    srcs = sources(url)
+    failed = []
+    for src in srcs:
+        try:
+            _download_one(src, dest, want_sha256, want_size)
+            return
+        except BadSource as e:
+            failed.append((src, e.why))
+            if len(srcs) > 1:
+                host.say("could not fetch %s: %s" % (src, e.why))
+    if len(failed) == 1:
+        raise CliError("%s: %s; nothing was unpacked" % (os.path.basename(dest), failed[0][1]))
+    raise CliError(
+        "%s: no source worked; nothing was unpacked:\n%s"
+        % (
+            os.path.basename(dest),
+            "\n".join("  %s: %s" % (src, why) for src, why in failed),
+        )
+    )
+
+
+class BadSource(Exception):
+    """One source failed: the next may serve the file."""
+
+    def __init__(self, why):
+        super().__init__(why)
+        self.why = why
+
+
+def _why(e):
+    # An HTTPError's reason drops its status ("Not Found"); its str keeps it.
+    if isinstance(e, urllib.error.URLError) and not isinstance(e, urllib.error.HTTPError):
+        return e.reason
+    return e
+
+
+def _download_one(url, dest, want_sha256, want_size=None):
     part = dest + ".part"
     host.say("fetching %s" % url)
     req = urllib.request.Request(url, headers={"User-Agent": "%s-setup" % host.prog()})
-    with urllib.request.urlopen(req) as r, open(part, "wb") as f:
-        hdr = getattr(r, "headers", None)
-        total = (int(hdr.get("Content-Length") or 0) if hdr else 0) or want_size or 0
-        done = 0
-        for chunk in iter(lambda: r.read(1 << 16), b""):
-            f.write(chunk)
-            done += len(chunk)
-            if host.VIEW and total:
-                host.VIEW.progress(done >> 20, max(1, total >> 20))  # MiB
-    got = host.sha256_path(part)
-    if got != want_sha256 or (want_size and os.path.getsize(part) != want_size):
-        os.remove(part)
-        raise CliError(
-            "%s: checksum mismatch (got %s, pinned %s); nothing was unpacked"
-            % (os.path.basename(dest), got, want_sha256)
-        )
-    os.replace(part, dest)
+    try:
+        try:
+            with urllib.request.urlopen(req) as r, open(part, "wb") as f:
+                hdr = getattr(r, "headers", None)
+                total = (int(hdr.get("Content-Length") or 0) if hdr else 0) or want_size or 0
+                done = 0
+                for chunk in iter(lambda: r.read(1 << 16), b""):
+                    f.write(chunk)
+                    done += len(chunk)
+                    if host.VIEW and total:
+                        host.VIEW.progress(done >> 20, max(1, total >> 20))  # MiB
+        except SOURCE_ERRORS as e:
+            raise BadSource(_why(e)) from e
+        got = host.sha256_path(part)
+        if got != want_sha256 or (want_size and os.path.getsize(part) != want_size):
+            raise BadSource("checksum mismatch (got %s, pinned %s)" % (got, want_sha256))
+        os.replace(part, dest)
+    except BaseException:
+        if os.path.exists(part):
+            os.remove(part)
+        raise
     host.say("sha256 verified: %s" % got)
 
 

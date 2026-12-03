@@ -184,6 +184,154 @@ def test_digest_mismatch_deletes(d, monkeypatch):
     assert os.listdir(d) == ["x.zip"]
 
 
+NSIS_SF = "https://sourceforge.net/projects/nsis/files/NSIS%203/3.13/nsis-3.13.zip/download"
+
+
+def test_sources_sourceforge_mirrors():
+    """A SourceForge /download link gets its named mirrors after it; any
+    other link stands alone."""
+    got = fetch.sources(NSIS_SF)
+    direct = "https://downloads.sourceforge.net/project/nsis/NSIS%203/3.13/nsis-3.13.zip"
+    assert got[0] == NSIS_SF
+    assert got[1:] == ["%s?use_mirror=%s" % (direct, m) for m in fetch.SF_MIRRORS]
+    assert "freefr" not in fetch.SF_MIRRORS
+    assert fetch.sources("https://github.com/a/b/releases/download/t/x.zip") == [
+        "https://github.com/a/b/releases/download/t/x.zip"
+    ]
+
+
+def test_download_falls_back_past_expired_mirror(d, monkeypatch):
+    """The location-picked mirror's certificate has expired; the
+    next named mirror serves the pinned bytes."""
+    import urllib.error
+
+    payload, tried = b"nsis zip", []
+
+    def urlopen(req):
+        tried.append(req.full_url)
+        if len(tried) == 1:
+            raise urllib.error.URLError("certificate verify failed: certificate has expired")
+        if len(tried) == 2:
+            return fake_urlopen(b"a mirror's other bytes")(req)
+        return fake_urlopen(payload)(req)
+
+    monkeypatch.setattr(urllib.request, "urlopen", urlopen)
+    dest = os.path.join(d, "nsis-3.13.zip")
+    fetch.download(NSIS_SF, dest, hashlib.sha256(payload).hexdigest(), len(payload))
+    assert tried == fetch.sources(NSIS_SF)[:3]
+    assert os.listdir(d) == ["nsis-3.13.zip"]
+
+
+def test_download_all_sources_fail_names_each(d, monkeypatch):
+    import urllib.error
+
+    def urlopen(req):
+        raise urllib.error.URLError("certificate has expired")
+
+    monkeypatch.setattr(urllib.request, "urlopen", urlopen)
+    dest = os.path.join(d, "nsis-3.13.zip")
+    try:
+        fetch.download(NSIS_SF, dest, "0" * 64)
+    except CliError as e:
+        msg = str(e)
+    else:
+        raise AssertionError("no error")
+    assert "no source worked" in msg
+    for src in fetch.sources(NSIS_SF):
+        assert src in msg
+    assert os.listdir(d) == []
+    # One source: a plain error, not a traceback.
+    raises(
+        fetch.download,
+        "https://example.invalid/x.zip",
+        dest,
+        "0" * 64,
+        match="nsis-3.13.zip: certificate has expired; nothing was unpacked",
+    )
+
+
+def test_download_mid_stream_failure_cleans_and_falls_back(d, monkeypatch):
+    """A connection dropped after the first chunk leaves no .part; an
+    HTTPError keeps its status in the report."""
+    import urllib.error
+
+    payload, tried = b"nsis zip", []
+
+    class Dropped(io.BytesIO):
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            self.close()
+
+        def read(self, n=-1):
+            if self.tell():
+                raise ConnectionResetError("connection reset")
+            return super().read(1)
+
+    def urlopen(req):
+        tried.append(req.full_url)
+        if len(tried) == 1:
+            return Dropped(b"partial")
+        if len(tried) == 2:
+            raise urllib.error.HTTPError(req.full_url, 404, "Not Found", {}, None)
+        return fake_urlopen(payload)(req)
+
+    monkeypatch.setattr(urllib.request, "urlopen", urlopen)
+    dest = os.path.join(d, "nsis-3.13.zip")
+    fetch.download(NSIS_SF, dest, hashlib.sha256(payload).hexdigest())
+    assert len(tried) == 3 and os.listdir(d) == ["nsis-3.13.zip"]
+    monkeypatch.setattr(
+        urllib.request,
+        "urlopen",
+        lambda req: (_ for _ in ()).throw(
+            urllib.error.HTTPError(req.full_url, 404, "Not Found", {}, None)
+        ),
+    )
+    raises(fetch.download, "https://example.invalid/x.zip", dest, "0" * 64, match="HTTP Error 404")
+
+
+def test_download_local_errors_stop_at_once(d, monkeypatch):
+    """A disk or file error is this host's, not the mirror's: no fallback,
+    no .part left, and Ctrl-C is never swallowed."""
+    payload, tried = b"nsis zip", []
+
+    def urlopen(req):
+        tried.append(req.full_url)
+        return fake_urlopen(payload)(req)
+
+    monkeypatch.setattr(urllib.request, "urlopen", urlopen)
+
+    def locked(src, dst):
+        raise PermissionError(13, "locked by another process", dst)
+
+    monkeypatch.setattr(fetch.os, "replace", locked)
+    dest = os.path.join(d, "nsis-3.13.zip")
+    good = hashlib.sha256(payload).hexdigest()
+    try:
+        fetch.download(NSIS_SF, dest, good)
+    except PermissionError:
+        pass
+    else:
+        raise AssertionError("no PermissionError")
+    assert len(tried) == 1 and os.listdir(d) == []
+    monkeypatch.undo()
+
+    def interrupted(req):
+        tried.append(req.full_url)
+        raise KeyboardInterrupt
+
+    tried.clear()
+    monkeypatch.setattr(urllib.request, "urlopen", interrupted)
+    try:
+        fetch.download(NSIS_SF, dest, good)
+    except KeyboardInterrupt:
+        pass
+    else:
+        raise AssertionError("no KeyboardInterrupt")
+    assert len(tried) == 1 and os.listdir(d) == []
+
+
 def test_fetch_mingw_mismatch_unpacks_nothing(d, monkeypatch):
     with fake_tree(d):
         monkeypatch.setattr(fetch, "mingw_tag", lambda env=None: "t1")

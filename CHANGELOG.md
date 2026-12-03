@@ -47,6 +47,16 @@ a release by its tag in `game.toml`'s `[cli]` table.
   release. The README template names the new asset; a game's existing
   README keeps the old name until it is edited by hand.
 
+### Fixed
+- `setup` no longer stops when SourceForge sends the NSIS download to a
+  broken mirror. Its pick depends on where the player is, and freefr's
+  certificate expired in February 2026, so Windows builds in France
+  failed with `CERTIFICATE_VERIFY_FAILED`. When the pinned link fails,
+  the same file is asked for from four named mirrors, each checked
+  against the same sha256. When every source fails, the error names each
+  one instead of showing a traceback. Existing `setup-pins.json` files
+  need no refresh.
+
 ## [0.24.0] - 2026-12-01
 
 ### Added
