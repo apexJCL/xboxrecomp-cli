@@ -193,14 +193,24 @@ pattern = "55 8B EC 83 E4 F8 ?? ?? ?? ?? 56"
 section = ".text"
 ```
 
+## [android]
+
+Optional. The Android app `build android` makes (the APK is self-built
+and never published).
+
+| Key | Default | Meaning |
+|---|---|---|
+| `package` | `"com.example.<slug>"` (`-` as `_`) | The Android package id: dot-separated Java identifiers. |
+| `label` | `[package] app`, else the slug | The launcher label and the APK's file name. |
+
 ## [build]
 
 | Key | Default | Meaning |
 |---|---|---|
 | `exe` | required | The CMake target and file name (`.exe` on Windows). |
 | `exe_dir` | `""` | Where the exe lands inside the build dir, if not at its top. |
-| `targets` | `["windows"]` | The build targets this game supports: `windows`, `macos`, `linux`. `build` with no target builds this host's own (`macos` on a Mac, else `windows`) when it is listed, else the first listed. `linux` is the native Linux build (Direct3D 11 over Vulkan through DXVK-native), cross-built against the Steam Runtime 3.0 (sniper) sysroot; see `linux` below. |
-| `windows_dir`, `macos_dir`, `linux_dir` | `"build-win"`, `"build"`, `"build-linux"` | The developer build dirs. |
+| `targets` | `["windows"]` | The build targets this game supports: `windows`, `macos`, `linux`, `android`. `build` with no target builds this host's own (`macos` on a Mac, else `windows`) when it is listed, else the first listed. `linux` is the native Linux build (Direct3D 11 over Vulkan through DXVK-native), cross-built against the Steam Runtime 3.0 (sniper) sysroot; see `linux` below. |
+| `windows_dir`, `macos_dir`, `linux_dir`, `android_dir` | `"build-win"`, `"build"`, `"build-linux"`, `"build-android"` | The developer build dirs. |
 | `toolchain_file` | `""` | The CMake toolchain file for the windows target. Empty uses the CLI's own `src/xboxrecomp_cli/cmake/llvm-mingw-x86_64.cmake`, locally and on the bench host. |
 | `stock_cmake` | `["-DXBOXRECOMP_ENHANCE=ON", "-DXBOXRECOMP_APU_DSP=ON"]` | Passed on every packaging configure, so that a cache cannot keep a non-stock value. It is also the stock rule: `package` refuses a cache whose `VAR` differs from a `-DVAR=VALUE` here (booleans by CMake's truth), without `--allow-nonstock`. Without `-DXBOXRECOMP_ENHANCE=ON` here the game is built without the enhancements layer even on a toolkit that has it: `package` then stages no `config.default.toml` (none is needed) and the wizard offers no config options. `-DXBOXRECOMP_APU_DSP=ON` builds the APU's DSP JIT (dsp56300), which the exe runs by default; the toolkit then downloads its pinned archive on the first configure, into `third_party/dsp56300`, which the CLI names on a packaging configure and on a tree's first configure, so every build dir it configured that way shares it; a tree configured before (or by hand) keeps its own `_deps/dsp56300` until its next packaging or fresh configure. A configure without network fails there unless `XBOXRECOMP_DSP56300_ARCHIVE` names an offline copy. |
 | `nonstock_vars` | `[]` | Cache variables `package` refuses without `--allow-nonstock`. |

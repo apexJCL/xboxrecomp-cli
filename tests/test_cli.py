@@ -678,6 +678,7 @@ def test_command_table():
         "all",
         "setup",
         "doctor",
+        "android",
         "features",
         "pins",
         "package",

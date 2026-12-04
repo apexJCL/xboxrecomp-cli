@@ -27,6 +27,14 @@ a release by its tag in `game.toml`'s `[cli]` table.
   probes left plain;
   the pad gives it the address mode's texels past the edge. The input key
   and the record carry it, and `--list` shows it.
+- The Android target (CPU renderer; arm64, Android 11+): `setup --android`
+  (the pinned SDK, NDK, SDL3, a local dsp56300 build, the launcher icon and
+  the debug keystore; the SDK licence only with
+  `--accept-android-sdk-license`), `build android` (a signed APK through
+  the toolkit's `xboxrecomp_android_app`), `game.toml [android]` (package,
+  label) and `build.android_dir`, and `android
+  install|push-files|run|stop|logs|screenshot` over adb. `doctor` reports
+  the SDK, NDK, JDK and rustup.
 
 ### Fixed
 - The `realesrgan-ncnn-vulkan` and `upscayl-bin` presets pass the models

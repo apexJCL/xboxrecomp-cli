@@ -421,6 +421,12 @@ def doctor_report():
             lines.extend(ll)
             if why or not ok:
                 blocked["linux"] = why or problems_why
+    if "android" in g.m["build"]["targets"] and os_name == "macos":
+        # Built, never packaged: the SDK, NDK and JDK setup --android found.
+        from .android import sdk as android_sdk
+
+        for k, v in android_sdk.doctor_lines():
+            lines.append("%-11s %s" % (k + ":", v))
     blocked = {t: w for t, w in blocked.items() if t in wanted}
     targets = [
         t for t in ("windows", "steamos", "macos", "linux") if t in wanted and t not in blocked

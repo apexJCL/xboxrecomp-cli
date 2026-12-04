@@ -131,6 +131,9 @@ SPEC = {
         # Runtime (sniper) with DXVK-native, cross-built on a Mac or a Linux
         # host (linux_sdk.py).
         "linux_dir": (STR, "build-linux"),
+        # The android target: arm64 with the NDK, an APK of the title's
+        # libmain.so (the Android port spec; setup --android first).
+        "android_dir": (STR, "build-android"),
         "toolchain_file": (STR, ""),
         "stock_cmake": (STRS, ["-DXBOXRECOMP_ENHANCE=ON", "-DXBOXRECOMP_APU_DSP=ON"]),
         "nonstock_vars": (STRS, []),
@@ -397,6 +400,13 @@ SPEC = {
     # The public repo and how a round reaches it (public.py; docs/layout.md).
     # Published with the tree, so nothing private goes here: the patterns
     # and rewrite rules live in $XBR_PUBLIC_DIR.
+    # The Android app (build android): its package id, default
+    # com.example.<slug> (a placeholder, as iOS's bundle id: a self-build
+    # is never published), and its launcher label, default [package] app.
+    "android": {
+        "package": (STR, DERIVED),
+        "label": (STR, DERIVED),
+    },
     "public": {
         # The ssh form, git@github.com:<owner>/<repo>.git.
         "url": (STR, REQUIRED),
@@ -742,7 +752,9 @@ RANGE_KEYS = ("min", "max", "step", "labels")
 RANGE_SPAN_MAX = 10000  # the binary's own cap (gamecfg.go)
 WIZARD_HOSTS = ("windows", "macos", "linux")
 TARGETS = ("windows", "steamos", "macos", "linux")
-BUILD_TARGETS = ("windows", "macos", "linux")
+BUILD_TARGETS = ("windows", "macos", "linux", "android")
+# An Android package id: dot-separated Java identifiers, two at least.
+ANDROID_PACKAGE = re.compile(r"^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+$")
 # The windows target's toolchain file when build.toolchain_file is unset.
 CLI_TOOLCHAIN = os.path.join(
     os.path.dirname(os.path.abspath(__file__)), "cmake", "llvm-mingw-x86_64.cmake"
@@ -774,7 +786,7 @@ SLUG = re.compile(r"^[a-z0-9][a-z0-9-]*$")
 LINE_KEYS = {
     "cli": ("tag", "commit", "url"),
     "game": ("name", "slug"),
-    "build": ("windows_dir", "macos_dir", "linux_dir"),
+    "build": ("windows_dir", "macos_dir", "linux_dir", "android_dir"),
 }
 
 
@@ -905,6 +917,8 @@ def _derive(m):
     gj.setdefault("frames", (gj["json"].rsplit("/", 1)[0] + "/frames") if gj["json"] else "")
     if "package" in m:
         m["package"].setdefault("product", g["slug"] + "-recomp")
+    m["android"].setdefault("package", "com.example." + g["slug"].replace("-", "_"))
+    m["android"].setdefault("label", app)
     if "wizard" in m:
         m["wizard"].setdefault("targets", list(m.get("package", {}).get("targets", [])))
         m["wizard"]["fetch"] = [_entry(e, WIZARD_FETCH) for e in m["wizard"]["fetch"]]
@@ -1573,6 +1587,12 @@ def _check_values(m):
     for k, v in m["build"]["resources"].items():
         if isinstance(v, int) and not isinstance(v, bool) and v < 0:
             errors.append("build.resources.%s: must not be negative" % k)
+    if not ANDROID_PACKAGE.match(m["android"]["package"]):
+        errors.append(
+            "android.package: %r is not a package id (com.example.game)" % m["android"]["package"]
+        )
+    if not m["android"]["label"] or "/" in m["android"]["label"]:
+        errors.append("android.label: a name, with no '/' (it names the APK file)")
     if not m["build"]["resources"]["gen_targets"]:
         errors.append("build.resources.gen_targets: name at least one target")
     if "package" in m:
@@ -2075,7 +2095,11 @@ def _paths(m):
         if p[k]:
             out.append(("pipeline." + k, p[k]))
     b = m["build"]
-    out += [("build." + k, b[k]) for k in ("windows_dir", "macos_dir", "linux_dir") if b[k]]
+    out += [
+        ("build." + k, b[k])
+        for k in ("windows_dir", "macos_dir", "linux_dir", "android_dir")
+        if b[k]
+    ]
     for k in ("exe_dir", "toolchain_file"):
         if b[k]:
             out.append(("build." + k, b[k]))
@@ -2222,6 +2246,8 @@ class Game:
             if target == "windows"
             else b["linux_dir"]
             if target == "linux"
+            else b["android_dir"]
+            if target == "android"
             else b["macos_dir"]
         )
 

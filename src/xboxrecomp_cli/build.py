@@ -58,10 +58,24 @@ def check_build_target(target, os_name=None):
             "the linux target builds on a macOS or Linux host (its sysroot and "
             "vkd3d-shader come from docker); this host can build: windows"
         )
+    if target == "android" and os_name != "macos":
+        raise CliError(
+            "the android target builds on a macOS host for now (the SDK and NDK "
+            "pins are the Mac's; '%s setup --android')" % host.prog()
+        )
 
 
 def build_dir(target):
     return host.g().build_dir(target)
+
+
+def android_args(g):
+    """build android's configure arguments: the NDK toolchain and what
+    setup --android left (android/build.py)."""
+    from .android import build as android_build
+    from .android import setup as android_setup
+
+    return android_build.cmake_args(android_setup.build_inputs(), g.m["android"])
 
 
 def pkg_build_dir(target):
@@ -430,7 +444,12 @@ def configure_and_compile(
             ]
         elif target == "linux":
             cfg += linux_sdk.cmake_args(tk, fetch.mingw_root())
-        timer.timed("configure", lambda: host.run(cfg + list(cmake_args) + extra, env=env))
+        tail = []
+        if target == "android":
+            # After the stock args: without a local dsp56300 build the
+            # stock XBOXRECOMP_APU_DSP=ON becomes OFF (the stub mix).
+            tail = android_args(g)
+        timer.timed("configure", lambda: host.run(cfg + list(cmake_args) + tail + extra, env=env))
     elif cmake_args or (extra and pool_moved(bdir, extra)):
         # A new pool depth regenerates build.ninja only: no compile command
         # changes, so Ninja rebuilds nothing (a new language list recompiles
@@ -451,6 +470,16 @@ def configure_and_compile(
     if host.LAST_PEAK:
         resources.record("compile:" + target, host.LAST_PEAK, sizing.gen_jobs)
         host.say("build: largest compile job %s" % resources.gb(host.LAST_PEAK))
+    if target == "android":
+        from .android import build as android_build
+
+        apk = android_build.apk_path(bdir, g.m["android"]["label"])
+        if not os.path.isfile(apk):
+            raise CliError("the build finished but %s is missing" % apk)
+        # The saves' signing recipes and the pad setups sit beside a desktop
+        # executable; the APK has no such place yet (its assets are the
+        # title's launch.env and config defaults).
+        return apk
     exe = g.exe(bdir, target)
     if not os.path.isfile(exe):
         raise CliError("the build finished but %s is missing" % exe)
@@ -511,6 +540,10 @@ def toolchain_line(target, cmake, ninja):
             parts.append("llvm-mingw ?")
         if target == "linux":
             parts.append("sniper sysroot")
+    elif target == "android":
+        from .android import sdk as android_sdk
+
+        parts.append("NDK %s" % android_sdk.load_pins()["ndk"]["revision"])
     elif sys.platform == "darwin":
         dev = os.environ.get("DEVELOPER_DIR", "")
         if not dev:

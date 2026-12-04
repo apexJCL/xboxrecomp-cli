@@ -1,0 +1,29 @@
+{
+  "_comment": "The Android toolchain setup --android installs (the Android port spec, D2). Moved by hand and reviewed, as wizard/pins.json is. The SDK pieces come from Google's repository index (source); Google publishes no sha256 for the command-line tools, so cmdline_tools.sha256 is the first download's, cross-checked with the index's sha1. sdkmanager checks each package's own sha1 against the index when it installs it. dsp56300_src is GitHub's tarball of the v1.0.0 tag.",
+  "source": "https://dl.google.com/android/repository/repository2-3.xml",
+  "license": "android-sdk-license",
+  "cmdline_tools": {
+    "version": "24.0",
+    "build": "17093898",
+    "url": "https://dl.google.com/android/repository/commandlinetools-mac_arm64-17093898_latest.zip",
+    "sha256": "ad8b5eb52d4c3138caa7cc23533d6ac2fb2768276c4c2ccf903965e89a39bb9a",
+    "sha1": "5b48dd166df0f8c1fd468a2420f1b763df069a9c",
+    "size": 148818148
+  },
+  "ndk": {"package": "ndk;30.0.16248370", "revision": "30.0.16248370"},
+  "platform": {"package": "platforms;android-35", "revision": "2", "api": 35},
+  "build_tools": {"package": "build-tools;35.0.1", "revision": "35.0.1"},
+  "platform_tools": {"package": "platform-tools", "revision": "37.0.3"},
+  "abi": "arm64-v8a",
+  "min_sdk": 30,
+  "target_sdk": 33,
+  "rust": {"toolchain": "1.99.1", "target": "aarch64-linux-android"},
+  "dsp56300_src": {
+    "version": "1.0.0",
+    "url": "https://github.com/xemu-project/dsp56300/archive/refs/tags/v1.0.0.tar.gz",
+    "sha256": "cb5ecf6097d1947f35044c8dda55101db7e9c6e288524c87f2da0ea1901485eb",
+    "size": 642276,
+    "crate": "dsp56300-emu-ffi"
+  },
+  "java": {"min": 17, "max_tested": 27, "fallback": "/opt/homebrew/opt/openjdk@25"}
+}

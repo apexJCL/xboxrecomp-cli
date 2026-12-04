@@ -476,6 +476,113 @@ def make_ios_icon(xbe_path, out, root, force=False):
     return desc, True
 
 
+# The Android launcher icon (the Android port spec, D7), as an Android
+# res/ tree the toolkit's xboxrecomp_android_app compiles with aapt2:
+# legacy squares per density, and an adaptive icon (Android 8+) whose
+# foreground keeps the art in the centre 66%, the launcher's safe zone
+# under any mask shape, on a black background.
+ANDROID_DENSITIES = (("mdpi", 48), ("hdpi", 72), ("xhdpi", 96), ("xxhdpi", 144), ("xxxhdpi", 192))
+ANDROID_FOREGROUND = 108 / 48  # the adaptive layer's side over the legacy icon's
+ANDROID_SAFE = 0.66
+ANDROID_ADAPTIVE = (
+    '<?xml version="1.0" encoding="utf-8"?>\n'
+    '<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">\n'
+    '    <background android:drawable="@color/ic_launcher_background"/>\n'
+    '    <foreground android:drawable="@mipmap/ic_launcher_foreground"/>\n'
+    "</adaptive-icon>\n"
+)
+ANDROID_COLORS = (
+    '<?xml version="1.0" encoding="utf-8"?>\n'
+    "<resources>\n"
+    '    <color name="ic_launcher_background">#000000</color>\n'
+    "</resources>\n"
+)
+
+
+def android_outputs():
+    """The files under res/, relative to it."""
+    out = []
+    for d, _ in ANDROID_DENSITIES:
+        out += ["mipmap-%s/ic_launcher.png" % d, "mipmap-%s/ic_launcher_foreground.png" % d]
+    return out + ["mipmap-anydpi-v26/ic_launcher.xml", "values/ic_launcher_colors.xml"]
+
+
+def _opaque(img):
+    """img over black, opaque."""
+    w, h, rows = img
+    out = []
+    for row in rows:
+        r2 = bytearray(row)
+        for o in range(0, len(r2), 4):
+            a = r2[o + 3]
+            if a != 255:
+                r2[o] = r2[o] * a // 255
+                r2[o + 1] = r2[o + 1] * a // 255
+                r2[o + 2] = r2[o + 2] * a // 255
+                r2[o + 3] = 255
+        out.append(r2)
+    return w, h, out
+
+
+def android_foreground(img, size):
+    """The adaptive foreground: the art in the centre ANDROID_SAFE of a
+    transparent size x size layer."""
+    body = max(1, round(size * ANDROID_SAFE))
+    art = _opaque(resize(img, body, body))[2]
+    pad = (size - body) // 2
+    rows = [bytearray(4 * size) for _ in range(size)]
+    for y in range(body):
+        rows[y + pad][4 * pad : 4 * (pad + body)] = art[y]
+    return size, size, rows
+
+
+def android_icon_files(img):
+    """{path under res/: bytes}."""
+    files = {}
+    for d, side in ANDROID_DENSITIES:
+        files["mipmap-%s/ic_launcher.png" % d] = png_bytes(
+            _opaque(resize(img, side, side)), alpha=False
+        )
+        fg = round(side * ANDROID_FOREGROUND)
+        files["mipmap-%s/ic_launcher_foreground.png" % d] = png_bytes(android_foreground(img, fg))
+    files["mipmap-anydpi-v26/ic_launcher.xml"] = ANDROID_ADAPTIVE.encode()
+    files["values/ic_launcher_colors.xml"] = ANDROID_COLORS.encode()
+    return files
+
+
+def make_android_icons(xbe_path, out, root, force=False):
+    """Write out/res/... unless icon.key says it is current, as make_icons.
+    Returns (description, rebuilt)."""
+    if not out_dir_allowed(out, root):
+        raise ValueError("refusing to write the icon (game data) into the source tree: %s" % out)
+    res = os.path.join(out, "res")
+    os.makedirs(res, exist_ok=True)
+    key_path = os.path.join(out, "icon.key")
+    key = dict(icon_key(xbe_path), kind="android")
+    try:
+        with open(key_path, encoding="utf-8") as f:
+            old = json.load(f)
+    except (OSError, ValueError):
+        old = None
+    if (
+        not force
+        and old
+        and old.get("key") == key
+        and all(os.path.isfile(os.path.join(res, n)) for n in android_outputs())
+    ):
+        return old.get("source", "cached"), False
+    img, desc = source_image(xbe_path)
+    for rel, blob in android_icon_files(img).items():
+        dst = os.path.join(res, *rel.split("/"))
+        os.makedirs(os.path.dirname(dst), exist_ok=True)
+        with open(dst, "wb") as f:
+            f.write(blob)
+    with open(key_path, "w", encoding="utf-8") as f:
+        json.dump({"key": key, "source": desc}, f)
+        f.write("\n")
+    return desc, True
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("xbe")

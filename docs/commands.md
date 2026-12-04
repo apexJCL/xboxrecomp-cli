@@ -852,6 +852,8 @@ checked out at the pin. This is the fix that `build`, the pipeline and
 | `--no-toolkit` | do not clone the toolkit |
 | `--force` | fetch the toolchain again |
 | `--ios` | also build SDL3 for iPadOS (macOS with Xcode only; see below) |
+| `--android` | also the Android SDK, NDK, SDL3, dsp56300, icon and debug keystore (macOS; see below) |
+| `--accept-android-sdk-license` | with `--android`: accept Google's Android SDK licence for the pinned packages |
 
 `--ios` downloads the SDL3 source tarball that `[toolchain] sdl3` pins in
 `config/setup-pins.json`, checks its sha256, and builds it static for arm64
@@ -872,6 +874,48 @@ it the app's icon. It is game data, so it stays in the git-ignored
 `build-*` folder; `icon.key` holds the XBE's sha256, so it is rewritten only
 when the XBE changes (or with `--force`). Run `setup --ios` again after
 `import`.
+
+`--android` sets up everything `build android` needs, in user space or in
+the game's ignored trees, each step skipped when it is in place:
+
+- Google's command-line tools (sha256-checked) into the SDK root
+  (`ANDROID_SDK_ROOT`, else `ANDROID_HOME`, else `~/Library/Android/sdk`;
+  every Android command reads the same variables, so set one in the shell
+  to use another root), then
+  `sdkmanager` installs the pinned NDK, platform, build-tools and
+  platform-tools (`src/xboxrecomp_cli/android/pins.json`), each checked
+  against its pinned revision. The SDK licence is the user's to accept:
+  without `--accept-android-sdk-license` setup never answers sdkmanager's
+  prompt, and stops with the command that shows the licence. A JDK 17 or
+  later is needed (`JAVA_HOME`, `java` on `PATH`, else Homebrew's
+  openjdk@25).
+- SDL3 from the same pinned tarball, shared, with SDL's Java classes, into
+  `external/sdl3-android/arm64-v8a/`.
+- The dsp56300 JIT for `aarch64-linux-android`, built from the pinned
+  source tag with the pinned Rust toolchain through rustup, packed into
+  `third_party/dsp56300/` with its sha256. Without rustup, or when it fails,
+  setup says why and the DSP stays off.
+- The launcher icon in `build-android-icon/res/` (as `--ios`: game data,
+  git-ignored, rebuilt when the XBE changes).
+- The debug keystore `~/.android/debug.keystore` (`ANDROID_USER_HOME`),
+  made with keytool when missing, never inside the game's tree. One key for
+  every tree keeps `adb install -r` an in-place update.
+
+### `mygame android <install|push-files|run|stop|logs|screenshot>`
+
+The phone over adb (setup's platform-tools, else `adb` on `PATH`). The
+device is `--serial`, else `ANDROID_SERIAL`, else the only one attached.
+Nothing uninstalls: that would delete the game files and saves in
+`Android/data/<package>/`.
+
+| Action | Effect |
+|---|---|
+| `install [--apk APK]` | `adb install -r` the APK `build android` made |
+| `push-files [--source DIR] [--force]` | push `game_files/` to `files/game_files/`; skipped when every file and size matches |
+| `run [--env K=V]... [--script S] [--seconds N] [--no-restart]` | `am start -S` the app with the keys in the `xbr.env` extra, then follow the new game log for N seconds |
+| `stop` | `am force-stop` the app |
+| `logs OUT [--all]` | pull the newest game log and the kernel log (or every log) |
+| `screenshot OUT` | `adb exec-out screencap -p` to a PNG |
 
 ## Developer commands
 
@@ -920,12 +964,22 @@ new code built on the old toolkit with no warning.
   another toolkit checkout. You can also delete the clone's `.xbr-pin`
   to keep it as your own checkout.
 
-### `mygame build [windows|macos|linux]`
+### `mygame build [windows|macos|linux|android]`
 
 Configure once, then compile incrementally: `build.windows_dir` (default
-`build-win/`), `build.macos_dir` (default `build/`) or `build.linux_dir`
-(default `build-linux/`). Default target: macos on a macOS host, windows
+`build-win/`), `build.macos_dir` (default `build/`), `build.linux_dir`
+(default `build-linux/`) or `build.android_dir` (default
+`build-android/`). Default target: macos on a macOS host, windows
 elsewhere.
+
+`android` (a macOS host, after `setup --android`) configures with the
+NDK's CMake toolchain for arm64-v8a at API 30, with no C++ STL, and names
+what setup left: the SDK, SDL3, the JDK, the debug keystore and the
+dsp56300 archive (without one, `XBOXRECOMP_APU_DSP=OFF`: the stub mix).
+The title builds as `libmain.so`, and the toolkit's
+`xboxrecomp_android_app` turns it into a signed APK,
+`build-android/<[android] label>.apk`, with aapt2, javac, d8, zipalign and
+apksigner. It draws with the CPU rasteriser until the OpenGL ES backend.
 
 `linux` cross-builds from a Mac or Linux host with llvm-mingw's clang and
 lld against the Steam Runtime 3.0 (sniper) sysroot and the toolkit's

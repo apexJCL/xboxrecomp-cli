@@ -55,7 +55,7 @@ def _cfg_build(p):
     p.add_argument(
         "target",
         nargs="?",
-        choices=("windows", "macos", "linux"),
+        choices=("windows", "macos", "linux", "android"),
         help=_build_target_help(),
     )
     p.add_argument(
@@ -81,10 +81,11 @@ def _cfg_build(p):
 
 def _help_build():
     b = host.g().m["build"]
-    return "compile the executable: %s/ (windows), %s/ (macos) or %s/ (linux)" % (
+    return "compile the executable: %s/ (windows), %s/ (macos), %s/ (linux) or %s/ (android)" % (
         b["windows_dir"],
         b["macos_dir"],
         b["linux_dir"],
+        b["android_dir"],
     )
 
 
@@ -202,11 +203,39 @@ def _cfg_setup(p):
         action="store_true",
         help="also build the pinned SDL3 static for iPadOS (device and Simulator; needs Xcode)",
     )
+    p.add_argument(
+        "--android",
+        action="store_true",
+        help="also the Android SDK and NDK (~/Library/Android/sdk), SDL3, the dsp56300 JIT, "
+        "the launcher icon and the debug keystore for build android",
+    )
+    p.add_argument(
+        "--accept-android-sdk-license",
+        action="store_true",
+        help="with --android: accept Google's Android SDK licence for the pinned packages "
+        "(without it setup stops and names the licence to read)",
+    )
 
 
 def cmd_setup(a):
     setup.run_setup(a.dev, a.force, a.no_toolkit, ios=a.ios)
+    if a.android:
+        from .android import setup as android_setup
+
+        android_setup.setup_android(a.accept_android_sdk_license, a.force)
     return cmd_doctor(a)
+
+
+def _cfg_android(p):
+    from .android import adb
+
+    adb.configure(p)
+
+
+def cmd_android(a):
+    from .android import adb
+
+    return adb.run_command(a)
 
 
 def _cfg_doctor(p):
@@ -722,6 +751,11 @@ def register():
     command("doctor", "what this host has, and which targets it can package", _cfg_doctor)(
         cmd_doctor
     )
+    command(
+        "android",
+        "the phone over adb: install the APK, push the game files, run, stop, logs, screenshot",
+        _cfg_android,
+    )(cmd_android)
     command(
         "features", "the toolkit features this game should have; fails on a gap", _cfg_features
     )(cmd_features)
