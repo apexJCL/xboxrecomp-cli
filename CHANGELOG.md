@@ -30,7 +30,7 @@ a release by its tag in `game.toml`'s `[cli]` table.
   dir above the game and the toolkit; the build record's `ccache` column
   gets the hits and misses. `package`'s compile key includes it, so a
   ccache exe and a plain one are never taken for each other.
-- `enhance textures`: level-0 keys (BLX-1420). A mipped file's pack entry
+- `enhance textures`: level-0 keys. A mipped file's pack entry
   goes under the hash of its level 0 alone, which the runtime looks up after
   an exact miss, so a pack built from the game's files matches the chains
   the game rebuilds on load with no dump. The inventory joins a dump to its

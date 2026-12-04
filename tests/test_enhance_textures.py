@@ -368,7 +368,7 @@ def test_a_reencoded_chain_is_named_by_content(d):
         ]
         left = e[blocks_hash(other)]
         # Its chain is a guess, but level 0 is the guest's bytes: the pack
-        # keys it by level 0 (BLX-1420), which the runtime's fallback finds.
+        # keys it by level 0, which the runtime's fallback finds.
         assert left["status"] == inventory.NOT_SEEN and "hash_guess" not in left
         assert left["top"] == blocks_hash(other[:128]) and not left["skip"]
         assert got["top"] == blocks_hash(same[:128])
@@ -406,7 +406,7 @@ def _rebuilt(w, h, idx, small_idx):
 
 
 def test_a_dump_joins_its_file_by_top_hash(d):
-    """BLX-1420: the small levels are the game's, so no hash of the file is
+    """Level-0 keys: the small levels are the game's, so no hash of the file is
     the dump's; the sidecar's top_hash is the file's level-0 key."""
     with fake_tree(d):
         G = game_with()
@@ -1442,7 +1442,7 @@ def test_the_switch_is_the_games(d):
         G = game_with(REENCODES)
         textures.run(inv_args(source=["archive"]))
         # The chain is a guess then, but level 0 is not: packable by its
-        # level-0 key (BLX-1420).
+        # level-0 key.
         e = load_doc(G)["entries"][0]
         assert "hash_guess" not in e and e["top"] == blocks_hash(data[:128]) and e["skip"] == ""
 

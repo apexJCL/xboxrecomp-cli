@@ -2377,7 +2377,7 @@ def _level0_game(names):
 
 
 def test_a_mipped_file_goes_into_the_pack_under_its_level_0_key(d, capsys):
-    """BLX-1420: the index holds the file's level-0 key, not its chain's hash,
+    """Level-0 keys: the index holds the file's level-0 key, not its chain's hash,
     so the runtime's fallback finds the chain the game rebuilds."""
     with fake_tree(d):
         G = _level0_game([("world\\wall.dds", 2)])
