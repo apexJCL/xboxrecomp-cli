@@ -7,6 +7,8 @@ a release by its tag in `game.toml`'s `[cli]` table.
 
 ## [Unreleased]
 
+## [0.25.0] - 2026-12-03
+
 ### Added
 - `enhance overlay`: the toolkit overlay's game colour theme from the
   owner's dump. It clusters the menu textures `[overlay.theme] textures`
@@ -58,14 +60,18 @@ a release by its tag in `game.toml`'s `[cli]` table.
 - Doctor notes the template's `config.default.toml` rows a game's file
   leaves out, commented rows included, and a `src/env/recomp_env_game.h`
   that `[game] env_header` does not name.
+- `golden run`, `bench golden` and `bench` flag unresolved indirect
+  calls: one WARNING line names each distinct `[ICALL] Failed to resolve
+  VA` address and its count, and marks addresses outside the image as not
+  code (a game's own null pointers such as 0x100). A function the
+  disassembler missed no longer waits for a bug hunt; the verdict is
+  unchanged.
 
 ### Changed
 - `golden` refuses a `golden.json` whose `env` does not pin
   `RECOMP_MENU=0`, `RECOMP_OVERLAY_STATS=0` and `RECOMP_CONFIG=none`, or
   a scenario that sets one of them: a ported game ships the menu on, so a
   golden must turn it off itself.
-
-### Changed
 - The wizard's macOS asset is `<slug>-wizard-<tag>-macos-arm64.zip` (was
   `-macos.zip`): launchers pick a release file by its OS and CPU words,
   and the games build for Apple silicon only. The wizard's update check
@@ -1298,7 +1304,8 @@ a release by its tag in `game.toml`'s `[cli]` table.
 - The bench and golden tools for testing under Proton and on the Mac.
 - `scripts/audit-public.sh` for checking a push before it goes public.
 
-[Unreleased]: https://github.com/apexJCL/xboxrecomp-cli/compare/v0.24.0...HEAD
+[Unreleased]: https://github.com/apexJCL/xboxrecomp-cli/compare/v0.25.0...HEAD
+[0.25.0]: https://github.com/apexJCL/xboxrecomp-cli/compare/v0.24.0...v0.25.0
 [0.24.0]: https://github.com/apexJCL/xboxrecomp-cli/compare/v0.23.0...v0.24.0
 [0.23.0]: https://github.com/apexJCL/xboxrecomp-cli/compare/v0.22.0...v0.23.0
 [0.22.0]: https://github.com/apexJCL/xboxrecomp-cli/compare/v0.21.0...v0.22.0
