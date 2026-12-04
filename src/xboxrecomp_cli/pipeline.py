@@ -637,6 +637,7 @@ def stage_recomp(extra=()):
     slots = write_hook_slots()
     entries = symbol_entries()
     before = symbols.snapshot(g().gen) if entries is not None else {}
+    digests = gen_digests(g().gen)
     # -v makes the translator print "[i/n] Translating" every 500 functions,
     # the progress view's only signal in a 10-20 minute step. It changes no
     # output, so it is left out of the argv the generation key hashes.
@@ -645,14 +646,59 @@ def stage_recomp(extra=()):
     except CliError as e:
         raise CliError("%s%s" % (e, _dump_hint())) from e
     if slots:
-        with open(os.path.join(g().gen, hooks.SLOTS_C), "w", encoding="utf-8", newline="\n") as f:
-            src = g().rel(hooks.json_path(g())).replace(os.sep, "/")
-            f.write(hooks.slots_c(slots, src))
+        # Only when its bytes change: a new mtime would recompile it and
+        # relink on every regenerate, slots unchanged.
+        src = g().rel(hooks.json_path(g())).replace(os.sep, "/")
+        write_if_changed(os.path.join(g().gen, hooks.SLOTS_C), hooks.slots_c(slots, src))
     if entries is not None:
-        n = symbols.annotate_gen(g().gen, entries, before)
-        host.say("%s: comments in %d changed file(s)" % (g().rel(g().symbols), n))
+        symbols.annotate_gen(g().gen, entries, before)
+    # The translator calls every annotated chunk changed (it compares with
+    # its own text), so the count that says what will recompile is taken
+    # here, from the final bytes.
+    host.say("%s/: %s" % (g().rel(g().gen), changed_line(digests, gen_digests(g().gen))))
     os.remove(marker)
     write_gen_key()
+
+
+def write_if_changed(path, text):
+    """Write text unless the file holds those bytes already; True when it
+    wrote."""
+    data = text.encode("utf-8")
+    try:
+        with open(path, "rb") as f:
+            if f.read() == data:
+                return False
+    except OSError:
+        pass
+    with open(path, "wb") as f:
+        f.write(data)
+    return True
+
+
+def gen_digests(gen_dir):
+    """{name: sha256} of gen/'s files."""
+    out = {}
+    try:
+        names_ = os.listdir(gen_dir)
+    except OSError:
+        return out
+    for n in names_:
+        p = os.path.join(gen_dir, n)
+        if os.path.isfile(p):
+            out[n] = host.sha256_path(p)
+    return out
+
+
+def changed_line(before, after):
+    """What recomp changed in gen/, file by file: what will recompile."""
+    changed = sorted(n for n in after if before.get(n) != after[n])
+    gone = sorted(set(before) - set(after))
+    line = "%d of %d file(s) changed" % (len(changed), len(after))
+    if changed and len(changed) <= 4:
+        line += " (%s)" % ", ".join(changed)
+    if gone:
+        line += ", %d removed" % len(gone)
+    return line
 
 
 def analyze_stages():
@@ -680,10 +726,31 @@ def analyze():
 # Every stage deletes the key before it runs and records its extra
 # arguments; recomp writes the key on success. A developer who reruns a
 # stage with other arguments has therefore always invalidated it.
+#
+# The inputs, commands and extras are kept in groups, one per set of
+# stages that reads them, so a change reruns only those stages (gen_plan):
+#   analysis  parse, disasm, funcid, abi and Ghidra's names: everything
+#   names     the symbol map: recomp, which applies it again (dropped: all)
+#   hooks     [mods] and what the slots resolve through: hooks, then recomp
+#   recomp    recomp alone
+# The XBE and the toolkit stand above the groups and rerun everything.
 
 # 2: the toolkit field holds the tree ids of tools/ and templates/runtime/,
-# not the toolkit's HEAD.
-GEN_KEY_VERSION = 2
+# not the toolkit's HEAD. 3: the inputs, commands and extras in groups.
+GEN_KEY_VERSION = 3
+
+GROUPS = ("analysis", "names", "hooks", "recomp")
+
+# The group a stage's extra arguments belong to. names' extras go to
+# merge_names, whose output only a fresh disasm takes back.
+STAGE_GROUP = {"hooks": "hooks", "recomp": "recomp"}
+
+# What recomp's --exclude-manual names, in the key: the manual file or the
+# scan file with the slots' wraps. Which of the two it is follows from the
+# hooks group, and what they hold is in the inputs, so the path itself must
+# not move the recomp group (a game's first slot would rerun recomp's
+# group for a path).
+EXCLUDE_MANUAL = "$EXCLUDE_MANUAL"
 
 
 def _load_json(path, default):
@@ -733,61 +800,136 @@ def _placeholders(text):
     return text.replace("\\", "/")
 
 
-def gen_inputs():
-    """{path with placeholders: sha256 | 'absent'}: every file outside gen/
-    the stages read that the pipeline does not produce itself."""
-    G = g()
-    files = list(G.seeds) + [icall_db(), G.recomp_manual, G.spin_waits]
-    files += list(G.names_hooks) + [G.ghidra_export]
-    # Only with a map, so a game without one keeps its key.
-    if G.symbols:
-        files.append(G.symbols)
-    # The names and the release map this dump selects; only with names.
-    rel = None
-    if G.names:
-        files.append(G.names)
-        try:
-            sel = names.select(G)
-            rel = sel.id
-            if sel.path:
-                files.append(sel.path)
-        except CliError:
-            rel = "unmapped"
-    # Only with slots, so a game without [mods] keeps its key. The table
-    # itself is an input too: an edited list stales gen/ before analyze
-    # rewrites the json.
-    if hooks.entries(G.m):
-        files.append(hooks.json_path(G))
-    out = {
+def _digests(files):
+    return {
         _placeholders(p): (host.sha256_path(p) if os.path.isfile(p) else "absent")
         for p in files
         if p
     }
+
+
+def _names_inputs(G):
+    """The port's names and the release map this dump selects, and the
+    release's id ("unmapped" when none matches); ([], None) without
+    [pipeline] names."""
+    if not G.names:
+        return [], None
+    files = [G.names]
+    try:
+        sel = names.select(G)
+    except CliError:
+        return files, "unmapped"
+    if sel.path:
+        files.append(sel.path)
+    return files, sel.id
+
+
+def group_inputs():
+    """{group: {path with placeholders: sha256 | 'absent', or a value}}:
+    every file outside gen/ the group's stages read that the pipeline does
+    not produce itself. A file two groups read is in both."""
+    G = g()
+    named, rel = _names_inputs(G)
+    analysis = list(G.seeds) + [icall_db(), G.ghidra_export] + list(G.names_hooks)
+    if names.seeds_by_name(G):
+        analysis += named
+    out = {"analysis": _digests(analysis)}
+    if names.seeds_by_name(G) and rel is not None:
+        out["analysis"]["release"] = rel
+    # Only with a map, so a game without one keeps its key.
+    out["names"] = _digests([G.symbols] if G.symbols else [])
+    # Only with slots, so a game without [mods] keeps its key. The table is
+    # an input too: an edited list stales gen/ before analyze rewrites the
+    # json. The slots are checked against the manual file, and name:
+    # entries resolve through the names.
+    out["hooks"] = {}
     if hooks.entries(G.m):
-        out["game.toml [mods]"] = hooks.mods_digest(G.m)
+        files = [hooks.json_path(G), G.recomp_manual]
+        if hooks.uses_names(G.m):
+            files += named
+        out["hooks"] = _digests(files)
+        out["hooks"]["game.toml [mods]"] = hooks.mods_digest(G.m)
+        if hooks.uses_names(G.m) and rel is not None:
+            out["hooks"]["release"] = rel
+    # recomp reads the map too: it applies the names again and writes the
+    # comments.
+    recomp = [G.recomp_manual, G.spin_waits] + named
+    if G.symbols:
+        recomp.append(G.symbols)
+    out["recomp"] = _digests(recomp)
     if rel is not None:
-        out["release"] = rel
+        out["recomp"]["release"] = rel
     return out
 
 
-def stage_argv():
-    """The commands a fresh `analyze` + `recomp` runs, with placeholders."""
-    cmds = parse_cmds() + disasm_cmds() + funcid_cmds() + abi_cmds()
-    cmds += names_cmds() + symbols_cmds()
-    cmds += recomp_cmds()
-    return _placeholders(json.dumps(cmds))
+def _keyed_recomp_cmds():
+    """recomp's commands as the key holds them: --exclude-manual's value
+    as EXCLUDE_MANUAL."""
+    out = []
+    for kind, what, args in recomp_cmds():
+        args = list(args)
+        if "--exclude-manual" in args:
+            args[args.index("--exclude-manual") + 1] = EXCLUDE_MANUAL
+        out.append((kind, what, args))
+    return out
+
+
+# The CLI's own modules that write what hooks and recomp leave: the slot
+# table, the slot and scan files, recomp_names.h, names.json, the seeds and
+# the comments. A change in them (the toolkit unchanged) must stale gen/.
+CLI_GEN_SOURCES = [
+    os.path.join(os.path.dirname(os.path.abspath(__file__)), n)
+    for n in ("hooks.py", "hooks_x87.py", "names.py", "symbols.py")
+]
+
+
+def cli_gen_digest():
+    """sha256 of CLI_GEN_SOURCES, line endings as LF (a Windows checkout
+    of the CLI hashes as any other)."""
+    h = hashlib.sha256()
+    for p in CLI_GEN_SOURCES:
+        with open(p, "rb") as f:
+            h.update(f.read().replace(b"\r\n", b"\n"))
+        h.update(b"\0")
+    return h.hexdigest()
+
+
+def group_argv():
+    """{group: the commands its stages run, with placeholders}. hooks and
+    recomp also hold the digest of the CLI code that writes their part
+    (cli_gen_digest); hooks runs no tool."""
+    cli = [("cli", "generator", [cli_gen_digest()])]
+    cmds = {
+        "analysis": parse_cmds() + disasm_cmds() + funcid_cmds() + abi_cmds() + names_cmds(),
+        "names": symbols_cmds(),
+        "hooks": [("cli", "hooks", [str(hooks.JSON_VERSION)])] + cli
+        if hooks.entries(g().m)
+        else [],
+        "recomp": _keyed_recomp_cmds() + cli,
+    }
+    return {k: _placeholders(json.dumps(v)) for k, v in cmds.items()}
 
 
 def gen_key(extra=None):
     G = g()
+    extras = _load_json(G.stage_extras, {}) if extra is None else extra
+    inputs, argv = group_inputs(), group_argv()
+    groups = {
+        k: {
+            "inputs": inputs[k],
+            "argv": hashlib.sha256(argv[k].encode()).hexdigest(),
+            "extra": {
+                s: v for s, v in sorted(extras.items()) if STAGE_GROUP.get(s, "analysis") == k
+            },
+        }
+        for k in GROUPS
+    }
+    groups["analysis"]["ghidra"] = os.path.isfile(G.ghidra_export)
     return {
         "version": GEN_KEY_VERSION,
         "xbe_sha256": host.sha256_path(G.xbe) if os.path.isfile(G.xbe) else "absent",
         "toolkit": toolkit.toolkit_state(),
-        "inputs": gen_inputs(),
-        "argv": hashlib.sha256(stage_argv().encode()).hexdigest(),
-        "extra": _load_json(G.stage_extras, {}) if extra is None else extra,
-        "ghidra": os.path.isfile(G.ghidra_export),
+        "groups": groups,
     }
 
 
@@ -805,33 +947,107 @@ GEN_KEY_FIELD_NAMES = {
 }
 
 
-def gen_stale_reasons(extra=None):
-    """[] when gen/ is fresh, else why not, field by field. extra is the
-    stage extras gen/ must have been made with ({} by default)."""
+def _input_name(p):
+    return "%s changed" % p.replace("$ROOT/", "").replace("$TK/", "toolkit:")
+
+
+def full_steps():
+    """The stages a full regenerate runs, in order."""
+    return [n for n, _ in analyze_stages()] + ["recomp"]
+
+
+def gen_plan(extra=None):
+    """(steps, why): the stages a regenerate runs, in order, and why, field
+    by field; ([], []) when gen/ is fresh. extra is the stage extras gen/
+    must have been made with ({} by default).
+
+    A change in the analysis group, the XBE or the toolkit reruns every
+    stage. Otherwise only the groups that moved rerun, each with the
+    stages below it: [mods] and what the slots resolve through the hooks
+    stage (with slots), and recomp after any of them (the symbol map
+    included)."""
     G = g()
     if os.path.exists(G.regen_marker):
-        return ["the last recomp did not finish"]
+        return full_steps(), ["the last recomp did not finish"]
     if not os.path.isfile(os.path.join(G.gen, "recomp_funcs.h")):
-        return ["no gen/"]
+        return full_steps(), ["no gen/"]
     rec = _load_json(G.gen_key, None)
     if not isinstance(rec, dict):
-        return ["no key"]
+        return full_steps(), ["no key"]
     # package's plan regenerates every stage plain, so any recorded extras
     # stale gen/ for it ({}); build and integrate pass the extras recorded
     # now, so only a change since the last recomp does.
     now = gen_key(extra={} if extra is None else extra)
-    why = []
-    for k, v in now.items():
-        if k == "inputs":
-            old = rec.get("inputs") or {}
-            why += [
-                "%s changed" % p.replace("$ROOT/", "").replace("$TK/", "toolkit:")
-                for p in sorted(set(v) | set(old))
-                if v.get(p) != old.get(p)
-            ]
-        elif rec.get(k) != v:
-            why.append(GEN_KEY_FIELD_NAMES.get(k, k))
-    return why
+    if rec.get("version") != now["version"]:
+        return full_steps(), [GEN_KEY_FIELD_NAMES["version"]]
+    head, why, moved = [], [], set()
+    for k in ("xbe_sha256", "toolkit"):
+        if rec.get(k) != now[k]:
+            head.append(GEN_KEY_FIELD_NAMES[k])
+            moved.add("analysis")
+    old_groups = rec.get("groups") if isinstance(rec.get("groups"), dict) else {}
+    # The files that changed are named once, across the groups: a file a
+    # group starts or stops reading (the manual file with a first slot)
+    # moves that group without having changed.
+    was, now_in = {}, {}
+    for name in GROUPS:
+        new, old = now["groups"][name], old_groups.get(name)
+        if not isinstance(old, dict):
+            old = {}
+        was.update(old.get("inputs") or {})
+        now_in.update(new["inputs"])
+        for field in new:
+            if field == "inputs":
+                a, b = new["inputs"], old.get("inputs") or {}
+                if any(a.get(p) != b.get(p) for p in set(a) | set(b)):
+                    moved.add(name)
+            elif old.get(field) != new[field]:
+                moved.add(name)
+                if GEN_KEY_FIELD_NAMES[field] not in why:
+                    why.append(GEN_KEY_FIELD_NAMES[field])
+    if not moved:
+        return [], []
+    files = [_input_name(p) for p in sorted(set(was) | set(now_in)) if was.get(p) != now_in.get(p)]
+    why = head + files + why
+    if not why:
+        why = ["the files the stages read moved between them"]
+    analysis_out = [
+        os.path.join(G.out, "disasm", "functions.json"),
+        os.path.join(G.out, "abi", "abi_functions.json"),
+    ]
+    if "analysis" in moved or not all(os.path.isfile(p) for p in analysis_out):
+        return full_steps(), why
+    if "names" in moved and not G.symbols:
+        # A map gone: its names stay in functions.json until a fresh disasm.
+        return full_steps(), why
+    # An edited map needs no names stage: recomp's apply_symbols resets
+    # the names it gave and applies the map again, while merge_names and
+    # the names hooks run over a functions.json that already holds the
+    # map's names would not give what a fresh disasm does (a hook renames
+    # a reserved name the map gave, and the map then keeps the hook's).
+    steps = []
+    if "hooks" in moved and hooks.entries(G.m):
+        steps.append("hooks")
+    return steps + ["recomp"], why
+
+
+def gen_stale_reasons(extra=None):
+    """[] when gen/ is fresh, else why not, field by field (gen_plan)."""
+    return gen_plan(extra)[1]
+
+
+def regenerate(steps):
+    """Run the stages gen_plan named: every stage when parse is among them
+    (a fresh analyze), else only those, recomp last."""
+    if "parse" in steps:
+        analyze()
+        stage_recomp()
+        return
+    for s in steps:
+        if s == "hooks":
+            stage_hooks()
+        elif s == "recomp":
+            stage_recomp()
 
 
 def refuse_stale_gen(override):

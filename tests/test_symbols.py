@@ -10,7 +10,7 @@ import json
 import os
 
 import pytest
-from test_cli import fake_tree, raises, write
+from test_cli import fake_tree, gen_inputs, raises, stage_argv, write
 
 from xboxrecomp_cli import host, manifest, pipeline, symbols
 
@@ -282,15 +282,13 @@ def test_manifest_key():
 
 def test_gen_key_only_with_a_map(d):
     with fake_tree(d) as (root, _tk):
-        argv, inputs = pipeline.stage_argv(), pipeline.gen_inputs()
+        argv, inputs = stage_argv(), gen_inputs()
         assert pipeline.symbols_cmds() == [] and "symbols" not in argv
         pipeline.write_gen_key()
         with_map(root)
-        assert pipeline.gen_inputs()["$ROOT/config/symbols.toml"] != "absent"
-        assert set(pipeline.gen_inputs()) - set(inputs) == {"$ROOT/config/symbols.toml"}
-        assert (
-            pipeline.stage_argv() != argv and "$ROOT/config/symbols.toml" in pipeline.stage_argv()
-        )
+        assert gen_inputs()["$ROOT/config/symbols.toml"] != "absent"
+        assert set(gen_inputs()) - set(inputs) == {"$ROOT/config/symbols.toml"}
+        assert stage_argv() != argv and "$ROOT/config/symbols.toml" in stage_argv()
         why = pipeline.gen_stale_reasons()
         assert "config/symbols.toml changed" in why and "stage commands changed" in why
         pipeline.write_gen_key()

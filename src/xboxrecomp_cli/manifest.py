@@ -138,6 +138,9 @@ SPEC = {
         "stock_cmake": (STRS, ["-DXBOXRECOMP_ENHANCE=ON", "-DXBOXRECOMP_APU_DSP=ON"]),
         "nonstock_vars": (STRS, []),
         "icon_var": (STR, ""),
+        # Compiles through ccache: "off", "auto" (when one is on PATH) or
+        # "on"; --ccache turns it on for one build.
+        "ccache": (STR, "off"),
     },
     "build.resources": {
         # The peak of one gen/ compile job, in MiB (0: estimated from the

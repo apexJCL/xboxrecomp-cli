@@ -74,6 +74,7 @@ def _cfg_build(p):
         help="build even when gen/ is a store-traced debug lift (recomp --trace-stores)",
     )
     resources.add_jobs(p)
+    build_mod.add_ccache_flag(p)
     resources.add_flag(p)
     disk.add_flag(p)
     p.set_defaults(passthrough="extra CMake arguments")
@@ -104,6 +105,7 @@ def cmd_build(a):
             stale_ok=a.stale_gen_ok,
             jobs=a.jobs,
             traced_ok=a.allow_traced_gen,
+            ccache=getattr(a, "ccache", None),
         )
     )
 
@@ -162,6 +164,7 @@ def _cfg_all(p):
         help="all: use the host's cmake and ninja instead of the venv's",
     )
     resources.add_jobs(p)
+    build_mod.add_ccache_flag(p)
     resources.add_flag(p)
     disk.add_flag(p)
 
@@ -187,7 +190,7 @@ def cmd_all(a):
     # Timed as the standalone verb is: `all` was the one recomp with no row.
     live.gen_verb(host.g(), "recomp", [("recomp", pipeline.stage_recomp)], _toolkit_dir_or_none())
     host.step("build")
-    build_mod.build(target, (), a.system_tools, jobs=a.jobs)
+    build_mod.build(target, (), a.system_tools, jobs=a.jobs, ccache=getattr(a, "ccache", None))
 
 
 def _cfg_setup(p):
@@ -474,6 +477,7 @@ def _cfg_package(p):
         help="use the host's cmake and ninja instead of the venv's",
     )
     resources.add_jobs(p)
+    build_mod.add_ccache_flag(p)
     resources.add_flag(p)
     disk.add_flag(p)
 

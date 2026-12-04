@@ -7,7 +7,27 @@ a release by its tag in `game.toml`'s `[cli]` table.
 
 ## [Unreleased]
 
+### Changed
+- The generation key keeps its inputs, commands and extra arguments per
+  group of stages (analysis, names, hooks, recomp), so `package` reruns
+  only the stages whose inputs moved: a `[mods]` change or a game's first
+  hook slot runs `hooks` and `recomp`, a change to the port's names
+  `hooks` (with `name:` entries) and `recomp`, the symbol map `recomp`
+  alone. The CLI's own code that writes into `gen/` (the slot table, the
+  slot and scan files, the names header, the comments) is part of the key.
+  `--plan --json`'s `generate` row lists the stages in `steps`. The key's
+  format changed, so every build folder regenerates in full once.
+- `recomp` writes `recomp_hook_slots.c` only when its bytes change, and
+  ends with the count of `gen/` files whose bytes changed (after the
+  symbol map's comments): the files the next build recompiles.
+
 ### Added
+- `--ccache` on `build`, `all` and `package`, and `[build] ccache`
+  (`"off"`, the default, `"auto"` or `"on"`): compiles go through ccache,
+  its cache in that build folder (3 GB cap per build folder) and its base
+  dir above the game and the toolkit; the build record's `ccache` column
+  gets the hits and misses. `package`'s compile key includes it, so a
+  ccache exe and a plain one are never taken for each other.
 - `enhance textures`: an `afs` source for CRI AFS archives (the name table
   names each entry), with an optional entry `codec` (`lz16w`, an LZ over
   16-bit words) and `split` (`offsets`, a u32 offset table) in

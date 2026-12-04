@@ -86,6 +86,7 @@ A private bundle for one target in `dist/`. Needs `[package]` in `game.toml`.
 | `--keep-bundles N` | bundles of the target kept in the output folder (default 2; `all` deletes none) |
 | `--keep-stage` | keep the staging tree `OUT/.stage-<target>/` after a successful run, so the next run reuses it in place (by default it is removed; a failed run always keeps it) |
 | `--jobs N` | compile N jobs at once, and N HUD workers (default: as many as the free memory and the cores allow; see Build jobs below) |
+| `--ccache` | compile through ccache (default: `[build] ccache`, off; see `build`) |
 | `--ignore-disk-space` | build even when a volume looks too small: a warning instead of the `disk` refusal (for a filesystem that compresses or deduplicates) |
 
 `package` builds in its own tree (`build-pkg-win/`, `build-pkg-macos/`,
@@ -133,7 +134,8 @@ and stays as its only copy otherwise.
 `--plan --json` prints one document: `stages` (each with `stage`,
 `action` `reuse` or `run`, `why` and `estimate_s`, the step's last
 duration on this machine, `null` when it has none yet; `enhance hud`
-defaults to 6 s), the total `estimate_s`, `unknown` (stages that run
+defaults to 6 s; a `generate` that runs also has `steps`, the pipeline
+stages it reruns), the total `estimate_s`, `unknown` (stages that run
 with no timing yet), `version` and `bases` (`version`, `made`, `sha256`,
 `size`, `on_disk`, newest first). A stage that runs makes every stage
 chained on it run; the wrap of an unchanged stage is judged by what its
@@ -935,6 +937,33 @@ stale `gen/` and `package` regenerates it. Never edit `gen/` by hand: a
 function the disassembler missed goes in a seed file (`pipeline.seeds`),
 then `analyze` and `recomp` again (`recomp` alone misses new seeds).
 
+The key keeps its inputs, commands and extra arguments in four groups, so
+`package` reruns only the stages whose inputs moved:
+
+| What changed | Stages `package` runs |
+|---|---|
+| the XBE, the toolkit's tools, a seed file, the icall database, the Ghidra export, `names_hooks`, the analysis commands (or the names when a seed file has rows by name) | all of them, as `analyze` then `recomp` |
+| the symbol map (`pipeline.symbols`) | `recomp`, which applies the map again (a map removed: all of them) |
+| `[mods]`, the hook table, the manual file with slots, and with `name:` entries the names and the release map | `hooks`, `recomp` |
+| the manual file, `spin_waits`, the names and the release map, recomp's own command | `recomp` |
+| the CLI's code that writes the slot table, the slot and scan files, the names header and the comments | `hooks` (with slots), `recomp` |
+
+A game's first hook slot is a `[mods]` change: recomp's `--exclude-manual`
+then names the scan file instead of the manual file, and the key holds what
+the file says, not its path, so the analysis is reused. A partial rerun
+leaves the same `gen/` as a full one. The `generate` row of `--plan --json`
+lists the stages in `steps`, and the `plan:` line says "hooks and recomp
+only". A key from an older CLI is a full regeneration once.
+
+The Ghidra export's `symbols.json`, beside the `functions.json` the key
+hashes, is not an input: only the `ghidra` stage writes it, and that
+stage, like every stage, deletes the key, so a new export always
+regenerates in full.
+
+`recomp` ends with the count of `gen/` files whose bytes changed, after
+the symbol map's comments: the files the next build recompiles.
+`recomp_hook_slots.c` is written only when its bytes change.
+
 #### The toolkit pin check
 
 `build`, every pipeline stage (so `analyze`, `recomp` and `all`), `bench
@@ -996,8 +1025,22 @@ are. `doctor` reports both.
 | `--system-tools` | use the host's cmake and ninja instead of the venv's |
 | `--stale-gen-ok` | build even when `gen/` is stale against its key |
 | `--jobs N` | compile N jobs at once (default: sized to the free memory) |
+| `--ccache` | compile through ccache (default: `[build] ccache`, off) |
 | `--ignore-disk-space` | build even when the disk looks too small |
 | `-- ARGS` | extra CMake arguments |
+
+With ccache (`--ccache`, or `[build] ccache = "auto"` when one is on
+`PATH`) the compiles go through it as `CMAKE_C_COMPILER_LAUNCHER`, with the
+cache in that build folder (`<build>/ccache`, capped at 3 GB per build
+folder, so each build folder has its own cache and they share no hits) and
+its `base_dir` the folder above the game and the toolkit, so the cache
+holds paths relative to it. The build record's `ccache` column gets `on
+<hits>/<misses>`. `package` keys its compile on ccache: an exe built with
+it is never reused by a build without it, nor the other way. A build
+without it clears the launcher an earlier `--ccache` build set (a mark in
+`<build>/xbr/` says which); a launcher set by hand, or named in the
+build's own CMake arguments, stays. It does not help a changed header:
+every file that includes it misses. Goldens run on builds without ccache.
 
 ### `mygame features`
 

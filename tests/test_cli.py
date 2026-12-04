@@ -43,6 +43,23 @@ def write(path, text):
         f.write(text)
 
 
+def gen_inputs():
+    """Every group's inputs together (the key keeps them per group)."""
+    out = {}
+    for v in pipeline.group_inputs().values():
+        out.update(v)
+    return out
+
+
+def stage_argv():
+    """The commands a fresh `analyze` + `recomp` runs, with placeholders,
+    as one list (the key hashes them per group, pipeline.group_argv)."""
+    cmds = pipeline.parse_cmds() + pipeline.disasm_cmds() + pipeline.funcid_cmds()
+    cmds += pipeline.abi_cmds() + pipeline.names_cmds() + pipeline.symbols_cmds()
+    cmds += pipeline.recomp_cmds()
+    return pipeline._placeholders(json.dumps(cmds))
+
+
 SPIN_FLAG = 'parser.add_argument("--spin-waits", metavar="JSON")\n'
 
 
@@ -649,7 +666,7 @@ def test_package_plan_with_an_import(d, monkeypatch):
 
     with fake_tree(d):
         monkeypatch.setattr(setup, "setup_needs", lambda t, s: [])
-        monkeypatch.setattr(pipeline, "gen_stale_reasons", lambda: [])
+        monkeypatch.setattr(pipeline, "gen_plan", lambda: ([], []))
         plan = pkg.package_plan(A(target="macos"), Imp())
         assert [n for n, _ in plan] == ["import", "generate", "build", "package"]
         assert plan[0][1] == "g.iso, ISO, 3.1 GB, 486 files"
@@ -756,7 +773,7 @@ def test_bench_help_and_dispatch():
 
 def test_stage_argv_snapshot(d):
     with fake_tree(d):
-        argv = json.loads(pipeline.stage_argv())
+        argv = json.loads(stage_argv())
         sections = ",".join(host.g().m["pipeline"]["disasm"]["extra_sections"])
     tm = "$TK/tools/ghidra_naming/merge_names.py"
     assert tm not in json.dumps(argv)  # no Ghidra export: no names stage
@@ -850,7 +867,7 @@ def test_stage_argv_optional_inputs(d):
         p["exclude_manual"] = p["spin_waits"] = ""
         p["disasm"]["extra_sections"] = []
         manifest.use(manifest.Game(host.g().root, host.g().m))
-        argv = json.dumps(json.loads(pipeline.stage_argv()))
+        argv = json.dumps(json.loads(stage_argv()))
     for flag in ("--exclude-manual", "--spin-waits", "--extra-sections"):
         assert flag not in argv, flag
 
@@ -862,7 +879,7 @@ def test_recomp_seeds_probe(d, capsys):
     with fake_tree(d) as (root, tk):
         main_py = os.path.join(tk, "tools", "recomp", "__main__.py")
         write(main_py, "# --seeds is not here yet\nparser.add_argument('--other')\n")
-        before = pipeline.stage_argv()
+        before = stage_argv()
         args = pipeline.recomp_cmds()[0][2]
         assert "--seeds" not in args
         assert "toolkit has no --seeds" in capsys.readouterr().err
@@ -875,8 +892,8 @@ def test_recomp_seeds_probe(d, capsys):
         i = args.index("--seeds")
         assert args[i + 1] == host.g().seeds[0]
         assert args.index("--spin-waits") < i < args.index("-o")
-        assert pipeline.stage_argv() != before
-        assert "$ROOT/config/seed_functions.json" in pipeline.stage_argv()
+        assert stage_argv() != before
+        assert "$ROOT/config/seed_functions.json" in stage_argv()
     pipeline._flag_probe.clear()
 
 
@@ -888,7 +905,7 @@ def test_recomp_spin_waits_probe(d, capsys):
         os.remove(os.path.join(tk, "tools", "recomp", "spin_waits_flag.py"))
         write(os.path.join(tk, "tools", "recomp", "__main__.py"), "# no --spin-waits\n")
         pipeline._flag_probe.clear()
-        before = pipeline.stage_argv()
+        before = stage_argv()
         args = pipeline.recomp_cmds()[0][2]
         assert "--spin-waits" not in args
         err = capsys.readouterr().err
@@ -901,7 +918,7 @@ def test_recomp_spin_waits_probe(d, capsys):
         args = pipeline.recomp_cmds()[0][2]
         assert args[args.index("--spin-waits") + 1] == host.g().spin_waits
         assert "--spin-waits" not in capsys.readouterr().err
-        assert pipeline.stage_argv() != before
+        assert stage_argv() != before
 
         # A game with no spin_waits file is not warned about the flag.
         pipeline._flag_probe.clear()
@@ -926,7 +943,7 @@ def test_recomp_back_edge_yield_probe(d, capsys):
             'parser.add_argument("--no-back-edge-yield", action="store_true")\n',
         )
         pipeline._flag_probe.clear()
-        before = pipeline.stage_argv()
+        before = stage_argv()
         args = pipeline.recomp_cmds()[0][2]
         assert "--back-edge-yield" not in args
         assert "back-edge" not in capsys.readouterr().err
@@ -938,7 +955,7 @@ def test_recomp_back_edge_yield_probe(d, capsys):
         )
         args = pipeline.recomp_cmds()[0][2]
         assert args.index("--spin-waits") < args.index("--back-edge-yield") < args.index("-o")
-        assert pipeline.stage_argv() != before
+        assert stage_argv() != before
     pipeline._flag_probe.clear()
 
 
@@ -995,7 +1012,7 @@ def test_recomp_probe_before_setup(d, capsys, monkeypatch):
 
 def test_gen_key_inputs(d):
     with fake_tree(d) as (root, tk):
-        inputs = pipeline.gen_inputs()
+        inputs = gen_inputs()
         assert inputs["$ROOT/config/seed_functions.json"] != "absent"
         assert inputs["$ROOT/config/spin_waits.json"] != "absent"
         assert inputs["$TK/tools/recomp/output/icall_targets.json"] == "absent"
@@ -1071,7 +1088,7 @@ def test_recomp_verbose_not_hashed(d, monkeypatch):
         pipeline.stage_recomp()
         monkeypatch.undo()
         assert ran and ran[0][2][-1] == "-v", ran
-        assert json.loads(pipeline.stage_argv())[-1][2][-1] != "-v"
+        assert json.loads(stage_argv())[-1][2][-1] != "-v"
         assert pipeline.gen_stale_reasons() == []
         assert G.m["pipeline"]["game_name"] == "cat"
 

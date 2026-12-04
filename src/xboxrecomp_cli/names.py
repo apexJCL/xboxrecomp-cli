@@ -502,6 +502,11 @@ def _named_rows(path):
     return None
 
 
+def seeds_by_name(G):
+    """Whether a seed file has rows by name: disasm then reads the names."""
+    return bool(G.names) and any(_named_rows(p) is not None for p in G.seeds)
+
+
 def seed_path(G, path):
     """The seed file disasm and recomp read for path: the resolved copy in
     analysis/seeds/ when it has rows by name, else path itself."""

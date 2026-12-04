@@ -215,6 +215,7 @@ and never published).
 | `stock_cmake` | `["-DXBOXRECOMP_ENHANCE=ON", "-DXBOXRECOMP_APU_DSP=ON"]` | Passed on every packaging configure, so that a cache cannot keep a non-stock value. It is also the stock rule: `package` refuses a cache whose `VAR` differs from a `-DVAR=VALUE` here (booleans by CMake's truth), without `--allow-nonstock`. Without `-DXBOXRECOMP_ENHANCE=ON` here the game is built without the enhancements layer even on a toolkit that has it: `package` then stages no `config.default.toml` (none is needed) and the wizard offers no config options. `-DXBOXRECOMP_APU_DSP=ON` builds the APU's DSP JIT (dsp56300), which the exe runs by default; the toolkit then downloads its pinned archive on the first configure, into `third_party/dsp56300`, which the CLI names on a packaging configure and on a tree's first configure, so every build dir it configured that way shares it; a tree configured before (or by hand) keeps its own `_deps/dsp56300` until its next packaging or fresh configure. A configure without network fails there unless `XBOXRECOMP_DSP56300_ARCHIVE` names an offline copy. |
 | `nonstock_vars` | `[]` | Cache variables `package` refuses without `--allow-nonstock`. |
 | `icon_var` | `""` | The CMake variable that compiles the icon into the exe. |
+| `ccache` | `"off"` | Compile through ccache: `"off"`, `"auto"` (when one is on `PATH`) or `"on"` (one must be). `--ccache` turns it on for one build ([commands](commands.md)). |
 
 ### [build.resources]
 

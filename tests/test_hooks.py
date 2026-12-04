@@ -14,7 +14,7 @@ import subprocess
 import sys
 
 import pytest
-from test_cli import fake_tree, write
+from test_cli import fake_tree, gen_inputs, stage_argv, write
 from test_manifest import MINIMAL
 
 from xboxrecomp_cli import hooks, hooks_x87, host, manifest, pipeline, xbe
@@ -589,7 +589,7 @@ def test_name_list_leaves_the_tracked_tree_alone(d, monkeypatch):
             assert doc["unplaced"] == ([] if rel == "ntsc" else ["name:cdecl"])
         assert [s["va"] for s in docs["ntsc"]] == ["0x00011020", "0x00011000"]
         assert [s["va"] for s in docs["pal-v3"]] == ["0x00011010"]
-        assert pipeline._placeholders(hooks.json_path(G)) in pipeline.gen_inputs()
+        assert pipeline._placeholders(hooks.json_path(G)) in gen_inputs()
 
 
 def test_resolve_errors(d):
@@ -791,14 +791,14 @@ def test_empty_list_is_no_mods(d, monkeypatch):
     with fake_tree(d) as (root, _):
         G = host.g()
         stages = [n for n, _ in pipeline.analyze_stages()]
-        argv, inputs = pipeline.stage_argv(), pipeline.gen_inputs()
+        argv, inputs = stage_argv(), gen_inputs()
         before = recomp(G, monkeypatch)
         G = use_mods(
             root,
             '[mods]\nhook_functions = []\nst0 = []\n[mods.signatures.x]\npattern = "55"\nsection = ".text"',
         )
         assert [n for n, _ in pipeline.analyze_stages()] == stages and "hooks" not in stages
-        assert pipeline.stage_argv() == argv and pipeline.gen_inputs() == inputs
+        assert stage_argv() == argv and gen_inputs() == inputs
         # A slot file a list left behind goes once the list is empty.
         write(os.path.join(G.gen, hooks.SLOTS_C), "stale")
         assert recomp(G, monkeypatch) == before
@@ -808,12 +808,12 @@ def test_empty_list_is_no_mods(d, monkeypatch):
 def test_slots_through_the_pipeline(d, monkeypatch):
     with fake_tree(d) as (root, tk):
         G = host.g()
-        argv = pipeline.stage_argv()
+        argv = stage_argv()
         with open(G.recomp_manual, "w", encoding="utf-8") as f:
             f.write("void sub_00099000(void) { }\n")
         G = use_mods(root, '[mods]\nhook_functions = ["0x00011020", "0x00011010"]')
         assert [n for n, _ in pipeline.analyze_stages()][-1] == "hooks"
-        assert pipeline.stage_argv() != argv
+        assert stage_argv() != argv
         # recomp before analyze resolved the list.
         with pytest.raises(CliError, match="no config/hook_functions.json: run analyze"):
             recomp(G, monkeypatch)
@@ -825,7 +825,7 @@ def test_slots_through_the_pipeline(d, monkeypatch):
             doc = json.load(f)
         assert doc["version"] == 1 and [s["ret_pop"] for s in doc["functions"]] == [0, 12]
         assert doc["mods"] == hooks.mods_key(G.m)
-        inputs = pipeline.gen_inputs()
+        inputs = gen_inputs()
         assert pipeline._placeholders(G.hook_functions) in inputs
         assert inputs["game.toml [mods]"] == hooks.mods_digest(G.m)
 
@@ -834,7 +834,7 @@ def test_slots_through_the_pipeline(d, monkeypatch):
             recomp(G, monkeypatch)
         runtime_header(tk)
         gen, _ = recomp(G, monkeypatch)
-        r = json.loads(pipeline.stage_argv())[-1][2]
+        r = json.loads(stage_argv())[-1][2]
         scan = r[r.index("--exclude-manual") + 1]
         assert scan == "$ROOT/analysis/hooks/exclude_manual.c"
         with open(hooks.scan_path(G), encoding="utf-8") as f:

@@ -299,8 +299,8 @@ def game(d, monkeypatch, capsys):
         monkeypatch.setattr(pkg.setup, "setup_needs", lambda t, s=False: [])
         monkeypatch.setattr(
             pipeline,
-            "gen_stale_reasons",
-            lambda extra=None: [] if os.path.isfile(G.gen_key) else ["no key"],
+            "gen_plan",
+            lambda extra=None: ([], []) if os.path.isfile(G.gen_key) else (["recomp"], ["no key"]),
         )
         write(G.gen_key, json.dumps({"inputs": {}}))
         a = type(

@@ -257,6 +257,12 @@ def compile_inputs(btarget, a, lib, icon_args, bdir):
         "cmake": [pipeline._placeholders(x) for x in dlist],
         "allow": [n for n in ("debug", "nonstock") if getattr(a, "allow_" + n, False)],
     }
+    # A ccache build's objects come from the cache, under its base_dir's
+    # relative paths: an exe built with it is not reused by a build without
+    # it, nor the other way. Only when on, so the key of a build without it
+    # is what it was.
+    if build_mod.ccache_wanted(getattr(a, "ccache", None)):
+        inputs["ccache"] = "on"
     if getattr(a, "allow_nonstock", False):
         # A cache value no stock configure resets (the generated code's
         # options): it shapes the exe, so it is an input.

@@ -606,6 +606,7 @@ def compile_stage(btarget, bdir, icon_args, icon_key, a, lib):
         # Its plan has regenerated a stale gen/ already, or refused.
         stale_ok=True,
         jobs=getattr(a, "jobs", 0),
+        ccache=getattr(a, "ccache", None),
     )
     st.record(cstage, key, inputs, incr.compile_outputs(btarget, bdir), upstream=up)
 
@@ -996,9 +997,9 @@ def package_plan(a, imp=None):
         elif importing:
             plan.append(("generate", "checked after import"))
         else:
-            why = pipeline.gen_stale_reasons()
+            steps, why = pipeline.gen_plan()
             if why:
-                plan.append(("generate", ", ".join(why)))
+                plan.append(("generate", generate_why(steps, why)))
     if getattr(a, "texture_preset", None) is not None:
         # Before the build: a row of its own, since a whole-game pack takes
         # minutes (D11); the wizard shows it with --plan's estimate.
@@ -1133,15 +1134,23 @@ def run_plan_prefix(a, plan):
             )
     if "generate" in names:
         host.mark("generate")
-        why = pipeline.gen_stale_reasons()
+        steps, why = pipeline.gen_plan()
         if why:
-            host.say("generate: %s" % ", ".join(why))
+            host.say("generate: %s" % generate_why(steps, why))
             resources.warn_tools()
             pipeline.reset_stage_extras()
-            pipeline.analyze()
-            pipeline.stage_recomp()
+            pipeline.regenerate(steps)
         else:
             host.say("gen/ is current")
+
+
+def generate_why(steps, why):
+    """The generate row's reason: why, led by the stages when only some
+    rerun (pipeline.gen_plan)."""
+    text = ", ".join(why)
+    if steps and steps != pipeline.full_steps():
+        text = "%s only: %s" % (" and ".join(steps), text)
+    return text
 
 
 def stage_present_shaders(payload, target, exe, enhance=False):

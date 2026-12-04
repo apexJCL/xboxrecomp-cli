@@ -12,7 +12,7 @@ import os
 from types import SimpleNamespace
 
 import pytest
-from test_cli import fake_tree, raises, write
+from test_cli import fake_tree, gen_inputs, raises, stage_argv, write
 
 from xboxrecomp_cli import fingerprint, hooks, host, manifest, names, pipeline, release_map
 
@@ -299,12 +299,12 @@ def test_seeds_by_name(d, capsys):
 
 def test_recomp_inputs_and_argv(d, capsys):
     with fake_tree(d) as (root, _tk):
-        argv = pipeline.stage_argv()
-        inputs = pipeline.gen_inputs()
+        argv = stage_argv()
+        inputs = gen_inputs()
         G = with_names(root)
         assert "--names" in json.dumps(pipeline.recomp_cmds())
-        assert pipeline.stage_argv() != argv
-        assert set(pipeline.gen_inputs()) - set(inputs) == {"$ROOT/config/names.toml", "release"}
+        assert stage_argv() != argv
+        assert set(gen_inputs()) - set(inputs) == {"$ROOT/config/names.toml", "release"}
         sel = names.select(G, pal_verdict())
         names.write_recomp_inputs(G, sel)
         with open(names.names_json(G), encoding="utf-8") as f:

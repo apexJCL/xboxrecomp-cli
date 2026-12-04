@@ -125,7 +125,11 @@ thing needs you", or "Getting ready stopped".
    first, and the last ticked one stays ticked: one run makes an
    installer for each. The prerequisites run once, then one `package`
    per platform in the config's order; the CLI reuses the import, the
-   generated code and (Windows and SteamOS) the compile tree.
+   generated code and (Windows and SteamOS) the compile tree. A change to
+   the hook slots or the port's names reruns only `hooks` and `recomp`
+   (the plan's `generate` row lists them). The first build after the
+   CLI update that brought these per-stage keys regenerates in full
+   once: the generation key's layout changed.
    "Rebuild everything" cleans once a session: `--clean` goes on the
    first `package` run, and once a run has printed its `plan:` line (the
    CLI cleans before it) no later platform and no Retry cleans again; a

@@ -6,6 +6,7 @@ import glob
 import os
 import re
 import shutil
+import subprocess
 import sys
 
 from . import fetch, host, linux_sdk, names, pad_setups, pipeline, resources, toolkit
@@ -210,7 +211,6 @@ def cached(bdir, var):
 
 def cmake_version(cmake, run=None):
     """(major, minor) of a cmake, or None."""
-    import subprocess
 
     try:
         out = (run or subprocess.check_output)([cmake, "--version"], stderr=subprocess.DEVNULL)
@@ -339,6 +339,7 @@ def build(
     command="build",
     lineage=None,
     traced_ok=False,
+    ccache=None,
 ):
     """Configure once (the generator is fixed by the first configure; an
     existing tree keeps its own), then build incrementally. stock (package's
@@ -348,7 +349,9 @@ def build(
     wrapped function's gen/ from before the wrap links twice). A
     store-traced gen/ is refused unless traced_ok. jobs: --jobs
     N, else 0 for as many as the free memory holds (resources.size).
-    command and lineage go into its build-record.json (benchdb, D7)."""
+    command and lineage go into its build-record.json (benchdb, D7).
+    ccache: "on" (--ccache), "auto" or "off"; None for game.toml's
+    [build] ccache (ccache_launcher)."""
     g = host.g()
     check_build_target(target)
     # Before the gen/ checks: an old toolkit also stales gen/, and "gen/ is
@@ -386,6 +389,14 @@ def build(
     for w in sizing.warnings:
         host.say("WARNING: " + w)
     extra = (pool_args(bdir, sizing.gen_jobs) if pool else []) + game_args(bdir)
+    launcher = ccache_launcher(ccache)
+    cc_args = ccache_args(bdir, launcher, cmake_args)
+    record_ccache_mark(bdir, cc_args)
+    extra += cc_args
+    if launcher:
+        env = ccache_env(env, bdir)
+        host.say("build: ccache %s (cache %s)" % (launcher, env["CCACHE_DIR"]))
+    stats0 = ccache_stats(launcher, env)
     configured = os.path.isfile(os.path.join(bdir, "CMakeCache.txt"))
     timer = build_timer(g, target, bdir, tk, cmake, ninja, command, lineage, configured)
     timer.doc["jobs"] = sizing.jobs
@@ -416,7 +427,7 @@ def build(
         timer.finish(bdir, ok=False)
         raise
     timer.doc["edges"] = edges_since(bdir, edges0)
-    timer.doc["ccache"] = ccache_state(bdir)
+    timer.doc["ccache"] = ccache_state(bdir, ccache_counts(stats0, ccache_stats(launcher, env)))
     timer.finish(bdir, ok=True, exe=exe)
     return exe
 
@@ -514,9 +525,10 @@ def edges_since(bdir, before):
     return after - before if after >= before else None
 
 
-def ccache_state(bdir):
-    """'off' when no compiler launcher is cached, 'on' when ccache is it,
-    the launcher's name otherwise; None without a cache."""
+def ccache_state(bdir, counts=None):
+    """'off' when no compiler launcher is cached, 'on' when ccache is it
+    ('on h/m' with this build's hits and misses), the launcher's name
+    otherwise; None without a cache."""
     if not os.path.isfile(os.path.join(bdir, "CMakeCache.txt")):
         return None
     launch = cached(bdir, "CMAKE_C_COMPILER_LAUNCHER") or cached(
@@ -524,13 +536,164 @@ def ccache_state(bdir):
     )
     if not launch:
         return "off"
-    return "on" if "ccache" in os.path.basename(launch) else os.path.basename(launch)
+    if "ccache" not in os.path.basename(launch):
+        return os.path.basename(launch)
+    return "on %d/%d" % counts if counts else "on"
+
+
+# ---- ccache (off by default) ----------------------------------------------------
+#
+# Goldens run on builds without it until a ccache build is shown to give
+# the same exe. It cannot replace the generator's own care: a changed
+# header still misses the cache for every file that includes it.
+
+CCACHE_MODES = ("off", "auto", "on")
+CCACHE_MAX_SIZE = "3G"
+LAUNCHER_VARS = ("CMAKE_C_COMPILER_LAUNCHER", "CMAKE_CXX_COMPILER_LAUNCHER")
+
+
+def add_ccache_flag(p):
+    p.add_argument(
+        "--ccache",
+        action="store_const",
+        const="on",
+        default=None,
+        help="compile through ccache, its cache in the build folder (default: game.toml's "
+        "[build] ccache, off)",
+    )
+
+
+def ccache_launcher(mode=None, which=shutil.which):
+    """The ccache compiles go through, or None. mode: "on" (--ccache: one
+    must be on PATH), "auto" (when one is), "off"; None reads game.toml's
+    [build] ccache."""
+    if mode is None:
+        mode = host.g().m["build"]["ccache"]
+    if mode not in CCACHE_MODES:
+        raise CliError(
+            "[build] ccache is %r; it takes %s" % (mode, ", ".join(repr(m) for m in CCACHE_MODES))
+        )
+    if mode == "off":
+        return None
+    path = which("ccache")
+    if not path and mode == "on":
+        raise CliError("--ccache: no ccache on PATH (install it, or build without --ccache)")
+    return path
+
+
+def ccache_wanted(mode=None, which=shutil.which):
+    """Whether a build with mode (as ccache_launcher takes it) goes
+    through ccache, without refusing: for the compile key, which must not
+    stop a plan."""
+    if mode is None:
+        mode = host.g().m["build"]["ccache"]
+    return mode == "on" or (mode == "auto" and bool(which("ccache")))
+
+
+def ccache_mark(bdir):
+    """The file that says this CLI set the tree's launcher, so a build
+    without ccache clears only a launcher it set."""
+    return os.path.join(bdir, "xbr", "ccache-launcher")
+
+
+def names_launcher(cmake_args):
+    return any(str(a).startswith("-D%s" % v) for a in cmake_args for v in LAUNCHER_VARS)
+
+
+def ccache_args(bdir, launcher, cmake_args=()):
+    """The launcher's -D values (forward slashes: CMake reads a list, and
+    a backslash escapes). Without one, the launcher this CLI set before is
+    cleared, as the cache would keep it; one set by hand stays, as does
+    any launcher the build's own CMake arguments name."""
+    if names_launcher(cmake_args):
+        return []
+    if launcher:
+        return ["-D%s=%s" % (v, launcher.replace("\\", "/")) for v in LAUNCHER_VARS]
+    if os.path.isfile(ccache_mark(bdir)):
+        return ["-D%s=" % v for v in LAUNCHER_VARS]
+    return []
+
+
+def record_ccache_mark(bdir, args):
+    """After ccache_args: the mark made when it set a launcher, removed
+    when it cleared one."""
+    mark = ccache_mark(bdir)
+    if any(a.endswith("=") for a in args):
+        if os.path.isfile(mark):
+            os.remove(mark)
+    elif args:
+        os.makedirs(os.path.dirname(mark), exist_ok=True)
+        with open(mark, "w", encoding="utf-8") as f:
+            f.write(args[0].partition("=")[2] + "\n")
+
+
+def ccache_base_dir(paths):
+    """The deepest folder above every path, for ccache's base_dir (paths
+    under it hash relative, so two clones share hits); None when that is
+    the filesystem's root, or the paths are on different drives."""
+    try:
+        common = os.path.commonpath([os.path.abspath(p) for p in paths])
+    except ValueError:
+        return None
+    return None if os.path.dirname(common) == common else common
+
+
+def ccache_env(env, bdir, also=()):
+    """The compile environment with the cache in the build folder (so a
+    removed build folder takes its cache along), its size cap, and the
+    base dir over the game and the toolkit (and also: the mods folder)."""
+    e = dict(env)
+    e["CCACHE_DIR"] = os.path.join(os.path.abspath(bdir), "ccache")
+    e["CCACHE_MAXSIZE"] = CCACHE_MAX_SIZE
+    base = ccache_base_dir([host.g().root, toolkit.toolkit_dir(), *also])
+    if base:
+        e["CCACHE_BASEDIR"] = base
+    else:
+        e.pop("CCACHE_BASEDIR", None)
+    return e
+
+
+CCACHE_HITS = ("direct_cache_hit", "preprocessed_cache_hit")
+CCACHE_MISSES = ("cache_miss",)
+
+
+def ccache_stats(launcher, env, run=None):
+    """{counter: value} from `ccache --print-stats` (ccache 4), {} when
+    there is no launcher or no such output."""
+
+    if not launcher:
+        return {}
+    try:
+        out = (run or subprocess.check_output)(
+            [launcher, "--print-stats"], env=env, stderr=subprocess.DEVNULL
+        )
+    except (OSError, subprocess.SubprocessError):
+        return {}
+    stats = {}
+    for line in (out.decode() if isinstance(out, bytes) else out).splitlines():
+        k, _, v = line.partition("\t")
+        if v.strip().isdigit():
+            stats[k.strip()] = int(v)
+    return stats
+
+
+def ccache_counts(before, after):
+    """(hits, misses) between two ccache_stats, or None when unknown."""
+    if not after:
+        return None
+
+    def total(stats, keys):
+        return sum(stats.get(k, 0) for k in keys)
+
+    return (
+        total(after, CCACHE_HITS) - total(before, CCACHE_HITS),
+        total(after, CCACHE_MISSES) - total(before, CCACHE_MISSES),
+    )
 
 
 def toolchain_line(target, cmake, ninja):
     """'llvm-mingw <tag>, cmake 3.31, ninja 1.12.1' or '<CLT|Xcode>, ...':
     builds compare only within one toolchain (D13)."""
-    import subprocess
 
     parts = []
     if target in ("windows", "linux"):

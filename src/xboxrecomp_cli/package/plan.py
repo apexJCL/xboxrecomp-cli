@@ -29,7 +29,7 @@ from .progress import load_timings
 # run on this machine.
 HUD_DEFAULT_S = 6.0
 TIMING_HUD = "enhance hud"
-GENERATE_STEPS = ("parse", "disasm", "funcid", "abi", "ghidra", "names", "recomp")
+GENERATE_STEPS = ("parse", "disasm", "funcid", "abi", "ghidra", "names", "hooks", "recomp")
 WRAP_STEPS = {"steamos": "tar", "windows": "installer", "macos": "app and dmg", "linux": "tar"}
 
 
@@ -42,19 +42,22 @@ class Plan:
         self.rows = []
         self.timings = timings
 
-    def add(self, name, why, steps=(), default=None):
+    def add(self, name, why, steps=(), default=None, runs=None):
+        """runs: the steps of a stage that reruns only some of them (the
+        generate row's "steps")."""
         est = None
         if why:
             vals = [self.timings[s] for s in steps if isinstance(self.timings.get(s), (int, float))]
             est = round(sum(vals), 1) if vals else default
-        self.rows.append(
-            {
-                "stage": name,
-                "action": "run" if why else "reuse",
-                "why": list(why),
-                "estimate_s": est,
-            }
-        )
+        row = {
+            "stage": name,
+            "action": "run" if why else "reuse",
+            "why": list(why),
+            "estimate_s": est,
+        }
+        if why and runs is not None:
+            row["steps"] = list(runs)
+        self.rows.append(row)
         return not why
 
     def row(self, name, action, why, est=None):
@@ -134,7 +137,10 @@ def make_plan(a, lib, imp=None, enhance=True, seed=None, into=None):
     elif importing:
         p.add("generate", ["checked after import"], GENERATE_STEPS)
     else:
-        if p.add("generate", pipeline.gen_stale_reasons(), GENERATE_STEPS):
+        # Only the stages whose inputs moved rerun.
+        steps, why = pipeline.gen_plan()
+        partial = bool(steps) and steps != pipeline.full_steps()
+        if p.add("generate", why, steps if partial else GENERATE_STEPS, runs=steps or None):
             gen_key = buildstate.stage_key(incr.generate_inputs())
 
     # icon: make_icons' own cache key is predictable from the XBE.

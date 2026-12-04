@@ -13,6 +13,8 @@ import shutil
 import subprocess
 import tomllib
 
+from test_cli import stage_argv
+
 from xboxrecomp_cli import build, host, main, manifest, pad_setups, pipeline, toolkit, wizard
 from xboxrecomp_cli import package as pkg
 from xboxrecomp_cli.bench import sync
@@ -93,7 +95,7 @@ def test_stage_argv(d):
     spaced dump folder is one argument everywhere; regen.sh's shape:
     every section (no --text-only), split 1000, the manifest's game name."""
     with game2_tree(d) as (G, _):
-        argv = json.loads(pipeline.stage_argv())
+        argv = json.loads(stage_argv())
     xbe = "$ROOT/Second Game Files/default.xbe"
     analysis = "$ROOT/build/xr/analysis.json"
     parse, disasm, funcid, abi, recomp = argv
