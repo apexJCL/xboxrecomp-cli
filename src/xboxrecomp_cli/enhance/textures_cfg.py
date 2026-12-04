@@ -15,7 +15,7 @@ import os
 import re
 import tomllib
 
-from . import alpha, classes, detile, edges, tone
+from . import alpha, classes, detile, edges, sharpen, tone
 from .upscalers import UpscalerError, command, get, http
 
 LOCAL_NAME = "enhance-textures.local.toml"
@@ -59,6 +59,7 @@ ROW_KEYS = {
     "max_side": "0 (no cap) or more",
     "skip": "true or false",
     "dering": "true or false",
+    "sharpen": "{ radius = 1|2, amount = 0 to 2, threshold = 0 to 255 }",
     "seams": "true or false",
     "tone": "|".join(tone.MODES),
     "tone_strength": "a number over 0, at most 1",
@@ -130,6 +131,7 @@ def _check_row(where, row):
             or (k == "encode" and v not in ("raw", "bc1", "bc3", "auto"))
             or (k in ("max_texels", "max_side") and (type(v) is not int or v < 0))
             or (k in ("skip", "dering", "seams") and not isinstance(v, bool))
+            or (k == "sharpen" and not sharpen.ok(v))
             or (k == "tone" and v not in tone.MODES)
             or (k == "tone_strength" and not tone.strength_ok(v))
             or (k == "detile" and v not in detile.MODES)
@@ -323,9 +325,15 @@ def _toml_value(v):
     if isinstance(v, str):
         # JSON's escapes are TOML's, but for DEL, which TOML wants escaped.
         return json.dumps(v, ensure_ascii=False).replace("\x7f", "\\u007f")
+    if isinstance(v, float):
+        # tone_strength, a sharpen amount: repr is the shortest that reads back.
+        return repr(v)
     if isinstance(v, list):
         # A cell's [width, height], a model's scales.
         return "[%s]" % ", ".join(_toml_value(x) for x in v)
+    if isinstance(v, dict):
+        # A sharpen table, inline.
+        return "{ %s }" % ", ".join("%s = %s" % (k, _toml_value(x)) for k, x in v.items())
     raise ValueError("no TOML form for %r" % (v,))
 
 

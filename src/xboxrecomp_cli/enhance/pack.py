@@ -90,6 +90,7 @@ class PackEntry:
         "blend",
         "spilled",
         "from_base",
+        "sharpen",
     )
 
     def __init__(
@@ -127,6 +128,8 @@ class PackEntry:
         # spilled names a payload in write's base pack instead (a repack's
         # unchanged entry, copied as it is).
         self.from_base = False
+        # The build's sharpen table, for the record only: never in the pack.
+        self.sharpen = None
 
     @property
     def flags(self):

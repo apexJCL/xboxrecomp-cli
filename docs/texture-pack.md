@@ -207,6 +207,33 @@ upscaler = "portrait"
 dering = true
 ```
 
+`sharpen = { radius = 1, amount = 0.75 }` in a class or a rule runs an unsharp
+mask on the colour after the shrink to the class's scale and before `dering`.
+A model that keeps a plain wall plain is often soft; the mask gives back edge
+contrast without the outlines a sharper model draws in, and `dering` after it
+takes the overshoot the mask puts beside a hard edge. `radius` is 1 (the
+binomial 1 4 6 4 1, sigma 1; the default) or 2 (17 taps, sigma 2); `amount`
+is 0 to 2, the share of the difference from the blur added back; a difference
+of at most `threshold` (0 to 255, default 0) is left alone. The blur weighs
+each texel by its alpha, so a cut-out's clear texels put no ring on its edge;
+a clear texel itself is left as it is, and alpha is never touched. The added
+difference rounds half away from zero, alike both ways. A recolour entry's
+probes are never sharpened: the overshoot would read back as index pairs the
+texture does not have. It works on the padded image the upscaler was given, so past a
+texture's edge it reads the address mode's texels (wrap, mirror or clamp, as
+`edges`). It is integer throughout (the amount in 256ths), so a pack built
+with it is the same bytes on any machine; the entries' treatment goes into
+the pack's input key, and the record gives each entry's `sharpen`. It costs
+about 0.25 s per 512x512 at radius 1 and three times that at radius 2, in
+`build-logs/timings.json`'s `sharpen` row. Off by default.
+
+```toml
+[class.world]
+upscaler = "hifi"
+sharpen = { radius = 1, amount = 0.75 }
+dering = true
+```
+
 `tone = "flatten"` on a class or rule takes a tiling texture's blotches out
 before the upscale: a moss patch, a stain or a lighter band is what shows the
 repeat once a wall or a beach draws the tile a few times over. Each colour

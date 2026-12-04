@@ -750,6 +750,8 @@ class App:
             t.get("tone_strength"),
             # The clamp changes the pixels next to a hard edge.
             t.get("dering", False),
+            # The unsharp mask after the shrink: another amount, other pixels.
+            json.dumps(t.get("sharpen"), sort_keys=True),
             # With edges = "cells", each cell is padded and upscaled alone; a
             # draft's cell is a list, which a key cannot hold.
             json.dumps(t.get("cell")),
@@ -826,6 +828,7 @@ class App:
             None,
             0,
             dering=job.dering,
+            sharpen=job.sharpen,
         )
         if job.cover is not None:
             # The threshold is the texture's, not the window's.

@@ -29,6 +29,7 @@ from . import (
     classes,
     dds,
     dering,
+    sharpen,
     edges,
     estimate,
     inventory,
@@ -58,7 +59,7 @@ KIND = {
     "world": pack.KIND_WORLD,
 }
 # Labels of the rows in build-logs/timings.json, beside the upscalers' own.
-STEPS = ("pad", "alpha split", "down-to-scale", "dering", "mip chain", "bc1", "bc3")
+STEPS = ("pad", "alpha split", "down-to-scale", "sharpen", "dering", "mip chain", "bc1", "bc3")
 TIMED = time.perf_counter
 # Batches made and not yet finished, past which the parent reads no more
 # sources: what it holds is that many batches' images, never a game's.
@@ -70,7 +71,9 @@ class Job:
     `images()` is what goes to the upscaler at `native`; `finish(outs)` makes
     the texture of those images, whichever process they were upscaled in.
     Cells (D2) make a job of each cell's padded images, in the same one list.
-    `dering` clamps each result to the images it was made of (dering.py)."""
+    `sharpen` is (radius, amount256, threshold) of the unsharp mask on each
+    colour result (sharpen.py), or None; `dering` then clamps each result to
+    the images it was made of (dering.py)."""
 
     def __init__(
         self,
@@ -86,6 +89,7 @@ class Job:
         pad=None,
         dering=False,
         aprons=None,
+        sharpen=None,
     ):
         self.w, self.h, self.rgba = w, h, rgba
         self.scale, self.native = scale, native
@@ -104,6 +108,7 @@ class Job:
         self.cover = alpha.coverage(rgba) if self.alpha_mode == "binary" else None
         self.pad = edges.PAD if pad is None else pad
         self.dering = dering
+        self.sharpen = sharpen
         # By side, the texels of the texture drawn against it (seams.py); a
         # whole image's only, a cell's neighbour is its own sheet's.
         self.aprons = aprons if mode_u != "cells" else None
@@ -153,15 +158,19 @@ class Job:
             self.sent = list(out)
         return out
 
-    def _down(self, img, w, h, sent):
-        """`img` at the target scale of a padded (w, h), and clamped to the next
-        image sent when `dering` is on; premultiplied, then the colour under
-        transparent texels is put back for the mips and the sampler."""
+    def _down(self, img, w, h, sent, colour=True):
+        """`img` at the target scale of a padded (w, h), sharpened when it is
+        colour and `sharpen` is set, and clamped to the next image sent when
+        `dering` is on; premultiplied, then the colour under transparent
+        texels is put back for the mips and the sampler."""
         if self.native == self.scale:
-            return self._clamped(img[2], sent)
+            return self._clamped(self._sharpened(img[2], w, h, colour), sent)
         t = TIMED()
         out = resample(img[0], img[1], img[2], w * self.scale, h * self.scale)
         self.seconds["down-to-scale"] += TIMED() - t
+        # On the padded image, whose pad is the address mode's texels: the
+        # kernel's reach (8 pixels at most) stays inside it.
+        out = self._sharpened(out, w, h, colour)
         # Before the colour is put back: what was sent holds the raw colour
         # under clear texels, so a clamp after it would pull the put-back
         # colour to that again.
@@ -171,6 +180,16 @@ class Job:
             out = alpha.extend_colour(w * self.scale, h * self.scale, out)
         self.seconds["down-to-scale"] += TIMED() - t
         return out
+
+    def _sharpened(self, img, w, h, colour):
+        """The unsharp mask on a colour image at the target scale; an alpha
+        image (split) is coverage and stays as it is."""
+        if not self.sharpen or not colour:
+            return img
+        t = TIMED()
+        img = sharpen.apply(w * self.scale, h * self.scale, img, *self.sharpen)
+        self.seconds["sharpen"] += TIMED() - t
+        return img
 
     def _clamped(self, img, sent):
         """The dering clamp, after the down-to-scale, whose overshoot it takes
@@ -197,7 +216,7 @@ class Job:
             rgba = colour
             t = TIMED()
             if self.alpha_mode != "native":
-                grey = self._down(next(outs), pw, ph, sent)
+                grey = self._down(next(outs), pw, ph, sent, colour=False)
                 rgba = alpha.recombine(colour, grey)
             self.seconds["alpha split"] += TIMED() - t
             t = TIMED()
@@ -270,6 +289,7 @@ def make_job(up, w, h, rgba, t, entry):
         needs_pad(up, mode_u, mode_v, native, t["scale"], t.get("aprons")),
         t.get("dering", False),
         t.get("aprons"),
+        sharpen.params(t["sharpen"]) if t.get("sharpen") else None,
     )
     job.detile, job.detile_note = mark, why
     return job
@@ -342,11 +362,13 @@ class RecolourJob:
     Job of its own through the same upscaler, pad and crop, sent as one list;
     `encode` reads the index pairs back out of the upscaled probes. No tone
     and no detile: either would move a probe off the colours the
-    decomposition compares it with."""
+    decomposition compares it with, and no sharpen, for the same reason."""
 
     def __init__(self, up, w, h, idx, colours, t, entry):
         file_rgba, grey_rgba = recolour.probes(w, h, idx, colours)
-        plain = dict(t, tone="none", detile="none")
+        # Nor the sharpen: its overshoot on the probes would read back as
+        # index pairs the texture never had.
+        plain = dict(t, tone="none", detile="none", sharpen=None)
         self.file = make_job(up, w, h, file_rgba, plain, entry)
         self.grey = make_job(up, w, h, grey_rgba, plain, entry)
         self.w, self.h, self.idx, self.colours = w, h, idx, colours
@@ -703,6 +725,8 @@ def listing(entries, preset, config, cfg):
                 t["mips"],
                 t["encode"],
             )
+            if t.get("sharpen"):
+                what += " sharpen=r%d:%g" % (t["sharpen"].get("radius", 1), t["sharpen"]["amount"])
             if t.get("dering"):
                 what += " dering"
             if t.get("tone", "none") != "none":
@@ -965,6 +989,12 @@ def record_text(entries, ctx):
             lines.append("recolour = true")
         if e.blend:
             lines.append("mip_blend = true")
+        sh = e.sharpen
+        if sh:
+            r, a256, th = sharpen.params(sh)
+            lines.append(
+                "sharpen = { radius = %d, amount_256ths = %d, threshold = %d }" % (r, a256, th)
+            )
         lines += [
             'texels_sha256 = "%s"' % e.texels_sha256,
         ]
@@ -1263,6 +1293,8 @@ class Build:
             # mark would ask for a chain the runtime never forces.
             blend=t["mips"] == "guest" and levels > 1 and classes.pack_scale(uw, w) > 1,
         )
+        # For the record: the pass changed the texels, the config says how.
+        entry.sharpen = t.get("sharpen")
         self.spill.add(entry, payload)
         self.entries.append(entry)
         for k, v in seconds.items():

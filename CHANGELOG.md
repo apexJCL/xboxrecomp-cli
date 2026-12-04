@@ -18,6 +18,15 @@ a release by its tag in `game.toml`'s `[cli]` table.
   of the CLUT.
 - `swizzle` of a one-byte texture through a cached order: a plane's hash
   costs a fraction of the per-texel loop.
+- `enhance textures build`: `sharpen = { radius, amount, threshold }` on
+  a class or a rule, an unsharp mask on the colour after the shrink to the
+  class's scale and before `dering`, for a model that keeps plain surfaces
+  plain but soft. Binomial kernels (radius 1 or 2) and the amount in
+  256ths, so packs stay byte-identical across machines; an alpha-weighted
+  blur (no ring from a cut-out's clear texels); alpha untouched; recolour
+  probes left plain;
+  the pad gives it the address mode's texels past the edge. The input key
+  and the record carry it, and `--list` shows it.
 
 ### Fixed
 - The `realesrgan-ncnn-vulkan` and `upscayl-bin` presets pass the models
