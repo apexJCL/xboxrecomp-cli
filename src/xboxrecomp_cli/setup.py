@@ -8,13 +8,15 @@ from . import cli_dir, doctor, env, fetch, host, toolkit
 from .host import CliError
 
 
-def run_setup(dev=False, force=False, no_toolkit=False, need_uv=True, ios=False):
+def run_setup(dev=False, force=False, no_toolkit=False, need_uv=True, ios=False, mingw=True):
     """Every step skips what is already in place, so package can run it
     whenever something is missing (with need_uv False: a working .venv
-    does not make a missing uv an error there)."""
+    does not make a missing uv an error there). mingw False: no
+    llvm-mingw or NSIS, which package android never uses (its compiler is
+    the NDK's)."""
     host.step("setup: Python venv (.venv, from uv.lock)")
     env.sync_venv(dev, required=need_uv)
-    if host.g().m["toolchain"]["llvm_mingw"]:
+    if mingw and host.g().m["toolchain"]["llvm_mingw"]:
         # The pins are read here, not first: a game without the windows
         # target has none to read.
         pins = fetch.load_pins()
@@ -102,6 +104,13 @@ def host_blockers(target, importing=False):
                 out.append("Homebrew: brew install %s" % " ".join(missing))
     if target == "windows" and os_name != "windows" and not doctor.makensis_path():
         out.append("makensis: " + doctor.makensis_hint())
+    if target == "android":
+        from .android import sdk as android_sdk
+
+        try:
+            android_sdk.host_key(os_name)
+        except CliError as e:
+            out.append(str(e))
     if target == "linux":
         if os_name == "windows":
             out.append("the linux target needs a macOS or Linux host (docker builds its sysroot)")

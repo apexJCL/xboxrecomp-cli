@@ -1641,6 +1641,10 @@ def package(a):
     G = g()
     if a.target not in G.package["targets"]:
         raise CliError("game.toml's package.targets has no %s" % a.target)
+    if a.target == "android":
+        from . import android
+
+        return android.package(a)
     lib = plib()
     a.out = os.path.abspath(a.out)
     dump_path = getattr(a, "dump", None)

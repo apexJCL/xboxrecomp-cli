@@ -11,6 +11,7 @@ import subprocess
 
 from .. import host
 from ..host import CliError
+from . import sdk
 
 ALIAS = "androiddebugkey"
 PASSWORD = "android"  # Android's documented debug-key password, not a secret
@@ -32,7 +33,7 @@ def inside(p, root):
 
 def keytool_cmd(java_home, p):
     return [
-        os.path.join(java_home, "bin", "keytool"),
+        os.path.join(java_home, "bin", sdk.exe("keytool")),
         "-genkeypair",
         "-keystore",
         p,
@@ -69,7 +70,7 @@ def ensure(java_home, game_root=None, env=None, run=subprocess.run):
         host.say("debug keystore: %s (kept)" % p)
         return p
     os.makedirs(os.path.dirname(p), exist_ok=True)
-    r = run(keytool_cmd(java_home, p), capture_output=True, text=True)
+    r = run(keytool_cmd(java_home, p), capture_output=True, text=True, errors="replace")
     if r.returncode != 0 or not os.path.isfile(p):
         raise CliError("keytool could not make %s: %s" % (p, (r.stderr or "").strip()))
     os.chmod(p, 0o600)

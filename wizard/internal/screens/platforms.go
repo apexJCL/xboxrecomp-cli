@@ -20,6 +20,9 @@ const (
 	// sticks are drawn the other way round from the body, so they too
 	// are holes).
 	glyphHandheld = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="#000000" fill-rule="evenodd" d="M4 7h16a3 3 0 0 1 3 3v4a3 3 0 0 1-3 3H4a3 3 0 0 1-3-3v-4a3 3 0 0 1 3-3z M7 9v6h10V9z M4.2 8.7a1.7 1.7 0 1 0 0 3.4a1.7 1.7 0 1 0 0-3.4z M19.8 8.7a1.7 1.7 0 1 0 0 3.4a1.7 1.7 0 1 0 0-3.4z"/></svg>`
+	// A phone: a tall rounded body, its screen a hole, a speaker slot
+	// above it (wound against the screen, so it fills again).
+	glyphPhone = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="#000000" fill-rule="evenodd" d="M8 2h8a2.5 2.5 0 0 1 2.5 2.5v15A2.5 2.5 0 0 1 16 22H8a2.5 2.5 0 0 1-2.5-2.5v-15A2.5 2.5 0 0 1 8 2z M7.5 6v12.5h9V6z M10.5 20a1.5 1.5 0 1 0 3 0a1.5 1.5 0 1 0-3 0z"/></svg>`
 	// A desktop: a monitor on a stand, also the generic computer.
 	glyphDesktop = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="#000000" fill-rule="evenodd" d="M2.5 4h19v12h-19z M4.5 6v8h15V6z M10.5 16h3v2.5h3V20h-9v-1.5h3z"/></svg>`
 )
@@ -35,6 +38,7 @@ var platformGlyphs = map[string]fyne.Resource{
 	"macos":   theme.NewThemedResource(fyne.NewStaticResource("platform-macos.svg", []byte(glyphLaptop))),
 	"steamos": theme.NewThemedResource(fyne.NewStaticResource("platform-steamos.svg", []byte(glyphHandheld))),
 	"linux":   genericComputer,
+	"android": theme.NewThemedResource(fyne.NewStaticResource("platform-android.svg", []byte(glyphPhone))),
 }
 
 // platformIcon is a target's glyph, or the generic computer.

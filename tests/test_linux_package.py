@@ -635,3 +635,22 @@ def test_linux_bundle_refuses_without_librashader(tmp_path):
     (exe.parent / "librashader.so").write_bytes(b"so")
     package.stage_present_shaders(str(out), "linux", str(exe), enhance=True)
     assert (out / "librashader.so").read_bytes() == b"so"
+
+
+def test_doctor_android_block_is_the_games_not_linuxs(linux_game, monkeypatch):
+    """With the game's own problems, android is blocked by those, never by
+    the linux block's sysroot reason that came before it."""
+    from xboxrecomp_cli import doctor, host
+
+    m = host.g().m
+    monkeypatch.setitem(m["build"], "targets", list(m["build"]["targets"]) + ["android"])
+    monkeypatch.setitem(m["package"], "targets", list(m["package"]["targets"]) + ["android"])
+    monkeypatch.setattr(host, "host_os", lambda: "linux")
+    monkeypatch.setattr(linux_sdk, "doctor_lines", lambda tk, env=None: ([], "why not"))
+    from xboxrecomp_cli.android import sdk as android_sdk
+
+    monkeypatch.setattr(android_sdk, "host_key", lambda os_name=None: "linux-x86_64")
+    monkeypatch.setattr(android_sdk, "doctor_lines", lambda: [])
+    _, _, blocked = doctor.doctor_report()
+    assert doctor.PROBLEMS
+    assert blocked["android"] == "; ".join(doctor.PROBLEMS)

@@ -397,7 +397,7 @@ func (w *Wizard) resetChanges() {
 func (w *Wizard) fillBase() {
 	dev := targetDevice[w.st.Target]
 	items := []fyne.CanvasObject{para(hasIntro)}
-	if len(w.opt.Cfg.Targets) > 1 {
+	if len(updateTargets(w.opt.Cfg.Targets)) > 1 {
 		items = append(items, container.NewHBox(w.platformSwitch()))
 	}
 	if n := w.readyNotice(); n != nil {
@@ -467,7 +467,7 @@ func (w *Wizard) fillBase() {
 // disabled. A switch asks the builds again; the choice made on another
 // platform goes with the old list.
 func (w *Wizard) platformSwitch() fyne.CanvasObject {
-	ts := w.opt.Cfg.Targets
+	ts := updateTargets(w.opt.Cfg.Targets)
 	labels := make([]string, len(ts))
 	icons := make([]fyne.Resource, len(ts))
 	for i, t := range ts {
@@ -920,4 +920,10 @@ func (w *Wizard) hereTarget() string {
 		return hostinfo.NativeTarget()
 	}
 	return w.st.Target
+}
+
+// updateTargets are the platforms an Update can be for: Android is always
+// the whole app (adb install -r keeps the phone's files), so it has none.
+func updateTargets(ts []string) []string {
+	return slices.DeleteFunc(slices.Clone(ts), func(t string) bool { return t == model.Android })
 }

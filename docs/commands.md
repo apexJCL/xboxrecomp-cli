@@ -854,8 +854,9 @@ checked out at the pin. This is the fix that `build`, the pipeline and
 | `--no-toolkit` | do not clone the toolkit |
 | `--force` | fetch the toolchain again |
 | `--ios` | also build SDL3 for iPadOS (macOS with Xcode only; see below) |
-| `--android` | also the Android SDK, NDK, SDL3, dsp56300, icon and debug keystore (macOS; see below) |
+| `--android` | also the Android SDK, NDK, a JDK and rustup when missing, SDL3, dsp56300, icon and debug keystore (see below) |
 | `--accept-android-sdk-license` | with `--android`: accept Google's Android SDK licence for the pinned packages |
+| `--dry-run` | with `--android`: say what it would fetch or build, and change nothing |
 
 `--ios` downloads the SDL3 source tarball that `[toolchain] sdl3` pins in
 `config/setup-pins.json`, checks its sha256, and builds it static for arm64
@@ -878,42 +879,113 @@ when the XBE changes (or with `--force`). Run `setup --ios` again after
 `import`.
 
 `--android` sets up everything `build android` needs, in user space or in
-the game's ignored trees, each step skipped when it is in place:
+the game's ignored trees, each step skipped when it is in place. It runs
+on macOS (Apple silicon), Windows x86_64 and Linux x86_64; every
+download is pinned per host in `src/xboxrecomp_cli/android/pins.json`
+with its sha256.
 
-- Google's command-line tools (sha256-checked) into the SDK root
-  (`ANDROID_SDK_ROOT`, else `ANDROID_HOME`, else `~/Library/Android/sdk`;
-  every Android command reads the same variables, so set one in the shell
-  to use another root), then
+- Google's command-line tools for this host (sha256-checked) into the
+  SDK root (`ANDROID_SDK_ROOT`, else `ANDROID_HOME`, else the host's
+  standard place: `~/Library/Android/sdk`, `%LOCALAPPDATA%\Android\Sdk` or
+  `~/Android/Sdk`; every Android command reads the same variables, so set
+  one in the shell to use another root), then
   `sdkmanager` installs the pinned NDK, platform, build-tools and
   platform-tools (`src/xboxrecomp_cli/android/pins.json`), each checked
   against its pinned revision. The SDK licence is the user's to accept:
   without `--accept-android-sdk-license` setup never answers sdkmanager's
-  prompt, and stops with the command that shows the licence. A JDK 17 or
-  later is needed (`JAVA_HOME`, `java` on `PATH`, else Homebrew's
-  openjdk@25).
+  prompt, and stops with the command that shows the licence.
+- A JDK 17 to 27: `JAVA_HOME`, the JDK of `java` on `PATH`, Homebrew's
+  openjdk@25 on macOS, else the pinned Temurin 21, which setup downloads
+  (about 200 MB) into `<SDK root>/.xbr/jdk-<version>/`.
 - SDL3 from the same pinned tarball, shared, with SDL's Java classes, into
   `external/sdl3-android/arm64-v8a/`.
 - The dsp56300 JIT for `aarch64-linux-android`, built from the pinned
   source tag with the pinned Rust toolchain through rustup, packed into
-  `third_party/dsp56300/` with its sha256. Without rustup, or when it fails,
-  setup says why and the DSP stays off.
+  `third_party/dsp56300/` with its sha256. rustup is `CARGO_HOME`'s, else
+  `~/.cargo`'s, else the one on `PATH`; with none, setup runs the pinned
+  `rustup-init` into `CARGO_HOME` and `RUSTUP_HOME` (no `PATH` change; on
+  Windows the GNU host toolchain, which needs no Visual Studio). The
+  crate links with the NDK's own `clang --target=aarch64-linux-android30`
+  on every host. When it fails, setup says why and the DSP stays off.
 - The launcher icon in `build-android-icon/res/` (as `--ios`: game data,
   git-ignored, rebuilt when the XBE changes).
 - The debug keystore `~/.android/debug.keystore` (`ANDROID_USER_HOME`),
   made with keytool when missing, never inside the game's tree. One key for
   every tree keeps `adb install -r` an in-place update.
 
-### `mygame android <install|push-files|run|stop|logs|screenshot>`
+`--dry-run` (with `--android`) prints each piece and what setup would do
+with it (kept, fetched with its URL and size, built), touching nothing.
+
+### `mygame package android`
+
+The Android target of `package`, which the build wizard runs: the
+import (`--dump`), setup with `--android` (no llvm-mingw or NSIS),
+generate, `build android`, then the signed APK copied into the output
+folder as `<app>-<version>-android.apk` (the two newest kept, as
+`--keep-bundles`). Its `bundle:` line names the APK. There is no
+installer: the APK goes on the phone with `android install`, and the
+game files with `android push-files`. `--accept-android-sdk-license`
+passes the licence's acceptance to setup. `--patch-from`, the pack flags,
+`--seed-config`, `--no-build` and `--archive` are refused: the app is
+always installed whole and carries no pack or seed yet. `--plan --json`
+gives the plan the wizard reads (no bases, the output always full).
+
+### `mygame android <devices|install|push-files|run|stop|logs|screenshot>`
 
 The phone over adb (setup's platform-tools, else `adb` on `PATH`). The
 device is `--serial`, else `ANDROID_SERIAL`, else the only one attached.
 Nothing uninstalls: that would delete the game files and saves in
 `Android/data/<package>/`.
 
+The adb server is shared by every adb on the computer, and a client of
+another version kills and restarts it when it connects. So with a server
+already running (Android Studio's, a phone tool's, `ADB_SERVER_SOCKET`'s),
+the command uses the adb that speaks its version (setup's, else the one
+on `PATH`) and refuses when none does; that server is never stopped. A
+server the command started itself is stopped (`adb kill-server`) when it
+ends, so nothing keeps the build folder's `adb.exe` open on Windows. A
+tool that starts using that server meanwhile loses it at the stop, as on
+any `adb kill-server`; a failed stop never hides the command's error.
+With a server it started, the command lists the devices again for up to
+5 s while the phone is missing or still connecting or authorizing.
+
+`--keep-server` leaves a server the command starts running and records
+its address and the computer's boot time in
+`build-android/.xbr-adb-server`, before the command starts the server.
+`android stop-server` stops the server only when that record exists,
+names the current address and comes from this boot, then deletes it (a
+record from before a reboot is deleted with no stop: our server died
+with the reboot): a server no `--keep-server` command started
+(Android Studio's) is never stopped. The wizard passes `--keep-server`
+to every command, so a phone allowed once (without "Always allow from
+this computer") keeps its Allow from Look for my phone to Install. It
+runs `stop-server` as it closes, after any android command, and once
+when getting ready finishes, to clear what a crashed session left. One
+window remains: if our server dies and another tool starts its own on
+the same address before `stop-server`, the record still names that
+address and the other tool's server is stopped.
+
+Two wizards (or a wizard and a `--keep-server` command) on one build
+folder share the record and the server: one closing stops the server the
+other was using, whose next command starts a new one (a phone allowed
+only once then asks again). stop-server never deletes a record that
+another command rewrote while it ran. Run one wizard per build folder
+when installing to a phone.
+
+What changed for adb users (macOS and Linux too): adb used to start its
+server and leave it running; a server started by these commands is now
+stopped after each command. A running server that no installed adb
+speaks to is a refusal (before, adb restarted it with its own version).
+Only `tcp:HOST:PORT` in `ADB_SERVER_SOCKET` is understood (else
+`ANDROID_ADB_SERVER_PORT`, else 5037): with another form (`localabstract:`,
+`vsock:`) the running server is not seen, so it counts as not running
+and is stopped after the command.
+
 | Action | Effect |
 |---|---|
+| `devices [--json]` | every attached device and its state (`device`, `unauthorized`, `offline`, `no permissions`), from `adb devices -l`; `--json` for the wizard |
 | `install [--apk APK]` | `adb install -r` the APK `build android` made |
-| `push-files [--source DIR] [--force]` | push `game_files/` to `files/game_files/`; skipped when every file and size matches |
+| `push-files [--source DIR] [--force]` | push `game_files/` to `files/game_files/`; skipped when every file matches by size and content, only the changed files when 64 or fewer differ. Content is judged against `files/xbr-push.json`, the sha256 of every file the last push left; without one the whole folder goes |
 | `run [--env K=V]... [--script S] [--seconds N] [--no-restart]` | `am start -S` the app with the keys in the `xbr.env` extra, then follow the new game log for N seconds |
 | `stop` | `am force-stop` the app |
 | `logs OUT [--all]` | pull the newest game log and the kernel log (or every log) |
@@ -1001,7 +1073,7 @@ Configure once, then compile incrementally: `build.windows_dir` (default
 `build-android/`). Default target: macos on a macOS host, windows
 elsewhere.
 
-`android` (a macOS host, after `setup --android`) configures with the
+`android` (after `setup --android`, on any host setup supports) configures with the
 NDK's CMake toolchain for arm64-v8a at API 30, with no C++ STL, and names
 what setup left: the SDK, SDL3, the JDK, the debug keystore and the
 dsp56300 archive (without one, `XBOXRECOMP_APU_DSP=OFF`: the stub mix).

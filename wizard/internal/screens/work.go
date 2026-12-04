@@ -8,12 +8,14 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 
 	"wizard/internal/fetch"
 	"wizard/internal/gamecfg"
 	"wizard/internal/hostinfo"
+	"wizard/internal/model"
 	"wizard/internal/repo"
 	"wizard/internal/runner"
 )
@@ -199,6 +201,10 @@ func Prepare(ctx context.Context, cfg *gamecfg.Config, pins *fetch.Pins, root, d
 	log("git: " + e.Git)
 	tick()
 	env := runner.Environ(os.Environ(), tools, e.Dirs...)
+	if slices.Contains(cfg.Targets, model.Android) {
+		home, _ := os.UserHomeDir()
+		env = runner.AndroidEnv(env, tools, home)
+	}
 	out := &lineWriter{line: func(s string) { log("  " + s) }}
 
 	if devGame != "" {

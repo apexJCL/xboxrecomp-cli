@@ -252,11 +252,31 @@ type Wizard struct {
 	closing      bool
 	// openLink opens a hint link; async runs the font check off the UI
 	// thread. The tests replace both.
-	openLink    func(string)
-	async       func(func())
-	summaryBox  *fyne.Container
-	summaryTech *widget.Label
-	summaryAcc  *widget.Accordion
+	openLink func(string)
+	async    func(func())
+	// androidCLI runs one CLI command for Done's Android card under ctx, its lines
+	// to line (android-build-anywhere D8); the tests replace it.
+	androidCLI func(ctx context.Context, args []string, line func(string)) error
+	// androidRan: this session ran an android command, so the close runs
+	// stop-server (which stops only a server the CLI recorded as its own);
+	// adbCleared: the once-a-session stop-server after getting ready ran.
+	androidRan atomic.Bool
+	adbCleared atomic.Bool
+	// The card's commands run under androidCtx, which a close cancels;
+	// androidJobs counts the card's running Look or Install, which a close
+	// waits for before it stops the server (a stop mid-push would leave
+	// the push's next adb call starting a server nobody stops).
+	// androidProc is the running command, for the kill when a cancel is
+	// ignored; procMu guards it.
+	androidCtx   context.Context
+	androidStop  context.CancelFunc
+	androidJobs  sync.WaitGroup
+	androidBusy  atomic.Int32
+	androidProc  *runner.Proc
+	androidGrace time.Duration
+	summaryBox   *fyne.Container
+	summaryTech  *widget.Label
+	summaryAcc   *widget.Accordion
 	// summaryPlan holds the lines from the plan: what the build makes,
 	// and for an update what it keeps and changes.
 	summaryPlan *fyne.Container
@@ -375,6 +395,9 @@ func New(a fyne.App, opt Options) *Wizard {
 	w.pickSave = w.pickFile
 	w.scrub = hostScrubber()
 	w.async = func(f func()) { go f() }
+	w.androidCLI = w.runCLI
+	w.androidCtx, w.androidStop = context.WithCancel(context.Background())
+	w.androidGrace = 10 * time.Second
 	w.fontCheck = w.askFont
 	w.previewStart, w.previewQuit = startPreview, quitPreview
 	w.previewGrace, w.previewPoll = 3*time.Second, time.Second
@@ -804,6 +827,20 @@ func (w *Wizard) onClose() {
 		return
 	}
 	if !w.building {
+		if w.androidBusy.Load() > 0 {
+			dialog.ShowConfirm(androidQuitTitle, androidQuitText, func(ok bool) {
+				if ok {
+					w.closeAfterAndroid()
+				}
+			}, w.win)
+			return
+		}
+		// After any android command, or the startup stop-server: wait
+		// for it, then stop-server, off the UI thread.
+		if w.androidRan.Load() || w.adbCleared.Load() {
+			w.closeAfterAndroid()
+			return
+		}
 		w.win.Close()
 		return
 	}
@@ -818,6 +855,7 @@ func (w *Wizard) onClose() {
 					if p != nil {
 						p.Wait()
 					}
+					w.endAndroid()
 					fyne.Do(w.win.Close)
 				}()
 			}
@@ -1151,6 +1189,9 @@ func (w *Wizard) runChecks() {
 			w.showChecks(err)
 			w.showChip()
 			w.dumpToolsReady()
+			if err == nil {
+				w.clearADB()
+			}
 			switch w.cur {
 			case pTarget:
 				w.fillTargets()
@@ -1697,7 +1738,9 @@ func (w *Wizard) summaryPage() *page {
 		next: summaryNext, enter: w.fillSummary,
 		// The output folder is checked here too: Review's Change picks it,
 		// and the game's folder it must stay out of is chosen after Welcome.
-		ready: func() bool { return !w.cannotUpdate() && w.outClash() == "" }}
+		ready: func() bool {
+			return !w.cannotUpdate() && w.outClash() == "" && (w.st.Update() || !w.st.BuildsAndroid() || w.st.AndroidLicense)
+		}}
 }
 
 func (w *Wizard) seedArg() string {
@@ -1772,6 +1815,9 @@ func (w *Wizard) fillSummary() {
 		items = append(items, note)
 	}
 	items = append(items, container.NewVBox(data...), w.summaryPlan)
+	if !w.st.Update() && w.st.BuildsAndroid() {
+		items = append(items, w.androidLicense())
+	}
 	rebuild := widget.NewCheck(summaryRebuild, nil)
 	rebuild.SetChecked(w.st.Clean)
 	rebuild.OnChanged = func(on bool) {
@@ -2381,6 +2427,11 @@ func (w *Wizard) fillDone() {
 		rows := []fyne.CanvasObject{top, mono(bundle), para(applyText(target, bundle))}
 		row := []fyne.CanvasObject{widget.NewButtonWithIcon(openBundleFolder, theme.FolderOpenIcon(),
 			func() { w.openPath(filepath.Dir(bundle)) })}
+		if target == model.Android {
+			rows = append(rows, container.NewHBox(row...))
+			items = append(items, card(rows...), w.androidCard(bundle))
+			continue
+		}
 		if target == hostinfo.NativeTarget() {
 			install := highButton(installNowText, theme.DownloadIcon(), func() { w.installNow(target, bundle) })
 			row = append(row, install)
@@ -2627,4 +2678,18 @@ func (w *Wizard) jobsSelect() fyne.CanvasObject {
 		w.saveSettings()
 	}
 	return container.NewVBox(widget.NewLabel(summaryJobs), sel)
+}
+
+// androidLicense is Review's tick for Google's Android SDK licence
+// (android-build-anywhere D8): Build waits for it when the run makes the
+// Android app, and only then does package android get the flag. The tick
+// is never saved: each new build asks.
+func (w *Wizard) androidLicense() fyne.CanvasObject {
+	check := widget.NewCheck(androidLicenseText, func(on bool) {
+		w.st.AndroidLicense = on
+		w.refreshNav()
+	})
+	check.SetChecked(w.st.AndroidLicense)
+	link := w.hintLink(&gamecfg.Link{Text: androidLicenseLink, URL: androidLicenseURL})
+	return card(hintText(androidLicenseHint), link, check)
 }

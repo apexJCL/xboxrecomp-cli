@@ -735,6 +735,7 @@ def bundle_patterns(target, app):
         "windows": [a + "-*-windows"],
         "macos": [a + "-*.dmg"],
         "linux": [a + "-*-linux.tar"],
+        "android": [a + "-*-android.apk"],
     }[target]
 
 
@@ -747,6 +748,7 @@ def patch_patterns(target, app):
         "windows": [a + "-*-windows-patch-from-*"],
         "macos": [a + "-*-patch-from-*.dmg"],
         "linux": [a + "-*-linux-patch-from-*.tar"],
+        "android": [],
     }[target]
 
 

@@ -1,23 +1,60 @@
 {
-  "_comment": "The Android toolchain setup --android installs (the Android port spec, D2). Moved by hand and reviewed, as wizard/pins.json is. The SDK pieces come from Google's repository index (source); Google publishes no sha256 for the command-line tools, so cmdline_tools.sha256 is the first download's, cross-checked with the index's sha1. sdkmanager checks each package's own sha1 against the index when it installs it. dsp56300_src is GitHub's tarball of the v1.0.0 tag.",
+  "_comment": "The Android toolchain setup --android installs (the Android port spec, D2; android-build-anywhere D1). Moved by hand and reviewed, as wizard/pins.json is. Per-host entries are keyed macos-arm64, windows-x86_64 and linux-x86_64. The SDK pieces come from Google's repository index (source); Google publishes no sha256 for the command-line tools, so each cmdline_tools sha256 is the first download's, cross-checked with the index's sha1. sdkmanager checks each package's own sha1 against the index when it installs it. The JDK is Temurin's, with Adoptium's sha256; rustup-init's sha256 is rustup's published one. dsp56300_src is GitHub's tarball of the v1.0.0 tag. cmdline_tools stays at 22.0, the last release whose sdkmanager is Google's Java tool: from 23.0 sdkmanager is a shim that downloads the unpinned Android CLI into ~/.android with usage metrics on (android-build-anywhere, risks).",
   "source": "https://dl.google.com/android/repository/repository2-3.xml",
   "license": "android-sdk-license",
   "cmdline_tools": {
-    "version": "24.0",
-    "build": "17093898",
-    "url": "https://dl.google.com/android/repository/commandlinetools-mac_arm64-17093898_latest.zip",
-    "sha256": "ad8b5eb52d4c3138caa7cc23533d6ac2fb2768276c4c2ccf903965e89a39bb9a",
-    "sha1": "5b48dd166df0f8c1fd468a2420f1b763df069a9c",
-    "size": 148818148
+    "version": "22.0",
+    "build": "15859902",
+    "hosts": {
+      "macos-arm64": {
+        "url": "https://dl.google.com/android/repository/commandlinetools-mac_arm64-15859902_latest.zip",
+        "sha256": "835b62a26162b229b441d1f6d4680383815a270809eb33522c0d480fa5002c4e",
+        "sha1": "c4e0dbc53f1a4ce04fc2b11d4e2c4675001a95af",
+        "size": 156083281
+      },
+      "windows-x86_64": {
+        "url": "https://dl.google.com/android/repository/commandlinetools-win-15859902_latest.zip",
+        "sha256": "90ae805d20434428bffcb699c290860f19bb5f66a67e6b330067e3de801fb04a",
+        "sha1": "b9862337a13e2809a5159dc3a08d058091bd59f6",
+        "size": 155655386
+      },
+      "linux-x86_64": {
+        "url": "https://dl.google.com/android/repository/commandlinetools-linux-15859902_latest.zip",
+        "sha256": "4e4c464f145a7512b57d088ac6c278c03c9eea610886b35a5e0804e74eedf583",
+        "sha1": "040d3996a65543d22ec4bf73e4c37aa37a8d4af4",
+        "size": 181833628
+      }
+    }
   },
-  "ndk": {"package": "ndk;30.0.16248370", "revision": "30.0.16248370"},
-  "platform": {"package": "platforms;android-35", "revision": "2", "api": 35},
-  "build_tools": {"package": "build-tools;35.0.1", "revision": "35.0.1"},
-  "platform_tools": {"package": "platform-tools", "revision": "37.0.3"},
+  "ndk_host_tag": {
+    "macos-arm64": "darwin-x86_64",
+    "windows-x86_64": "windows-x86_64",
+    "linux-x86_64": "linux-x86_64"
+  },
+  "ndk": {
+    "package": "ndk;30.0.16248370",
+    "revision": "30.0.16248370"
+  },
+  "platform": {
+    "package": "platforms;android-35",
+    "revision": "2",
+    "api": 35
+  },
+  "build_tools": {
+    "package": "build-tools;35.0.1",
+    "revision": "35.0.1"
+  },
+  "platform_tools": {
+    "package": "platform-tools",
+    "revision": "37.0.3"
+  },
   "abi": "arm64-v8a",
   "min_sdk": 30,
   "target_sdk": 33,
-  "rust": {"toolchain": "1.99.1", "target": "aarch64-linux-android"},
+  "rust": {
+    "toolchain": "1.99.1",
+    "target": "aarch64-linux-android"
+  },
   "dsp56300_src": {
     "version": "1.0.0",
     "url": "https://github.com/xemu-project/dsp56300/archive/refs/tags/v1.0.0.tar.gz",
@@ -25,5 +62,55 @@
     "size": 642276,
     "crate": "dsp56300-emu-ffi"
   },
-  "java": {"min": 17, "max_tested": 27, "fallback": "/opt/homebrew/opt/openjdk@25"}
+  "java": {
+    "min": 17,
+    "max_tested": 27,
+    "fallback": "/opt/homebrew/opt/openjdk@25"
+  },
+  "jdk": {
+    "version": "21.0.13.1+2",
+    "hosts": {
+      "macos-arm64": {
+        "url": "https://github.com/adoptium/temurin21-binaries/releases/download/jdk-21.0.13.1%2B2/OpenJDK21U-jdk_aarch64_mac_hotspot_21.0.13.1_2.tar.gz",
+        "sha256": "48067f2b7c958ed104a9d8a5749be7d25220b0a356b4d2d1bcfaab3e16ad0b14",
+        "size": 199772678,
+        "home": "Contents/Home"
+      },
+      "windows-x86_64": {
+        "url": "https://github.com/adoptium/temurin21-binaries/releases/download/jdk-21.0.13.1%2B2/OpenJDK21U-jdk_x64_windows_hotspot_21.0.13.1_2.zip",
+        "sha256": "bbebea1469996b276683c9299c227b294f85c847039c82633218186a4ad4fbf2",
+        "size": 205447663,
+        "home": ""
+      },
+      "linux-x86_64": {
+        "url": "https://github.com/adoptium/temurin21-binaries/releases/download/jdk-21.0.13.1%2B2/OpenJDK21U-jdk_x64_linux_hotspot_21.0.13.1_2.tar.gz",
+        "sha256": "bb8a93f9ae6e7a693b2b721e85dbeff26ae1a77447985a8d7afcdd9c7cf6222e",
+        "size": 207869899,
+        "home": ""
+      }
+    }
+  },
+  "rustup": {
+    "version": "1.29.3",
+    "hosts": {
+      "macos-arm64": {
+        "url": "https://static.rust-lang.org/rustup/archive/1.29.3/aarch64-apple-darwin/rustup-init",
+        "sha256": "63752a1919a3a4793173ec70f8f212621a7ce38ba6a246095984482f4de20f9f",
+        "size": 11408656,
+        "triple": "aarch64-apple-darwin"
+      },
+      "windows-x86_64": {
+        "url": "https://static.rust-lang.org/rustup/archive/1.29.3/x86_64-pc-windows-gnu/rustup-init.exe",
+        "sha256": "f6289656ce42e1099f3cbc6f10ef6321dfde54773faf599dd36fd3b1f07d9103",
+        "size": 14862151,
+        "triple": "x86_64-pc-windows-gnu"
+      },
+      "linux-x86_64": {
+        "url": "https://static.rust-lang.org/rustup/archive/1.29.3/x86_64-unknown-linux-gnu/rustup-init",
+        "sha256": "b1c8cb14e30889e7e2999e6b69e62d9e9b9ffc0f4df8180564d306d9680e6c55",
+        "size": 21347088,
+        "triple": "x86_64-unknown-linux-gnu"
+      }
+    }
+  }
 }

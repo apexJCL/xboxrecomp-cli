@@ -57,7 +57,8 @@ def java_tool_defs(java_home):
     a stub's `java -version` under CMake hung setup for 20 minutes."""
     b = os.path.join(java_home, "bin")
     return [
-        "-D%s=%s" % (var, os.path.join(b, tool + host.exe_suffix())) for var, tool in JAVA_TOOLS
+        "-D%s=%s" % (var, sdk.to_cmake_path(os.path.join(b, tool + host.exe_suffix())))
+        for var, tool in JAVA_TOOLS
     ]
 
 
@@ -66,7 +67,9 @@ def configure_cmd(cmake, src, build, prefix, sdk_root, pins, java_home):
     only, and the jar (it needs android.jar, found through
     SDL_ANDROID_HOME, and javac from java_home). C++ stays the NDK's
     default static STL, inside libSDL3.so (SDL's HIDAPI is C++); the
-    toolkit itself has none."""
+    toolkit itself has none. Paths go to CMake with forward slashes
+    (sdk.to_cmake_path), as on every host."""
+    c = sdk.to_cmake_path
     return [
         cmake,
         "-S",
@@ -76,19 +79,19 @@ def configure_cmd(cmake, src, build, prefix, sdk_root, pins, java_home):
         "-G",
         "Ninja",
         "-DCMAKE_BUILD_TYPE=Release",
-        "-DCMAKE_TOOLCHAIN_FILE=%s" % sdk.ndk_toolchain(sdk_root, pins),
+        "-DCMAKE_TOOLCHAIN_FILE=%s" % c(sdk.ndk_toolchain(sdk_root, pins)),
         "-DANDROID_ABI=%s" % pins["abi"],
         "-DANDROID_PLATFORM=android-%d" % pins["min_sdk"],
-        "-DCMAKE_INSTALL_PREFIX=%s" % prefix,
+        "-DCMAKE_INSTALL_PREFIX=%s" % c(prefix),
         "-DSDL_SHARED=ON",
         "-DSDL_STATIC=OFF",
         "-DSDL_ANDROID_JAR=ON",
-        "-DSDL_ANDROID_HOME=%s" % sdk_root,
+        "-DSDL_ANDROID_HOME=%s" % c(sdk_root),
         "-DSDL_TEST_LIBRARY=OFF",
         "-DSDL_TESTS=OFF",
         "-DSDL_EXAMPLES=OFF",
         "-DSDL_INSTALL_DOCS=OFF",
-        "-DJava_ROOT=%s" % java_home,
+        "-DJava_ROOT=%s" % c(java_home),
     ] + java_tool_defs(java_home)
 
 
@@ -143,7 +146,7 @@ def setup_sdl3(pins, game_pins, sdk_root, java_home, force=False, env=None):
     # that cached the /usr/bin stubs) is ever reused.
     build = os.path.join(work, "build")
     cmd = configure_cmd(cmake, src, build, part, sdk_root, pins, java_home)
-    cmd.insert(1, "-DCMAKE_MAKE_PROGRAM=%s" % ninja)
+    cmd.insert(1, "-DCMAKE_MAKE_PROGRAM=%s" % sdk.to_cmake_path(ninja))
     host.run(cmd, env=e)
     host.run([cmake, "--build", build], env=e)
     host.run([cmake, "--install", build], env=e)

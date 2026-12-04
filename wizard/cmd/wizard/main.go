@@ -33,6 +33,10 @@ var version = "dev"
 type flags struct {
 	game, config, root           string
 	noDialog, dry, noUpdate, ver bool
+	// The headless developer run (android-build-anywhere D10): the
+	// window's steps with no window, for a host reached over ssh or CI.
+	headless, accept, install bool
+	target, dump, out         string
 	// source and patchFrom are the developers' hidden flags (D14): out of
 	// the usage text, the UI and the settings.
 	source, patchFrom string
@@ -40,7 +44,8 @@ type flags struct {
 
 // hidden are the flags the usage text leaves out. docs/wizard.md's
 // developer section lists them.
-var hidden = map[string]bool{"source": true, "patch-from": true}
+var hidden = map[string]bool{"source": true, "patch-from": true, "headless": true, "target": true,
+	"dump": true, "out": true, "accept-android-sdk-license": true, "install": true}
 
 func parse(args []string, out io.Writer) (flags, error) {
 	var f flags
@@ -55,6 +60,12 @@ func parse(args []string, out io.Writer) (flags, error) {
 	fs.BoolVar(&f.ver, "version", false, "print the version and exit")
 	fs.StringVar(&f.source, "source", "", "developers: build from this checkout or git bundle at a commit (PATH[#REF])")
 	fs.StringVar(&f.patchFrom, "patch-from", "", "developers: the base for a patch, passed to package")
+	fs.BoolVar(&f.headless, "headless", false, "developers: no window; get ready and build --target from --dump, printing the log")
+	fs.StringVar(&f.target, "target", "", "developers, --headless: the platform to build")
+	fs.StringVar(&f.dump, "dump", "", "developers, --headless: the disc image or dump folder")
+	fs.StringVar(&f.out, "out", "", "developers, --headless: the output folder (default: the saved one)")
+	fs.BoolVar(&f.accept, "accept-android-sdk-license", false, "developers, --headless: accept Google's Android SDK licence for an android build")
+	fs.BoolVar(&f.install, "install", false, "developers, --headless: after an android build, install it on the phone and copy the game files")
 	fs.Usage = func() {
 		fmt.Fprintln(fs.Output(), "Usage of wizard:")
 		fs.VisitAll(func(fl *flag.Flag) {
@@ -71,6 +82,12 @@ func parse(args []string, out io.Writer) (flags, error) {
 	err := fs.Parse(args)
 	if err == nil && f.source != "" && f.game != "" {
 		err = errors.New("--source and --game: pick one")
+	}
+	if err == nil && f.headless && (f.target == "" || f.dump == "") {
+		err = errors.New("--headless needs --target and --dump")
+	}
+	if err == nil && f.install && f.target != model.Android {
+		err = errors.New("--install goes with --target android")
 	}
 	if err == nil && fs.NArg() > 0 {
 		err = fmt.Errorf("unexpected argument %q", fs.Arg(0))
@@ -276,6 +293,9 @@ func run(args []string, stdout, stderr io.Writer) int {
 	if f.dry {
 		dry(stdout, cfg, pins, f, l)
 		return 0
+	}
+	if f.headless {
+		return headless(stdout, cfg, pins, f, l)
 	}
 	a := app.New()
 	// The window's and the taskbar's icon where the desktop asks the app

@@ -24,8 +24,9 @@ const Schema = 1
 //go:embed config.json
 var embedded []byte
 
-// Targets are the package targets the CLI knows, in its order.
-var Targets = []string{"windows", "steamos", "macos"}
+// Targets are the package targets the CLI knows, in its order. android
+// is an APK installed on a phone over USB (android-build-anywhere D8).
+var Targets = []string{"windows", "steamos", "macos", "android"}
 
 // Hosts are the fetch entries' host names (the wizard's own OS names).
 var Hosts = []string{"windows", "macos", "linux"}

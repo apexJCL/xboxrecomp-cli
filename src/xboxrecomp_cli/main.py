@@ -209,8 +209,14 @@ def _cfg_setup(p):
     p.add_argument(
         "--android",
         action="store_true",
-        help="also the Android SDK and NDK (~/Library/Android/sdk), SDL3, the dsp56300 JIT, "
-        "the launcher icon and the debug keystore for build android",
+        help="also the Android SDK and NDK (ANDROID_SDK_ROOT, else the host's standard place), "
+        "a JDK and rustup when the host has none, SDL3, the dsp56300 JIT, the launcher icon "
+        "and the debug keystore for build android",
+    )
+    p.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="with --android: say what it would fetch or build for Android, and change nothing",
     )
     p.add_argument(
         "--accept-android-sdk-license",
@@ -221,6 +227,13 @@ def _cfg_setup(p):
 
 
 def cmd_setup(a):
+    if a.dry_run:
+        if not a.android:
+            raise CliError("--dry-run goes with --android")
+        from .android import setup as android_setup
+
+        android_setup.setup_android(dry=True)
+        return 0
     setup.run_setup(a.dev, a.force, a.no_toolkit, ios=a.ios)
     if a.android:
         from .android import setup as android_setup
@@ -313,7 +326,13 @@ def _cfg_package(p):
 
     b = host.g().m["build"]
     nonstock = pkg_lib.nonstock_help(b["nonstock_vars"], b["stock_cmake"])
-    p.add_argument("target", choices=("windows", "steamos", "macos", "linux"))
+    p.add_argument("target", choices=("windows", "steamos", "macos", "linux", "android"))
+    p.add_argument(
+        "--accept-android-sdk-license",
+        action="store_true",
+        help="android: accept Google's Android SDK licence for the pinned packages "
+        "(setup --android's flag)",
+    )
     p.add_argument(
         "--dump",
         metavar="PATH",

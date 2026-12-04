@@ -31,7 +31,88 @@ def setup_icon(force=False):
     return "%s%s (%s/res)" % (desc, "" if rebuilt else ", cached", ICON_DIR)
 
 
-def setup_android(accept=False, force=False):
+def needs(env=None):
+    """What setup --android would fetch or make now: [] when every piece is
+    in place (package android's plan and the dry run ask)."""
+    pins = sdk.load_pins()
+    root = sdk.sdk_root(env)
+    out = []
+    try:
+        sdk.java_home(pins, env, root=root)
+    except CliError:
+        out.append("no JDK")
+    if not os.path.isfile(sdk.sdkmanager_path(root, pins)):
+        out.append("no Android command-line tools")
+    if sdk.missing_packages(root, pins):
+        out.append("no SDK packages")
+    pin = fetch.load_pins().get("sdl3")
+    if not pin or not sdl3.installed(pin, pins):
+        out.append("no SDL3 for Android")
+    if dsp.archive(pins)[0] is None:
+        out.append("no dsp56300 for Android")
+    if not os.path.isfile(keystore.path(env)):
+        out.append("no debug keystore")
+    return out
+
+
+def dry_run(env=None):
+    """setup --android --dry-run: each piece and what setup would do with
+    it, changing nothing (no folder made, nothing fetched)."""
+    pins = sdk.load_pins()
+    key = sdk.host_key()
+    root = sdk.sdk_root(env)
+    host.say("android host: %s" % key)
+    host.say("android sdk root: %s%s" % (root, "" if os.path.isdir(root) else " (made by setup)"))
+    try:
+        home, major = sdk.java_home(pins, env, root=root)
+        host.say("android jdk: %d at %s (kept)" % (major, home))
+    except CliError:
+        j = sdk.host_pin(pins, "jdk", key)
+        host.say(
+            "android jdk: none in range; would fetch Temurin %s (%s, %.0f MB) into %s"
+            % (pins["jdk"]["version"], j["url"], j["size"] / 1e6, sdk.pinned_jdk_dir(root, pins))
+        )
+    ct = sdk.host_pin(pins, "cmdline_tools", key)
+    if os.path.isfile(sdk.sdkmanager_path(root, pins)):
+        host.say("android cmdline-tools %s: in place" % pins["cmdline_tools"]["version"])
+    else:
+        host.say(
+            "android cmdline-tools %s: would fetch %s (%.0f MB)"
+            % (pins["cmdline_tools"]["version"], ct["url"], ct["size"] / 1e6)
+        )
+    missing = sdk.missing_packages(root, pins)
+    host.say(
+        "android sdkmanager: %s"
+        % ("would install " + ", ".join(missing) if missing else "every pinned package in place")
+    )
+    lic = pins["license"]
+    if missing and not sdk.license_accepted(root, lic):
+        host.say("android licence: %s not accepted yet (--accept-android-sdk-license)" % lic)
+    pin = fetch.load_pins().get("sdl3")
+    host.say(
+        "android SDL3: %s"
+        % (
+            "built"
+            if pin and sdl3.installed(pin, pins)
+            else "would build %s" % (pin or {}).get("version")
+        )
+    )
+    if dsp.archive(pins)[0]:
+        host.say("android dsp56300: built")
+    else:
+        r = dsp.find_rustup(env)
+        host.say(
+            "android dsp56300: would build with %s"
+            % (r or "rustup %s (would fetch rustup-init)" % pins["rustup"]["version"])
+        )
+    ks = keystore.path(env)
+    host.say("android keystore: %s (%s)" % (ks, "kept" if os.path.isfile(ks) else "would make"))
+
+
+def setup_android(accept=False, force=False, dry=False):
+    if dry:
+        dry_run()
+        return
     pins = sdk.load_pins()
     summary = []
     host.step("setup: Android SDK and NDK")
@@ -71,7 +152,7 @@ def build_inputs(env=None):
     ks = keystore.path(env)
     if not os.path.isfile(ks):
         raise CliError("no debug keystore at %s: run '%s setup --android'" % (ks, host.prog()))
-    home, _ = sdk.java_home(pins, env)
+    home, _ = sdk.java_home(pins, env, root=root)
     arc, sha = dsp.archive(pins)
     return {
         "pins": pins,

@@ -59,11 +59,11 @@ def check_build_target(target, os_name=None):
             "the linux target builds on a macOS or Linux host (its sysroot and "
             "vkd3d-shader come from docker); this host can build: windows"
         )
-    if target == "android" and os_name != "macos":
-        raise CliError(
-            "the android target builds on a macOS host for now (the SDK and NDK "
-            "pins are the Mac's; '%s setup --android')" % host.prog()
-        )
+    if target == "android":
+        # Every desktop host with pinned tools (android-build-anywhere D1).
+        from .android import sdk as android_sdk
+
+        android_sdk.host_key(os_name)
 
 
 def build_dir(target):

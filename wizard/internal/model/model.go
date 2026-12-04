@@ -16,7 +16,16 @@ var TargetLabels = map[string]string{
 	"windows": "Windows (a setup program)",
 	"macos":   "macOS (an app in a .dmg)",
 	"steamos": "Steam Deck or Linux PC (a .tar with install.sh)",
+	"android": "Android phone or tablet (an app installed over USB)",
 }
+
+// Android is the phone target: its own package line (no packs, no seed,
+// the SDK licence) and no Update path (android-build-anywhere D6, D8).
+const Android = "android"
+
+// AndroidLicenseFlag is package android's acceptance of Google's Android
+// SDK licence, passed only when the player ticked it on Review.
+const AndroidLicenseFlag = "--accept-android-sdk-license"
 
 // Prerequisites are the CLI commands a package flag needs run first, in
 // order. --hud-pack packs what `enhance hud` made from the imported dump.
@@ -75,9 +84,15 @@ type State struct {
 	Clean bool
 	// Jobs is --jobs N for package and its enhance hud step; 0 leaves
 	// the count to the CLI, which sizes it to the free memory.
-	Jobs   int
-	values map[string]string
+	Jobs int
+	// AndroidLicense: the player accepted the Android SDK licence on
+	// Review for this build (never saved).
+	AndroidLicense bool
+	values         map[string]string
 }
+
+// BuildsAndroid says this run makes the Android app.
+func (s *State) BuildsAndroid() bool { return slices.Contains(s.Builds(), Android) }
 
 // Update says the chosen path is Update.
 func (s *State) Update() bool { return s.Path == PathUpdate }
@@ -335,6 +350,13 @@ func (s *State) common(seedPath string) []string {
 	if s.usesDisc() {
 		args = append(args, "--dump", s.Dump)
 	}
+	if s.Target == Android {
+		// The APK carries no pack and no seed yet; the CLI refuses them.
+		if s.AndroidLicense {
+			args = append(args, AndroidLicenseFlag)
+		}
+		return args
+	}
 	args = append(args, s.Flags()...)
 	if seedPath != "" && !s.Update() {
 		args = append(args, "--seed-config", seedPath)
@@ -376,7 +398,12 @@ func (s *State) Steps(seedPath, out string) [][]string {
 func (s *State) StepTargets(seedPath, out string) ([][]string, []string) {
 	var steps [][]string
 	seen := map[string]bool{}
-	for _, f := range s.Flags() {
+	flags := s.Flags()
+	if !slices.ContainsFunc(s.Builds(), func(t string) bool { return t != Android }) {
+		// Android alone: no package line takes a flag's prerequisite.
+		flags = nil
+	}
+	for _, f := range flags {
 		for _, p := range Prerequisites[f] {
 			k := strings.Join(p, " ")
 			if seen[k] || slices.Contains(p, "DUMP") && !s.usesDisc() {

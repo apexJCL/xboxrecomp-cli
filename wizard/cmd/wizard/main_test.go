@@ -138,3 +138,17 @@ func TestDryBundleAndPatchFrom(t *testing.T) {
 		}
 	}
 }
+
+func TestHeadlessFlags(t *testing.T) {
+	var b strings.Builder
+	f, err := parse([]string{"--headless", "--target", "android", "--dump", "D", "--accept-android-sdk-license", "--install"}, &b)
+	if err != nil || !f.headless || !f.accept || !f.install || f.target != "android" || f.dump != "D" {
+		t.Fatalf("%+v %v", f, err)
+	}
+	if _, err := parse([]string{"--headless", "--target", "windows"}, &b); err == nil {
+		t.Fatal("--headless without --dump")
+	}
+	if _, err := parse([]string{"--headless", "--target", "windows", "--dump", "D", "--install"}, &b); err == nil {
+		t.Fatal("--install is android's")
+	}
+}

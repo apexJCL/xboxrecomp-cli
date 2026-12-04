@@ -1,5 +1,6 @@
-"""<game> android install|push-files|run|stop|logs|screenshot (the Android
-port spec, D10): the phone over the pinned adb (platform-tools from
+"""<game> android devices|install|push-files|run|stop|logs|screenshot (the
+Android port spec, D10; devices --json for the wizard, android-build-anywhere
+D7): the phone over the pinned adb (platform-tools from
 setup --android, else adb on PATH). The serial comes from --serial or
 ANDROID_SERIAL; with two devices attached and none named it refuses.
 
@@ -7,10 +8,16 @@ Nothing here uninstalls: an uninstall deletes Android/data/<package>/,
 the game files and saves with it. install is always `install -r`, which
 the one debug keystore makes possible from any tree."""
 
+import json
 import os
+import posixpath
+import re
 import shlex
 import shutil
+import socket
 import subprocess
+import sys
+import tempfile
 import time
 
 from .. import host
@@ -19,15 +26,83 @@ from . import sdk
 
 ACTIVITY = "org.xboxrecomp.host.XbrActivity"
 
+# push-files sends the changed files one by one up to this many, else the
+# whole folder in one adb push.
+FEW = 64
 
-def adb_exe(env=None):
-    p = sdk.adb_path(sdk.sdk_root(env))
-    if os.path.isfile(p):
-        return p
-    found = shutil.which("adb")
-    if not found:
+
+def server_address(env=None):
+    """(host, port) of the adb server a client would use:
+    ADB_SERVER_SOCKET=tcp:HOST:PORT, else ANDROID_ADB_SERVER_PORT on
+    localhost, else 5037."""
+    env = os.environ if env is None else env
+    sock = env.get("ADB_SERVER_SOCKET", "")
+    if sock.startswith("tcp:"):
+        h, _, p = sock[4:].rpartition(":")
+        if p.isdigit():
+            return (h or "127.0.0.1", int(p))
+    port = env.get("ANDROID_ADB_SERVER_PORT", "")
+    return ("127.0.0.1", int(port) if port.isdigit() else 5037)
+
+
+def server_version(addr, connect=socket.create_connection):
+    """The running server's protocol version (host:version), or None when
+    none answers. Asking it changes nothing on the server."""
+    try:
+        with connect(addr, timeout=3) as s:
+            s.sendall(b"000chost:version")
+            head = b""
+            while len(head) < 12:
+                b = s.recv(12 - len(head))
+                if not b:
+                    break
+                head += b
+    except OSError:
+        return None
+    if head[:4] != b"OKAY":
+        return None
+    try:
+        return int(head[8:12], 16)
+    except ValueError:
+        return None
+
+
+CLIENT_VERSION = re.compile(r"Debug Bridge version \d+\.\d+\.(\d+)")
+
+
+def client_version(exe, run=subprocess.run):
+    """The server protocol an adb client speaks (`adb version`: 1.0.41 is
+    41), or None. `adb version` never contacts the server."""
+    try:
+        r = run([exe, "version"], capture_output=True, text=True, errors="replace", timeout=30)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    m = CLIENT_VERSION.search(r.stdout or "")
+    return int(m.group(1)) if m else None
+
+
+def adb_exe(env=None, run=subprocess.run, which=shutil.which, running=None):
+    """The adb to run: setup's platform-tools, else adb on PATH. An adb
+    server already running (Android Studio's, a phone tool's) is never
+    replaced: a client of another version kills and restarts the server
+    when it connects, so with one up, the adb that speaks its version is
+    taken (ours, else PATH's), and with none such this refuses."""
+    ours = sdk.adb_path(sdk.sdk_root(env))
+    cands = [p for p in (ours if os.path.isfile(ours) else None, which("adb")) if p]
+    if not cands:
         raise CliError("no adb: run '%s setup --android'" % host.prog())
-    return found
+    if running is None:
+        running = server_version(server_address(env))
+    if running is None:
+        return cands[0]
+    for c in cands:
+        if client_version(c, run) == running:
+            return c
+    raise CliError(
+        "an adb server (version %d) is already running, and no adb here speaks its "
+        "version (%s): connecting would restart it. Close the program that runs it "
+        "(Android Studio, a phone manager), or put its adb on PATH" % (running, ", ".join(cands))
+    )
 
 
 def devices(text):
@@ -38,6 +113,72 @@ def devices(text):
         if len(parts) >= 2 and parts[1] == "device":
             out.append(parts[0])
     return out
+
+
+def device_rows(text):
+    """Every attached device from `adb devices -l`, whatever its state:
+    [{"serial", "state", "model"}]. A state can be two words ("no
+    permissions"); the rest of the line is key:value pairs."""
+    out = []
+    for line in (text or "").splitlines():
+        line = line.strip()
+        if not line or line.startswith(("List of devices", "*")):
+            continue
+        parts = line.split()
+        serial, rest = parts[0], parts[1:]
+        state_words = []
+        while rest and ":" not in rest[0]:
+            state_words.append(rest.pop(0))
+        info = dict(p.split(":", 1) for p in rest if ":" in p)
+        model = info.get("model", "").replace("_", " ")
+        # "no permissions (...; see [http://...])" carries its own words.
+        state = " ".join(state_words)
+        if state.startswith("no permissions"):
+            state = "no permissions"
+        out.append({"serial": serial, "state": state, "model": model})
+    return out
+
+
+# A server that has just started lists a phone as connecting or
+# authorizing, or not at all, for its first moments: with a fresh server
+# the listing is asked again for this long before it counts.
+SETTLE_S = 5.0
+SETTLING = ("connecting", "authorizing")
+
+
+def settled(rows):
+    return bool(rows) and not any(r["state"] in SETTLING for r in rows)
+
+
+def list_devices(adb=None, run=subprocess.run, env=None, settle=0.0, sleep=time.sleep):
+    """{"adb", "devices"}: the devices adb sees (its server is started if it
+    is not running). settle: seconds to keep asking while the list is empty
+    or a device is still connecting (a server this command started)."""
+    exe = adb or adb_exe(env)
+    waited = 0.0
+    while True:
+        r = run([exe, "devices", "-l"], capture_output=True, text=True, errors="replace")
+        if r.returncode != 0:
+            raise CliError(
+                "adb devices failed (exit %d): %s" % (r.returncode, (r.stderr or "").strip())
+            )
+        rows = device_rows(r.stdout)
+        if settled(rows) or waited >= settle:
+            return {"adb": exe, "devices": rows}
+        sleep(0.5)
+        waited += 0.5
+
+
+def cmd_devices(a, run=subprocess.run, settle=0.0):
+    doc = list_devices(run=run, settle=settle)
+    if a.json:
+        print(json.dumps(doc))
+        return
+    host.say("adb: %s" % doc["adb"])
+    if not doc["devices"]:
+        host.say("no device attached")
+    for d in doc["devices"]:
+        host.say("%s  %s%s" % (d["serial"], d["state"], "  " + d["model"] if d["model"] else ""))
 
 
 def pick_serial(listed, given):
@@ -110,12 +251,22 @@ class Device:
     """One attached device; every adb call goes through run (a fake in the
     tests)."""
 
-    def __init__(self, serial=None, env=None, run=subprocess.run, adb=None):
+    def __init__(self, serial=None, env=None, run=subprocess.run, adb=None, settle=0.0):
         self.run_ = run
         self.adb = adb or adb_exe(env)
         env = os.environ if env is None else env
-        r = self.run_([self.adb, "devices"], capture_output=True, text=True)
-        self.serial = pick_serial(devices(r.stdout), serial or env.get("ANDROID_SERIAL"))
+        doc = list_devices(self.adb, run, settle=settle)
+        listed = [r["serial"] for r in doc["devices"] if r["state"] == "device"]
+        waiting = [r["serial"] for r in doc["devices"] if r["state"] == "unauthorized"]
+        try:
+            self.serial = pick_serial(listed, serial or env.get("ANDROID_SERIAL"))
+        except CliError as e:
+            if waiting:
+                raise CliError(
+                    "%s; %s waits for USB debugging to be allowed: unlock the phone, tick "
+                    '"Always allow from this computer" and tap Allow' % (e, ", ".join(waiting))
+                ) from e
+            raise
 
     def cmd(self, *args):
         return [self.adb, "-s", self.serial] + list(args)
@@ -144,28 +295,90 @@ def cmd_install(d, g, a):
     d.call("install", "-r", apk)
 
 
+MANIFEST = "xbr-push.json"
+
+
+def local_manifest(root):
+    """{relative path: [size, sha256]} of every file under root."""
+    out = {}
+    for rel, size in sorted(local_sizes(root).items()):
+        p = os.path.join(root, *rel.split("/"))
+        out[rel] = [size, host.sha256_path(p)]
+    return out
+
+
+def read_manifest(text):
+    """The phone's manifest from its JSON text, or None when it is missing
+    or unreadable (then the whole folder is pushed)."""
+    try:
+        doc = json.loads(text or "")
+    except ValueError:
+        return None
+    files = doc.get("files") if isinstance(doc, dict) else None
+    if not isinstance(files, dict):
+        return None
+    return {k: list(v) for k, v in files.items() if isinstance(v, list) and len(v) == 2}
+
+
+def changed_files(have, there_sizes, manifest):
+    """The local files the phone lacks or holds otherwise: by size from the
+    phone's listing, by content from the manifest the last push left (a
+    file changed at the same size shows only there). None: no manifest,
+    so nothing on the phone is known by content."""
+    if manifest is None:
+        return None
+    return sorted(
+        k
+        for k, (size, sha) in have.items()
+        if there_sizes.get(k) != size or manifest.get(k) != [size, sha]
+    )
+
+
 def cmd_push_files(d, g, a):
     src = a.source or g.path(g.m["data"]["game_files"])
     if not os.path.isfile(os.path.join(src, "default.xbe")):
         raise CliError("no default.xbe in %s: '%s import' your dump first" % (src, host.prog()))
-    remote = files_dir(_package(g)) + "/game_files"
-    have = local_sizes(src)
+    files = files_dir(_package(g))
+    remote = files + "/game_files"
+    have = local_manifest(src)
     r = d.shell(
         "cd %s 2>/dev/null && find . -type f -exec stat -c '%%s %%n' {} +" % shlex.quote(remote)
     )
     there = {k[2:] if k.startswith("./") else k: v for k, v in remote_sizes(r.stdout).items()}
-    if there == have and not a.force:
+    manifest = None if a.force else read_manifest(d.shell("cat %s/%s" % (files, MANIFEST)).stdout)
+    changed = changed_files(have, there, manifest)
+    if changed == []:
         host.say(
-            "game files: the %d files on %s match (%s); nothing pushed"
+            "game files: the %d files on %s match by content (%s); nothing pushed"
             % (len(have), d.serial, remote)
         )
         return
-    host.say(
-        "pushing %d files (%.1f GB) to %s:%s"
-        % (len(have), sum(have.values()) / 1e9, d.serial, remote)
-    )
-    d.shell("mkdir -p %s" % shlex.quote(remote), capture=False, check=True)
-    d.call("push", src.rstrip("/") + "/.", remote + "/")
+    # The manifest says what a finished push left: it goes first, so an
+    # interrupted push leaves none and the next one sends the whole folder.
+    d.shell("rm -f %s/%s" % (files, MANIFEST), capture=False, check=True)
+    if changed is not None and there and len(changed) <= FEW:
+        # The phone has the game already and a few files differ (two
+        # imports write their own .xbr-dump.json and analysis): those
+        # alone, not the whole 1 GB again (the PC run re-sent it all).
+        host.say("pushing %d changed file(s) to %s:%s" % (len(changed), d.serial, remote))
+        for rel in changed:
+            dest = remote + "/" + rel
+            d.shell("mkdir -p %s" % shlex.quote(posixpath.dirname(dest)), capture=False, check=True)
+            d.call("push", os.path.join(os.path.normpath(src), *rel.split("/")), dest)
+    else:
+        total = sum(v[0] for v in have.values())
+        host.say("pushing %d files (%.1f GB) to %s:%s" % (len(have), total / 1e9, d.serial, remote))
+        d.shell("mkdir -p %s" % shlex.quote(remote), capture=False, check=True)
+        # The folder's contents, in the host's own path form (adb on
+        # Windows takes a backslash path ending in \.).
+        d.call("push", os.path.join(os.path.normpath(src), "."), remote + "/")
+    # What is on the phone now, by content, for the next push. It sits
+    # beside game_files/, never in it, so the game never sees it.
+    with tempfile.TemporaryDirectory() as t:
+        p = os.path.join(t, MANIFEST)
+        with open(p, "w", encoding="utf-8") as f:
+            json.dump({"schema": 1, "files": have}, f)
+        d.call("push", p, files + "/" + MANIFEST)
 
 
 def newest_log(d, package):
@@ -240,8 +453,23 @@ ACTIONS = {
 
 def configure(p):
     p.add_argument("--serial", help="the device (default ANDROID_SERIAL, else the only one)")
+    p.add_argument(
+        "--keep-server",
+        action="store_true",
+        help="leave an adb server this command starts running and record it in the build "
+        "folder (the build wizard keeps one for its session, then runs stop-server)",
+    )
     sub = p.add_subparsers(dest="action", metavar="action")
     sub.required = True
+    sub.add_parser(
+        "stop-server",
+        description="adb kill-server, only for a server a --keep-server command started "
+        "(recorded in the build folder); for the build wizard, which runs it on close",
+    )
+    dv = sub.add_parser(
+        "devices", description="the attached devices and their states (adb devices -l)"
+    )
+    dv.add_argument("--json", action="store_true", help="as JSON (the build wizard reads it)")
     i = sub.add_parser("install", description="adb install -r the APK build android made")
     i.add_argument("--apk", help="another APK")
     f = sub.add_parser(
@@ -267,10 +495,160 @@ def configure(p):
     s.add_argument("out", help="the PNG to write")
 
 
-def run_command(a, device=None):
+# A server a --keep-server command started is recorded here (its
+# address), in the build folder, so stop-server stops only a server these
+# commands started, never Android Studio's or another tool's.
+MARKER = ".xbr-adb-server"
+
+
+def marker_path(g):
+    return os.path.join(g.build_dir("android"), MARKER)
+
+
+def addr_text(addr):
+    return "%s:%d" % addr
+
+
+# A record from before a reboot names a server that is gone: one up on
+# that address now is someone else's. Boot times are compared within this
+# many seconds (Windows' is derived from the uptime, so it drifts a little).
+BOOT_SLACK_S = 120
+
+
+def boot_time(run=subprocess.run):
+    """When this computer booted, in epoch seconds, or None."""
+    try:
+        if sys.platform.startswith("linux"):
+            with open("/proc/stat", encoding="ascii") as f:
+                for line in f:
+                    if line.startswith("btime "):
+                        return int(line.split()[1])
+        elif sys.platform == "darwin":
+            out = run(["sysctl", "-n", "kern.boottime"], capture_output=True, text=True).stdout
+            m = re.search(r"sec = (\d+)", out or "")
+            return int(m.group(1)) if m else None
+        elif sys.platform == "win32":
+            import ctypes
+
+            ticks = ctypes.windll.kernel32.GetTickCount64
+            ticks.restype = ctypes.c_uint64
+            return int(time.time() - ticks() / 1000)
+    except (OSError, ValueError, AttributeError):
+        pass
+    return None
+
+
+def marker_text(addr, boot):
+    # "by": the writer, so a record another command rewrote (same address,
+    # same boot) never reads as the one stop-server read.
+    text = addr_text(addr) + "\n"
+    if boot is not None:
+        text += "boot %d\n" % boot
+    return text + "by %d %d\n" % (os.getpid(), time.time_ns())
+
+
+def remove_if_unchanged(path, text):
+    """Delete the record only if it still reads text: a command of a
+    second wizard may have recorded its own server meanwhile."""
+    try:
+        with open(path, encoding="utf-8") as f:
+            if f.read() != text:
+                return
+        os.remove(path)
+    except OSError:
+        pass
+
+
+def write_marker(g, addr):
+    try:
+        os.makedirs(os.path.dirname(marker_path(g)), exist_ok=True)
+        with open(marker_path(g), "w", encoding="utf-8") as f:
+            f.write(marker_text(addr, boot_time()))
+    except OSError:
+        pass
+
+
+def same_boot(recorded, now):
+    return recorded is None or now is None or abs(recorded - now) <= BOOT_SLACK_S
+
+
+def stop_server(g, addr, env=None):
+    """android stop-server: adb kill-server only when the marker names
+    this address (a server a --keep-server command started), then the
+    marker goes. A marker for another address is left alone."""
+    path = marker_path(g)
+    try:
+        with open(path, encoding="utf-8") as f:
+            text = f.read()
+    except OSError:
+        return
+    lines = text.splitlines()
+    named = lines[0].strip() if lines else ""
+    fields = dict(line.split(" ", 1) for line in lines[1:] if " " in line)
+    boot = fields.get("boot", "")
+    boot = int(boot) if boot.isdigit() else None
+    if not same_boot(boot, boot_time()):
+        # The computer rebooted since: our server died with it.
+        remove_if_unchanged(path, text)
+        return
+    if named != addr_text(addr):
+        host.say(
+            "adb server: %s was started for %s, not %s; left running"
+            % (path, named, addr_text(addr))
+        )
+        return
+    try:
+        if server_version(addr) is not None:
+            subprocess.run([adb_exe(env), "kill-server"], capture_output=True)
+    except (CliError, OSError):
+        pass
+    remove_if_unchanged(path, text)
+
+
+def run_command(a, device=None, env=None):
     g = host.g()
+    addr = server_address(env)
+    if a.action == "stop-server":
+        stop_server(g, addr, env)
+        return 0
     if "android" not in g.m["build"]["targets"]:
         raise CliError("game.toml's build.targets has no android")
-    d = device or Device(a.serial)
-    ACTIONS[a.action](d, g, a)
-    return 0
+    # A server this command starts (adb starts one on first use) is ours
+    # to stop when it is done: left running, its adb.exe stays locked and
+    # the build folder cannot be deleted on Windows. A server that was
+    # already up is someone else's and is never stopped.
+    started = device is None and server_version(addr) is None
+    settle = SETTLE_S if started else 0.0
+    keep = getattr(a, "keep_server", False)
+    if started and keep:
+        # Recorded before the action starts the server: a command killed
+        # outright (the wizard's cancel is taskkill /T /F on Windows) runs
+        # no finally, and its server would outlive it unrecorded, keeping
+        # adb.exe locked. stop-server drops a record whose server is down.
+        write_marker(g, addr)
+    try:
+        if a.action == "devices":
+            cmd_devices(a, settle=settle)
+            return 0
+        d = device or Device(a.serial, settle=settle)
+        ACTIONS[a.action](d, g, a)
+        return 0
+    finally:
+        if started and keep:
+            # Kept for the wizard's session: the marker lets its
+            # stop-server stop this server, and only this one.
+            try:
+                if server_version(addr) is not None:
+                    write_marker(g, addr)
+            except OSError:
+                pass
+        if started and not keep:
+            # Never in place of the command's own error. Between the start
+            # and this stop another tool could have begun using the server
+            # (it would see one up and connect); it then loses it, as it
+            # would on any adb kill-server.
+            try:
+                if server_version(addr) is not None:
+                    subprocess.run([adb_exe(env), "kill-server"], capture_output=True)
+            except (CliError, OSError):
+                pass

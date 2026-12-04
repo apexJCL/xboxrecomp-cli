@@ -282,3 +282,44 @@ func TestTexturePreset(t *testing.T) {
 		})
 	}
 }
+
+func TestAndroidPackageLine(t *testing.T) {
+	cfg := sample(t)
+	cfg.Targets = append(cfg.Targets, Android)
+	s := New(cfg, "windows")
+	s.Dump = "D"
+	s.Path = PathFresh
+	s.SetTargets([]string{Android})
+	for _, o := range cfg.Options {
+		if o.Kind == "bool" {
+			_ = s.Set(o.Key, "true")
+		}
+	}
+	steps := s.Steps("seed.toml", "OUT")
+	if len(steps) != 1 {
+		t.Fatalf("android alone: one step, got %q", steps)
+	}
+	got := strings.Join(steps[0], " ")
+	want := "package android --dump D --out OUT --full --plain"
+	if got != want {
+		t.Fatalf("android line %q, want %q", got, want)
+	}
+	if !s.BuildsAndroid() {
+		t.Fatal("BuildsAndroid false")
+	}
+	s.AndroidLicense = true
+	got = strings.Join(s.Steps("", "OUT")[0], " ")
+	if !strings.Contains(got, " "+AndroidLicenseFlag+" ") {
+		t.Fatalf("licence flag missing: %q", got)
+	}
+	// With windows too, only the windows line carries the flags.
+	s.SetTargets([]string{"windows", Android})
+	all := s.Steps("seed.toml", "OUT")
+	last := strings.Join(all[len(all)-1], " ")
+	if strings.Contains(last, "--seed-config") || !strings.HasPrefix(last, "package android") {
+		t.Fatalf("android line with windows: %q", last)
+	}
+	if !strings.Contains(strings.Join(all[len(all)-2], " "), "--seed-config") {
+		t.Fatalf("windows line lost its seed: %q", all)
+	}
+}

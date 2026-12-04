@@ -128,6 +128,7 @@ var targetComputer = map[string]string{
 	"windows": "a Windows PC",
 	"macos":   "a Mac",
 	"steamos": "a Linux PC such as the Steam Deck",
+	"android": "an Android phone or tablet",
 }
 
 func noGameText(game string) string {
@@ -295,6 +296,7 @@ var platformName = map[string]string{
 	"windows": "Windows",
 	"macos":   "macOS",
 	"steamos": "Steam Deck or Linux",
+	"android": "Android",
 }
 
 // targetRowName names a platform row of the checks table.
@@ -302,6 +304,7 @@ var targetRowName = map[string]string{
 	"windows": "Build for Windows",
 	"macos":   "Build for macOS",
 	"steamos": "Build for Steam Deck or Linux",
+	"android": "Build for Android",
 }
 
 // Your game.
@@ -438,32 +441,34 @@ const (
 
 // Building.
 const (
-	titleBuild   = "Building"
-	buildIntro   = "This takes a while. You can keep using your computer; closing this window stops the build."
-	buildPrepare = "Getting ready"
-	buildAll     = "%s in all"
-	buildPart    = "Part %d of %d"
-	buildPct     = "%d%%"
-	buildSep     = " · "
-	partLog      = "Log"
-	partHideLog  = "Hide log"
-	partWaiting  = "waiting"
-	partNotRun   = "not run"
-	partDone     = "done · %s"
-	partFailed   = "failed · %s"
-	partSkipped  = "not needed"
-	partStopped  = "stopped · %s"
-	cancelText   = "Cancel"
-	stopTitle    = "Are you sure?"
-	stopBack     = "Go back"
-	stopConfirm  = "Cancel Build"
-	quitTitle    = "A build is running"
+	titleBuild       = "Building"
+	buildIntro       = "This takes a while. You can keep using your computer; closing this window stops the build."
+	buildPrepare     = "Getting ready"
+	buildAll         = "%s in all"
+	buildPart        = "Part %d of %d"
+	buildPct         = "%d%%"
+	buildSep         = " · "
+	partLog          = "Log"
+	partHideLog      = "Hide log"
+	partWaiting      = "waiting"
+	partNotRun       = "not run"
+	partDone         = "done · %s"
+	partFailed       = "failed · %s"
+	partSkipped      = "not needed"
+	partStopped      = "stopped · %s"
+	cancelText       = "Cancel"
+	stopTitle        = "Are you sure?"
+	stopBack         = "Go back"
+	stopConfirm      = "Cancel Build"
+	quitTitle        = "A build is running"
+	androidQuitTitle = "The phone is being set up"
 	// The re-run skips import, setup and generate once they are done and
 	// ninja keeps every compiled object, but nothing resumes inside a
 	// step and the HUD pack and the staging are redone (the
 	// wizard-test-notes design, D6): "most", not "from where it stopped".
-	stopText = "Next time, the build reuses most of what already finished."
-	quitText = "A build is running. Stop it and quit? Next time, the build reuses most of what already finished."
+	stopText        = "Next time, the build reuses most of what already finished."
+	quitText        = "A build is running. Stop it and quit? Next time, the build reuses most of what already finished."
+	androidQuitText = "The wizard is still installing the game on your phone. Stop it and quit? The next install copies the game files again from the start."
 )
 
 // partNames are the build's parts in the player's words, by the CLI's
@@ -520,6 +525,7 @@ var installText = map[string]string{
 		"Installing copies the game files again, so the PC needs about as much free space as the bundle takes.",
 	"macos":   "Open the .dmg and drag the app to Applications. The first time, right-click the app and choose Open (it is not signed).",
 	"steamos": "Copy the .tar to the Steam Deck or Linux PC, unpack it and run ./install.sh --steam in a terminal: it installs the game and adds it to Steam.",
+	"android": "Connect the phone or tablet to this computer with a USB cable, then install the app and copy the game files to it below.",
 }
 
 // The build folder's line on Welcome and the disk line on Done (D13). A
@@ -676,6 +682,7 @@ var targetDevice = map[string]string{
 	"windows": "the Windows PC",
 	"macos":   "the Mac",
 	"steamos": "the Steam Deck or Linux PC",
+	"android": "the phone or tablet",
 }
 
 // applyPatchText is the apply step of an update (docs/bundle.md).
@@ -694,4 +701,39 @@ var updateSteps = map[string][]string{
 		"Open it and double-click **apply.command**. It updates the app in Applications."},
 	"steamos": {"Copy the .tar to the Steam Deck or Linux PC and unpack it.",
 		"Run **./install.sh** in a terminal in its folder. It updates the installed version."},
+}
+
+// The Android target (android-build-anywhere D8): the SDK licence on
+// Review and the install card on Done.
+const (
+	targetPhone        = "Installed on your phone over USB after the build"
+	androidLicenseText = "I accept the Android SDK License Agreement"
+	androidLicenseLink = "Read the Android SDK License Agreement"
+	androidLicenseURL  = "https://developer.android.com/studio/terms"
+	androidLicenseHint = "Building for Android downloads Google's Android SDK, which comes under this licence. " +
+		"The build waits until you accept it."
+	androidInstallHead = "Install on your phone"
+	androidLook        = "Look for my phone"
+	androidInstall     = "Install and copy the game"
+	androidLooking     = "Looking for a phone…"
+	androidInstalling  = "Installing the app and copying the game files (about a minute per GB)…"
+	androidInstalled   = "Installed on %s. Open %s on the phone; it finds the game files by itself."
+	androidFailed      = "The install stopped: %s"
+	androidNone        = "No phone found. Follow the steps above, then look again."
+	androidReady       = "Found %s, ready to install."
+	androidUnauth      = "Found %s, but it has not allowed this computer yet: unlock it, tick \"Always allow from this computer\" and tap Allow on \"Allow USB debugging?\", then look again."
+	androidOffline     = "Found %s, but it is offline: unplug the cable, plug it in again, then look again."
+	androidNoPerm      = "Found %s, but this computer may not talk to it: on Linux, add a udev rule for the phone (your distribution's android-udev package), then look again."
+	androidOther       = "Found %s (%s). Unplug it, plug it in again and look again."
+	androidKeep        = "Installing again later keeps the game files and saves on the phone. Uninstalling the app deletes them."
+)
+
+// androidSteps are the phone's own steps before the first install, in
+// Markdown for the setting names in bold.
+var androidSteps = []string{
+	"On the phone, open **Settings > About phone** and tap **Build number** seven times. It says you are now a developer.",
+	"Open **Settings > System > Developer options** and turn on **USB debugging**.",
+	"Connect the phone to this computer with a USB cable. If it asks what the USB connection is for, choose **File transfer**.",
+	"Unlock the phone and tap **Allow** when it asks \"Allow USB debugging?\". Tick **Always allow from this computer** to skip this next time.",
+	"On Windows, if no phone is found, install the phone maker's USB driver (search for your phone's name and \"USB driver\").",
 }

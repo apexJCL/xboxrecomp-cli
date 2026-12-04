@@ -421,15 +421,24 @@ def doctor_report():
             lines.extend(ll)
             if why or not ok:
                 blocked["linux"] = why or problems_why
-    if "android" in g.m["build"]["targets"] and os_name == "macos":
-        # Built, never packaged: the SDK, NDK and JDK setup --android found.
+    if "android" in g.m["build"]["targets"] or "android" in wanted:
+        # The SDK, NDK, JDK and rustup setup --android found; every piece
+        # missing is setup's to fetch, so only an unpinned host blocks.
         from .android import sdk as android_sdk
 
-        for k, v in android_sdk.doctor_lines():
-            lines.append("%-11s %s" % (k + ":", v))
+        try:
+            android_sdk.host_key(os_name)
+            for k, v in android_sdk.doctor_lines():
+                lines.append("%-11s %s" % (k + ":", v))
+        except CliError as e:
+            blocked["android"] = str(e)
+        if not ok:
+            blocked.setdefault("android", problems_why)
     blocked = {t: w for t, w in blocked.items() if t in wanted}
     targets = [
-        t for t in ("windows", "steamos", "macos", "linux") if t in wanted and t not in blocked
+        t
+        for t in ("windows", "steamos", "macos", "linux", "android")
+        if t in wanted and t not in blocked
     ]
     if "package" not in g.m:
         lines.append("package:    game.toml has no [package]: nothing to package")

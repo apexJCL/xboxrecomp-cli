@@ -630,7 +630,16 @@ window or its settings, only on the command line.
   passed to `package` as the patch's base (a
   `manifest.json`, an installed version folder, an `.app`, a bundle tar,
   or a bundle record's sha256 prefix; [bundle.md](bundle.md)).
-- Neither flag is saved in the settings, and `--help` leaves both out.
+- `--headless --target T --dump D [--root R] [--out O]
+  [--accept-android-sdk-license] [--install]` runs the window's build with
+  no window: getting ready (uv, git, the clone or `--source`/`--game`),
+  `doctor --json`, then T's steps as Build runs them, each line printed
+  with the time since the start. With `--target android --install` it
+  then runs the Done card's install steps on the first ready phone. It
+  is for a host reached over ssh, and for CI. An android build needs
+  `--accept-android-sdk-license`.
+- None of these flags is saved in the settings, and `--help` leaves them
+  out.
 
 ## The build
 
@@ -672,6 +681,36 @@ sha256 (`WIZARD_GO=DIR` uses another Go root of the pinned version). Go is
 needed for every asset, the Linux one included, since the icons are
 rendered on the host first. Only Docker is needed beyond that, and only
 for the Linux asset.
+
+## Android
+
+A game whose `[wizard] targets` lists `android` gets an "Android phone or
+tablet" card on Platforms, on every host the CLI's Android pins cover
+(macOS on Apple silicon, Windows x86_64, Linux x86_64). It is never this
+computer's platform and has no Update path: the app is always installed
+whole, and `adb install -r` keeps the phone's game files and saves.
+
+- Review shows "I accept the Android SDK License Agreement" with its link
+  when the build makes Android; Build waits for the tick, which is never
+  saved. Only then does `package android` get
+  `--accept-android-sdk-license`.
+- The Android line passes no pack flag and no seed: the APK carries
+  neither yet.
+- The children's environment keeps the Android tools in the build
+  folder's `tools/`: `ANDROID_SDK_ROOT=tools/android-sdk` (the SDK, NDK
+  and, when the computer has none, the JDK) unless the player's
+  environment names an SDK, and `CARGO_HOME` and `RUSTUP_HOME` in
+  `tools/` unless the player has rustup. The debug keystore stays in
+  `~/.android`, one per user, so a rebuild in another folder still
+  updates the installed app in place.
+- Done shows the APK, Open folder and an "Install on your phone" card:
+  the phone's steps (Developer options, USB debugging, the cable, Allow,
+  the maker's USB driver on Windows), "Look for my phone" (`android
+  devices --json`, each state in plain words) and "Install and copy the
+  game" once a phone is ready (`android install --apk APK`, then
+  `android push-files`), their lines in the log.
+- The first Android build downloads about 2 GB and writes about 6 GB
+  (the SDK and NDK, the JDK, Rust), on top of the game's own build.
 
 ## The icon
 

@@ -754,7 +754,7 @@ OPTIONAL_ENTRY = None
 RANGE_KEYS = ("min", "max", "step", "labels")
 RANGE_SPAN_MAX = 10000  # the binary's own cap (gamecfg.go)
 WIZARD_HOSTS = ("windows", "macos", "linux")
-TARGETS = ("windows", "steamos", "macos", "linux")
+TARGETS = ("windows", "steamos", "macos", "linux", "android")
 BUILD_TARGETS = ("windows", "macos", "linux", "android")
 # An Android package id: dot-separated Java identifiers, two at least.
 ANDROID_PACKAGE = re.compile(r"^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+$")
@@ -1610,7 +1610,7 @@ def _check_values(m):
                 "filesystem (Windows, macOS); pick another app name"
                 % (m["package"]["app"], m["build"]["exe"])
             )
-        for t in ("macos", "linux"):
+        for t in ("macos", "linux", "android"):
             if t in m["package"]["targets"] and t not in m["build"]["targets"]:
                 errors.append("package.targets: %s needs build.targets to hold %s" % (t, t))
         for c in m["package"]["dylib_companions"]:

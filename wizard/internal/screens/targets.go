@@ -87,6 +87,8 @@ func targetSub(t string) string {
 	switch {
 	case t == hostinfo.NativeTarget():
 		return targetHere
+	case t == model.Android:
+		return targetPhone
 	case t == "macos":
 		return targetMacOnly
 	}
@@ -151,6 +153,7 @@ func (w *Wizard) fillTargets() {
 // keepTargets drops the choices this computer cannot build and keeps one.
 func (w *Wizard) keepTargets(ok []string) {
 	if w.st.Update() {
+		ok = updateTargets(ok)
 		if !slices.Contains(ok, w.st.Target) && len(ok) > 0 {
 			w.st.Target = ok[0]
 		}
