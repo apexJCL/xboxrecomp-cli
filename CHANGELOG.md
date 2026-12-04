@@ -7,6 +7,71 @@ a release by its tag in `game.toml`'s `[cli]` table.
 
 ## [Unreleased]
 
+## [0.27.0] - 2026-12-04
+
+### Added
+- `enhance textures`: level-0 keys. A mipped file's pack entry
+  goes under the hash of its level 0 alone, which the runtime looks up after
+  an exact miss, so a pack built from the game's files matches the chains
+  the game rebuilds on load with no dump. The inventory joins a dump to its
+  file by the sidecar's `top_hash`, or by level 0's decoded texels for an
+  older dump (`by: top`), so name rules reach those textures. Level-0 keys
+  shared by files of other names make one entry, picked by rule order, and
+  the record lists them (`[[shared_top]]`); a key a skipped texture also
+  holds is left out (`[[dropped_top]]`). A `reencodes_small_levels` chain
+  is no longer `needs_dump`. A `hash:` rule also matches the level-0 key.
+- `golden run` and `play` take `--backend gles`, the toolkit's OpenGL ES 3
+  backend. `check`, the flip-log reader and the pacing stats read its
+  `[GLES] flip N` lines. A gles run is judged with each limit raised to a
+  floor (`compare.backends.gles` in `golden.json`, else `pixel_tol` 24,
+  `mae` 3.0, `bad` 3%, `tile` 25%): the references come from Metal, D3D11
+  or the CPU path, and another GPU rounds differently. A floor only
+  loosens; the other backends are unchanged.
+- `package android`, the Android target of `package`: the import, setup
+  with `--android`, generate, `build android`, then the signed APK in the
+  output folder as `<app>-<version>-android.apk` (the two newest kept).
+  `--plan --json` gives the plan the wizard reads. The flags an APK cannot
+  use yet (`--patch-from`, the pack flags, `--seed-config`, `--no-build`,
+  `--archive`) are refused.
+- The wizard's Android target, on a game whose `[wizard] targets` lists
+  `android`: an "Android phone or tablet" card on Platforms, the Android
+  SDK licence as a required tick on Review (never saved), and a Done card
+  that finds the phone (`android devices --json`) and installs the app and
+  the game files (`android install`, then `android push-files`). The
+  Android tools stay in the build folder's `tools/`, and the debug
+  keystore stays one per user in `~/.android`.
+- The wizard's `--headless --target T --dump D`: the window's build with
+  no window, each line timed from the start, for a host reached over ssh
+  and for CI. `--target android --install` then installs on the first
+  ready phone.
+- `android devices [--json]`: every attached device and its state.
+- `android --keep-server` and `android stop-server`: a server a command
+  starts can be kept for a session and recorded in the build folder, and
+  `stop-server` stops only a server so recorded in this boot. The wizard
+  keeps one for its session, so a phone's one-time Allow lasts from "Look
+  for my phone" to the install.
+- `setup --android --dry-run`: what setup would fetch or build, with
+  nothing changed.
+
+### Changed
+- `setup --android` and `build android` run on Windows x86_64 and Linux
+  x86_64 as well as macOS on Apple silicon, every download pinned per
+  host with its sha256. Setup fetches cmdline-tools 22.0 (the last real
+  sdkmanager), the pinned Temurin 21 JDK when the host has no JDK 17 to
+  27, and the pinned `rustup-init` when there is no rustup (on Windows the
+  GNU host toolchain, which needs no Visual Studio). The dsp56300 crate
+  links with the NDK's clang on every host, and the NDK's `llvm-dlltool`
+  stands in as `dlltool`. The SDK root defaults to each host's standard
+  place.
+- adb: a running server that no installed adb speaks to is refused,
+  never restarted, and a server a command starts is stopped when the
+  command ends, so nothing keeps the build folder's `adb.exe` open on
+  Windows. A fresh server's device list is retried for up to 5 s.
+- `android push-files` judges the phone's files by content: a manifest of
+  sha256s on the phone (`files/xbr-push.json`), removed before any push.
+  It skips when every file matches, and sends only the changed files when
+  64 or fewer differ.
+
 ## [0.26.0] - 2026-12-04
 
 ### Changed
@@ -30,16 +95,6 @@ a release by its tag in `game.toml`'s `[cli]` table.
   dir above the game and the toolkit; the build record's `ccache` column
   gets the hits and misses. `package`'s compile key includes it, so a
   ccache exe and a plain one are never taken for each other.
-- `enhance textures`: level-0 keys. A mipped file's pack entry
-  goes under the hash of its level 0 alone, which the runtime looks up after
-  an exact miss, so a pack built from the game's files matches the chains
-  the game rebuilds on load with no dump. The inventory joins a dump to its
-  file by the sidecar's `top_hash`, or by level 0's decoded texels for an
-  older dump (`by: top`), so name rules reach those textures. Level-0 keys
-  shared by files of other names make one entry, picked by rule order, and
-  the record lists them (`[[shared_top]]`); a key a skipped texture also
-  holds is left out (`[[dropped_top]]`). A `reencodes_small_levels` chain
-  is no longer `needs_dump`.
 - `enhance textures`: an `afs` source for CRI AFS archives (the name table
   names each entry), with an optional entry `codec` (`lz16w`, an LZ over
   16-bit words) and `split` (`offsets`, a u32 offset table) in
@@ -1374,7 +1429,8 @@ a release by its tag in `game.toml`'s `[cli]` table.
 - The bench and golden tools for testing under Proton and on the Mac.
 - `scripts/audit-public.sh` for checking a push before it goes public.
 
-[Unreleased]: https://github.com/apexJCL/xboxrecomp-cli/compare/v0.26.0...HEAD
+[Unreleased]: https://github.com/apexJCL/xboxrecomp-cli/compare/v0.27.0...HEAD
+[0.27.0]: https://github.com/apexJCL/xboxrecomp-cli/compare/v0.26.0...v0.27.0
 [0.26.0]: https://github.com/apexJCL/xboxrecomp-cli/compare/v0.25.0...v0.26.0
 [0.25.0]: https://github.com/apexJCL/xboxrecomp-cli/compare/v0.24.0...v0.25.0
 [0.24.0]: https://github.com/apexJCL/xboxrecomp-cli/compare/v0.23.0...v0.24.0
