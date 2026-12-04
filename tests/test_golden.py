@@ -1274,3 +1274,38 @@ def test_worktree_reads_references_from_the_main_checkout():
             G.REPO, G.GOLDEN_DIR, G.GOLDEN_JSON, G.FRAMES_DIR, G.GAME_ENHANCE = saved
             G._MAIN_FRAMES[:] = []
             G._MAIN_REFS.clear()
+
+
+def test_gles_backend_from_its_flip_lines():
+    with tempfile.TemporaryDirectory() as t:
+        log = os.path.join(t, "log.txt")
+        with open(log, "w", encoding="utf-8") as f:
+            f.write("[GPU] flip 1 5 ms batches 0\n[GLES] flip 1 batches 7 prog 7\n")
+        assert G.run_backend(log) == "gles"
+        assert G.flip_batches(log) == {1: 7}
+
+
+def test_backend_limits_only_loosen():
+    th = {
+        "pixel_tol": 24,
+        "max_channel_mae": 1.0,
+        "max_bad_fraction": 0.01,
+        "max_tile_bad_fraction": 0.05,
+    }
+    tight = {"name": "a", "max_channel_mae": 0.5}
+    loose = {"name": "b", "max_channel_mae": 6.0, "pixel_tol": 40}
+    # Other backends: the frame as it is.
+    assert G.backend_limits(tight, th, "metal") is tight
+    assert G.backend_limits(tight, th, None) is tight
+    # gles: the CLI's floor over the frame's and the defaults, never below.
+    g = G.backend_limits(tight, th, "gles")
+    floor = G.BACKEND_LIMITS["gles"]
+    assert g["max_channel_mae"] == floor["max_channel_mae"]
+    assert g["pixel_tol"] == max(24, floor["pixel_tol"])
+    assert g["max_bad_fraction"] == max(0.01, floor["max_bad_fraction"])
+    g = G.backend_limits(loose, th, "gles")
+    assert g["max_channel_mae"] == 6.0 and g["pixel_tol"] == 40
+    # golden.json's compare.backends wins over the CLI's.
+    th2 = dict(th, backends={"gles": {"max_channel_mae": 2.0}})
+    g = G.backend_limits(tight, th2, "gles")
+    assert g["max_channel_mae"] == 2.0 and "max_bad_fraction" not in g

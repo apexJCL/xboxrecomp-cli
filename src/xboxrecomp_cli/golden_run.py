@@ -2,7 +2,7 @@
 Metal, or the CPU path), headless and silent, one at a time under the Mac
 run lock, each stopped once the last frame its check reads is dumped.
 
-  <game> golden run [SCEN...] [--backend metal|cpu] [--secs S] [--exe PATH]
+  <game> golden run [SCEN...] [--backend metal|cpu|gles] [--secs S] [--exe PATH]
                     [--out DIR] [--keep-frames] [--bmp-frames] [--big-ok]
                     [--lock-wait S] [VAR=val...]
 
@@ -73,7 +73,7 @@ LOCK = os.path.join(os.path.expanduser("~"), ".recomp-mac-run.lock")
 WINDOW = 2  # check's default --window
 STOP_AFTER = 3  # flips past the last need before the stop
 POLL = 0.5
-BACKENDS = ("metal", "cpu")
+BACKENDS = ("metal", "cpu", "gles")
 
 
 class RunError(Exception):
@@ -127,7 +127,7 @@ class FlipLog:
     flip_batches has it (the backend's line wins over the walker's) and the
     highest flip any flip line names."""
 
-    LINE = re.compile(r"^\[(D3D11|METAL|GPU)\] flip (\d+)\b(?:.*?\bbatches (\d+))?")
+    LINE = re.compile(r"^\[(D3D11|METAL|GLES|GPU)\] flip (\d+)\b(?:.*?\bbatches (\d+))?")
 
     def __init__(self, path):
         self.path = path

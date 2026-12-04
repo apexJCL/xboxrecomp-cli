@@ -42,7 +42,7 @@ directory). Below, golden.json and frames/ are the game's.
   golden.py pulls SCEN LOG [--window K]
                                   the flip_NNNNN.bmp files a check of SCEN
                                   reads, given the run's flip log
-  golden.py run [SCEN...] [--backend metal|cpu] [--secs S] [--exe PATH]
+  golden.py run [SCEN...] [--backend metal|cpu|gles] [--secs S] [--exe PATH]
                 [--out DIR] [--keep-frames] [--bmp-frames] [--lock-wait S] [VAR=val...]
                                   macOS: run the scenarios on this machine's
                                   build, headless and silent, under the Mac
@@ -85,7 +85,7 @@ there). Dump k is looked up as frame_000k, else as flip 60k+1.
 
 Skips. A scenario's (or frame's) "skip_backends" list, e.g. ["cpu"], with
 "skip_why", leaves its frames unchecked on a run whose flip log shows that
-backend (D3D11 or METAL flip lines, else cpu): SKIP, which neither passes
+backend (D3D11, METAL or GLES flip lines, else cpu): SKIP, which neither passes
 nor fails. For a scenario whose timeline a slow backend cannot follow.
 A run on that backend (golden run's stop, bench golden's dumpat, frames
 and pulls with --backend) plans no dumps for those frames and does not
@@ -160,6 +160,16 @@ KNOWN-NOW-PASSES, named in the verdict, so the entry is dropped once the
 fix lands; an INCOMPLETE marked frame stays INCOMPLETE. A host other than
 posix or windows is refused. The item ref is private: the public export
 drops known_divergence entries.
+Backend limits. A run on the OpenGL ES backend (its "[GLES] flip" lines)
+is a third renderer next to the references, which Metal, D3D11 or the CPU
+path recorded: its rasteriser rounds differently (another GPU and driver,
+the 2z - w clip epilogue where it has no clip control), so each of its
+limits is at least that backend's entry in compare's "backends" map, e.g.
+"compare": {..., "backends": {"gles": {"pixel_tol": 24, "max_channel_mae":
+3.0, "max_bad_fraction": 0.03}}}, over the frame's own and the defaults.
+Without that map the CLI's BACKEND_LIMITS stand. A backend limit only ever
+loosens; the other backends are unchanged.
+
 golden.json names, per scenario, the frames to check (by dump index) and the
 thresholds; it holds hashes and metrics only. The reference PNGs live in
 analysis/golden/frames/, which is gitignored: they are game frames.
@@ -996,14 +1006,14 @@ FLIP_RE = None
 
 def flip_batches(log):
     """{flip: batches} from a run's RECOMP_TRACE=flip lines (the backend's
-    "[D3D11] flip N batches B" / "[METAL] flip N batches B", else the CPU
+    "[D3D11]", "[METAL]" or "[GLES] flip N batches B", else the CPU
     path's "[GPU] flip N ... batches B"), or None. Under a backend the walker
     prints a "[GPU]" line too, with batches 0; the backend's line wins."""
     global FLIP_RE
     import re
 
     if FLIP_RE is None:
-        FLIP_RE = re.compile(r"^\[(D3D11|METAL|GPU)\] flip (\d+)\b.*?\bbatches (\d+)")
+        FLIP_RE = re.compile(r"^\[(D3D11|METAL|GLES|GPU)\] flip (\d+)\b.*?\bbatches (\d+)")
     out = {}
     try:
         with open(log, encoding="utf-8", errors="replace") as f:
@@ -1160,6 +1170,8 @@ def run_backend(log):
                     return "d3d11"
                 if line.startswith("[METAL] flip "):
                     return "metal"
+                if line.startswith("[GLES] flip "):
+                    return "gles"
                 if seen is None and line.startswith("[GPU] flip "):
                     seen = "cpu"
     except (OSError, TypeError):
@@ -1751,6 +1763,34 @@ def report_known(tag, out, rc, known, host_os, ordinary=False):
     return ("known", tag, item, rc == 0)
 
 
+# The floor of each limit on a backend that recorded no reference (see
+# "Backend limits" above), unless golden.json's compare.backends names it.
+# gles: measured on BLiNX 1's attract against the Metal and CPU references
+# (gles-backend P2).
+BACKEND_LIMITS = {
+    "gles": {
+        "pixel_tol": 24,
+        "max_channel_mae": 3.0,
+        "max_bad_fraction": 0.03,
+        "max_tile_bad_fraction": 0.25,
+    },
+}
+LIMIT_KEYS = ("pixel_tol", "max_channel_mae", "max_bad_fraction", "max_tile_bad_fraction")
+
+
+def backend_limits(fr, th, backend):
+    """fr with each limit raised to backend's floor (compare.backends, else
+    BACKEND_LIMITS), or fr itself for a backend with none."""
+    floor = th.get("backends", {}).get(backend, BACKEND_LIMITS.get(backend))
+    if not floor:
+        return fr
+    out = dict(fr)
+    for k in LIMIT_KEYS:
+        if k in floor:
+            out[k] = max(fr.get(k, th[k]), floor[k])
+    return out
+
+
 def check_frame(scen, d, fr, sc, th, window, batches, times, backend, keep, info=None):
     """One frame of check: print its verdict and return its rc (0 pass, 1
     FAIL, 2 INCOMPLETE, None when skipped on this backend). info, when
@@ -1759,6 +1799,7 @@ def check_frame(scen, d, fr, sc, th, window, batches, times, backend, keep, info
     cover)."""
     if info is None:
         info = {}
+    fr = backend_limits(fr, th, backend)
     tag = f"{scen}/{fr['name']} (dump {fr['dump']}, present {fr['dump'] * 60 + 1})"
     if skipped_on(fr, sc, backend):
         print(

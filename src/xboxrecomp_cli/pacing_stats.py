@@ -63,7 +63,7 @@ SITE_RE = re.compile(
 )
 EXIT_TIMEOUT_MAX = 0.05  # loops that left on the timeout, of all loop exits
 VBLANK_RE = re.compile(r"^\s*\[NV2A\] vblank (\d+): last 600 in (\d+) ms, gap ([\d.]+)-([\d.]+) ms")
-FLIP_ANY_RE = re.compile(r"^\[(?:PACING|GPU|D3D11|METAL)\] flip (\d+)\b")
+FLIP_ANY_RE = re.compile(r"^\[(?:PACING|GPU|D3D11|METAL|GLES)\] flip (\d+)\b")
 
 VBLANK_MS = 1000.0 / 60.0
 WINDOW_TOL = 1.5
