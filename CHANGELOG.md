@@ -7,6 +7,8 @@ a release by its tag in `game.toml`'s `[cli]` table.
 
 ## [Unreleased]
 
+## [0.26.0] - 2026-12-04
+
 ### Changed
 - The generation key keeps its inputs, commands and extra arguments per
   group of stages (analysis, names, hooks, recomp), so `package` reruns
@@ -1362,7 +1364,8 @@ a release by its tag in `game.toml`'s `[cli]` table.
 - The bench and golden tools for testing under Proton and on the Mac.
 - `scripts/audit-public.sh` for checking a push before it goes public.
 
-[Unreleased]: https://github.com/apexJCL/xboxrecomp-cli/compare/v0.25.0...HEAD
+[Unreleased]: https://github.com/apexJCL/xboxrecomp-cli/compare/v0.26.0...HEAD
+[0.26.0]: https://github.com/apexJCL/xboxrecomp-cli/compare/v0.25.0...v0.26.0
 [0.25.0]: https://github.com/apexJCL/xboxrecomp-cli/compare/v0.24.0...v0.25.0
 [0.24.0]: https://github.com/apexJCL/xboxrecomp-cli/compare/v0.23.0...v0.24.0
 [0.23.0]: https://github.com/apexJCL/xboxrecomp-cli/compare/v0.22.0...v0.23.0
