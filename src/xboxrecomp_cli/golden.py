@@ -1192,6 +1192,11 @@ ENHANCE_EDITS_RE = re.compile(
     r"(\S+?):?(?:\s|$)"
 )
 
+# "[ENHANCE] textures.glyphs=<path> (N glyphs, ...)" when a glyph file
+# loaded; refused ("...; stock text") it changes nothing. Unset logs no
+# line: stock.
+ENHANCE_GLYPHS_RE = re.compile(r"\[ENHANCE\] textures\.glyphs=(?!.*; stock text$)(\S+?):?(?:\s|$)")
+
 
 def game_key_re(key):
     """A game key's value on an [ENHANCE] line: the key starts a word and
@@ -1212,6 +1217,7 @@ ENHANCE_STOCK = (
     ("present.pacing", ENHANCE_PACING_RE, "spin"),
     ("textures.pack", ENHANCE_PACK_RE, "none"),
     ("textures.edits", ENHANCE_EDITS_RE, "none"),
+    ("textures.glyphs", ENHANCE_GLYPHS_RE, "none"),
     # On the pack's own line, so only a run with a pack shows them.
     ("textures.art", game_key_re("textures.art"), "on"),
     ("textures.font", game_key_re("textures.font"), "on"),

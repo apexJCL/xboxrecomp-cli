@@ -643,6 +643,16 @@ def _cfg_enhance(p):
             "another machine's builds (docs/upscale-service.md)",
         )
     )
+    from .enhance import glyphs
+
+    glyphs.configure(
+        sub.add_parser(
+            "glyphs",
+            description="the game's run-time text redrawn for the render scale from its own "
+            "glyph files and an outline font (game.toml [enhance.glyphs]): "
+            "dist/enhance/glyphs/glyphs.xrgl for textures.glyphs; never share it",
+        )
+    )
     from .enhance import preview
 
     preview.configure(
@@ -667,6 +677,10 @@ def cmd_enhance(a):
         from .enhance import preview
 
         return preview.run(a)
+    if a.asset == "glyphs":
+        from .enhance import glyphs
+
+        return glyphs.run(a)
     if a.asset == "overlay":
         from .enhance import overlay
 

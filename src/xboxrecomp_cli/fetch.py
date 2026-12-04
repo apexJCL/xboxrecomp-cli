@@ -125,16 +125,17 @@ def sources(url):
     return [url] + ["%s?use_mirror=%s" % (direct, name) for name in SF_MIRRORS]
 
 
-def download(url, dest, want_sha256, want_size=None):
+def download(url, dest, want_sha256, want_size=None, timeout=None):
     """Fetch to dest.part, check the pinned sha256, then rename. A mismatch
     deletes the download: nothing unpinned is ever unpacked or run. A
     source that fails (network, TLS, HTTP or checksum) gives way to the
-    next one from sources(); when all fail, the error names each."""
+    next one from sources(); when all fail, the error names each. timeout:
+    seconds per socket wait (None: urllib's default, no limit)."""
     srcs = sources(url)
     failed = []
     for src in srcs:
         try:
-            _download_one(src, dest, want_sha256, want_size)
+            _download_one(src, dest, want_sha256, want_size, timeout)
             return
         except BadSource as e:
             failed.append((src, e.why))
@@ -166,13 +167,15 @@ def _why(e):
     return e
 
 
-def _download_one(url, dest, want_sha256, want_size=None):
+def _download_one(url, dest, want_sha256, want_size=None, timeout=None):
     part = dest + ".part"
     host.say("fetching %s" % url)
     req = urllib.request.Request(url, headers={"User-Agent": "%s-setup" % host.prog()})
     try:
         try:
-            with urllib.request.urlopen(req) as r, open(part, "wb") as f:
+            # timeout only when asked: None keeps the call as it always was.
+            kw = {"timeout": timeout} if timeout else {}
+            with urllib.request.urlopen(req, **kw) as r, open(part, "wb") as f:
                 hdr = getattr(r, "headers", None)
                 total = (int(hdr.get("Content-Length") or 0) if hdr else 0) or want_size or 0
                 done = 0

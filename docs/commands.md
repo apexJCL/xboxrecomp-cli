@@ -528,6 +528,58 @@ Save writes `config/enhance-textures.toml`, editing only the keys that changed s
 
 The page listens on 127.0.0.1 only and takes a token in its URL, which the CLI prints to the terminal and writes nowhere. It refuses another host or origin and any POST that is not JSON. The page drops the token from the address bar once it has read it; to reload, open the printed URL again. Treat that URL like a shell: the page runs your local upscalers, templates included, so whoever has the token can run them. It shows your game's textures: keep it on this machine.
 
+### `mygame enhance glyphs`
+
+The game's run-time text, redrawn for the render scale (toolkit
+`textures.glyphs`). Some games draw their text as they run. Each new
+character's bitmap is copied from a glyph file on the disc into the next
+cell of a texture page, and each character on screen is a quad over its
+cell. No texture pack can hold such a page, because its bytes depend on the
+text shown.
+
+This command reads each `[[enhance.glyphs.set]]`'s glyph file from the
+archives `[enhance.glyphs] afs` names, maps each glyph to its character
+(see the set's `layout`), and draws it at each of `scales` from an outline
+font. The font is BIZ UDGothic Bold (Morisawa, SIL OFL 1.1). The CLI does
+not ship it: the first run fetches it from google/fonts at a pinned commit,
+checks its sha256 and keeps it, with its OFL text, in the game's
+`third_party/fonts/`; later runs use that copy with no network, and fetch
+the OFL text again if it is missing. Offline with no copy, the command
+stops and says what to download, where to put it and the sha256 it must
+have. `--font` (or `[enhance.glyphs] font` set to a path) takes another
+`.ttf`, read as it is, and fetches nothing; so does the default name when
+a file of that name is in the current folder. Nothing in the CLI or a
+build's archives carries the font or its licence.
+
+Each set uses one size and placement per kind of glyph, from the stock
+metrics game.toml gives:
+- half-width: cap height, baseline, and the advance box centred on the
+  stock ink centre;
+- full-width: the ink height of a reference character, and its centre.
+
+No glyph is fitted on its own. One is moved only when its ink and border
+would leave the cell. The style is the game's: a fill, a border around it,
+and the levels between, which the runtime colours with the palette the
+game binds, so every text style keeps its colours.
+
+It writes `dist/enhance/glyphs/glyphs.xrgl` (the toolkit's
+`docs/formats/glyph-pages.md`) and a preview PNG per set. A `jis` set with
+`codes = "text"` draws its non-kanji rows and the characters of the game's
+Japanese text (the Shift-JIS runs holding kana in the XBE, or the `text`
+files), not all 6000 kanji. A glyph not drawn is scaled by xBR at run time.
+
+To use it, copy `glyphs.xrgl` to the textures folder beside `config/`, and
+set `textures.glyphs = "glyphs.xrgl"` (or `RECOMP_TEXTURES_GLYPHS`).
+`package` does not ship it: it is made from the game's glyphs, so keep it,
+and the previews, on this machine.
+
+| Option | Meaning |
+|---|---|
+| `--set NAME` | build only these sets (repeatable) |
+| `--font PATH` | another outline font (`.ttf`) |
+| `--out DIR` | the folder (default `dist/enhance/glyphs/`) |
+| `--list` | print each set's glyph counts; draw nothing |
+
 ### `mygame enhance overlay`
 
 The overlay's game colour theme from the owner's own dump (toolkit

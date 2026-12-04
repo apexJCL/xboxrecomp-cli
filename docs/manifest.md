@@ -721,6 +721,47 @@ This table is optional. Without it, `enhance textures` takes what it can from `[
 
 The owner's choices are not here: `config/enhance-textures.toml` (classes, rules, upscalers) and its untracked `enhance-textures.local.toml` are theirs. See [texture-pack.md](texture-pack.md).
 
+## [enhance.glyphs]
+
+This table is optional. Without it, `enhance glyphs` says the game names no
+glyph sets. It describes the glyph-cache pages a game writes as it runs,
+and the glyph files they are copied from. The toolkit's
+`docs/formats/glyph-pages.md` describes the file it builds.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `afs` | required | fnmatch patterns, `/` separators, of the CRI AFS archives under `data.game_files` that hold the glyph files, as `[enhance.textures] afs`. When several archives hold an entry, the first by name is read. |
+| `codec` | `""` | As `[enhance.textures] codec`. |
+| `page` | `[256, 256]` | The glyph-cache page's size, in guest texels: powers of two. The page is P8 and swizzled. |
+| `cell` | `[22, 22]` | One character's cell on the page. Cells fill the page row by row from its top-left. |
+| `glyph` | `[20, 20]` | The glyph box at the top-left of a cell. The rest of the cell, the gutter, stays 0. |
+| `bpp` | `2` | Bits per glyph texel in the glyph files, MSB first: 1, 2, 4 or 8. |
+| `max_index` | `3` | The highest palette index a glyph uses. |
+| `ramp` | `[0, 1, 2, 3]` | The palette indices of transparent, border, anti-aliasing and fill. |
+| `scales` | `[2, 3, 4]` | The render scales drawn, 1 to 4 of them, rising within 2..16. At any other scale the runtime uses xBR. |
+| `font` | `"BIZUDGothic-Bold.ttf"` | The font: this name is fetched on first use from google/fonts at a pinned commit, checked against its sha256 and kept in `third_party/fonts/` with its licence; any other value is a path to a `.ttf`, read as it is (no fetch). `--font` overrides it. |
+| `set` | required | One `[[enhance.glyphs.set]]` per glyph file, as below. |
+
+Each `[[enhance.glyphs.set]]` has these keys:
+
+| Key | Default | Meaning |
+|---|---|---|
+| `name` | required | The set's name, for `--set` and the preview. |
+| `entry` | required | An fnmatch pattern for the glyph file's entry name (`"*/cleb1020.bin"`). |
+| `layout` | required | How a glyph maps to its character. `"utf8-paged"`: a `header`-byte table, where byte `cp >> 8` names a page p and the u16 at `(p * 256 + (cp & 255)) * 2 - 256` is the glyph index plus one. `"jis"`: glyph k is JIS X 0208 row `0x21 + k / 94`, cell `0x21 + k % 94`, read through Shift-JIS. |
+| `header` | `0` | Bytes before the first glyph. |
+| `count` | `0` | Glyphs in the file. 0 means as many as fit. |
+| `kind` | `"half"` | A `utf8-paged` set's glyphs: `"half"` or `"full"` width. |
+| `codes` | `"all"` | `"text"` (only with `"jis"`): draw the kanji rows' glyphs only for characters in the game's text. |
+| `text` | the XBE | With `codes = "text"`: the files under `data.game_files` scanned for Shift-JIS runs that hold two kana or more. |
+| `text_entries` | `[]` | With `codes = "text"`: fnmatch patterns of archive entries (from `afs`, decoded by `codec`) scanned the same way, for text kept in the archives (`"*/ask.bin"`). |
+| `roman_row`, `kana_row` | `0` | With `"jis"`: the rows that hold JIS X 0201 roman (ASCII, with 0x5C as ¥ and 0x7E as ‾) and half-width katakana (from 0xA1), as half-width glyphs. |
+| `half_cap`, `half_baseline`, `half_centre` | `0` | The half-width glyphs' stock cap height, baseline row and ink centre, in guest texels. The font's cap height is scaled to `half_cap`, its baseline goes on `half_baseline`, and each glyph's advance box is centred on `half_centre`. |
+| `full_ref`, `full_ink`, `full_centre` | `""`, `0`, `[0, 0]` | The full-width glyphs' reference character, its stock ink height, and its centre `[x, y]`. Every full-width glyph takes the transform that maps the reference's outline to that box. |
+| `squeeze` | `1.0` | A horizontal factor on the whole set. |
+| `weight` | `0` | Extra stroke width, in guest texels. |
+| `border` | `1.0` | The border's width, in guest texels: the fill dilated by it. |
+
 ## [enhance.hud]
 
 This table is optional. Without it, `enhance hud` says the game names no HUD set. The pack it makes is the owner's own (made from their game files, never distributed; `package --hud-pack` puts it in their private bundle).
@@ -741,7 +782,7 @@ This table is optional. Without it, `enhance hud` says the game names no HUD set
 | `font_gap` | none | The most clearance, in stock atlas texels, a redrawn glyph keeps from its slot's edges where the stock glyph keeps more. The game's quads sample a glyph's slot up to its edge, and at render scales over 1 the filter there picks up a neighbour's ink that reaches the edge: dark specks at the top of the next glyph. Unset, no glyph's ink comes nearer a neighbour than the stock ink does (its stock ink box, alpha 64 or more, spans the columns it may fill; fainter columns are noise or anti-aliasing), which shrinks a font wider than the stock one; a cap such as `0.5` keeps at most that much and shrinks less; `0` is the whole slot. A cap that is not a whole number of pack pixels (0.5 at 3x is 1.5 px) puts the edge between pixels, and the fit takes it as it is. With `font_margin` it applies only when set. |
 | `font_stretch` | `0` | The most, in percent, a redrawn glyph is widened or narrowed towards its stock ink width. The game advances by each glyph's slot, so a font whose `E` is narrower than the stock one opens the gaps around it; a stretch closes them, and keeps the stems within that percent of each other. 0 keeps the font's own widths. |
 | `font_full_height` | `""` | Glyphs, usually the brackets (`()[]{}`), drawn to span their stock ink box from top to bottom instead of sitting on the baseline at the font's height. Typefaces disagree on how far a bracket reaches above the capitals and below the baseline; one taller than the stock one sits low against the text it encloses. |
-| `font` | `""` | The font the atlas is redrawn from, by its full name (`"PT Sans Narrow Bold"`): `enhance hud` looks for it in the host's font folders (a `.ttf`, or a face of a `.ttc` collection) when `--font` is not given. `--font` takes a file or another installed font's full name; in a collection file it picks this face. The user installs the font; the CLI never ships one. |
+| `font` | `""` | The font the atlas is redrawn from, by its full name (`"PT Sans Narrow Bold"`): `enhance hud` looks for it in the host's font folders (a `.ttf`, or a face of a `.ttc` collection) when `--font` is not given. `--font` takes a file or another installed font's full name; in a collection file it picks this face. The user installs the font: the CLI ships no font, and `enhance hud` fetches none (`enhance glyphs` fetches its own default on first use; see `[enhance.glyphs] font`). |
 | `languages` | `{}` | Per language, the archives holding its text: `{ us = ["lng_us"], jp = ["lng_jp"] }`. `enhance hud --language us` (repeatable; default the first listed) picks the languages built; an archive named here is read only when its language is picked, whether or not `archives` lists it. Every entry of a picked language's archives is text. |
 | `text` | `[]` | fnmatch patterns over `<entry>` or `<entry>/<name in the MIX>`, lower case, of baked text outside the language archives (`"dds/sm_*"`). A `.mix` is not text by itself: games keep pictures in them too. |
 

@@ -282,6 +282,26 @@ SPEC = {
         # such a file's bytes are not what the runtime hashes (measure it).
         "reencodes_small_levels": (BOOL, False),
     },
+    # xbr enhance glyphs (enhance/glyphs.py): the game's run-time text
+    # redrawn for the render scale, a glyph file for the toolkit's
+    # textures.glyphs. afs and codec: the archives holding the glyph files,
+    # as [enhance.textures]; page, cell, glyph, bpp, max_index and ramp:
+    # the glyph-cache page's geometry and palette levels; scales: the
+    # render scales drawn; font: a bundled font's name or a path; set: one
+    # [[enhance.glyphs.set]] per glyph file (enhance/glyphs.py SET_KEYS).
+    "enhance.glyphs": {
+        "afs": (STRS, []),
+        "codec": (STR, ""),
+        "page": (INTS, [256, 256]),
+        "cell": (INTS, [22, 22]),
+        "glyph": (INTS, [20, 20]),
+        "bpp": (INT, 2),
+        "max_index": (INT, 3),
+        "ramp": (INTS, [0, 1, 2, 3]),
+        "scales": (INTS, [2, 3, 4]),
+        "font": (STR, "BIZUDGothic-Bold.ttf"),
+        "set": (TABLES, []),
+    },
     "enhance.hud": {
         # The archives to scan, and the entry-name patterns (fnmatch, '/'
         # separators, lower case) of the UI set to upscale; exclude drops
@@ -737,6 +757,7 @@ TOOLKIT_ENHANCE_KEYS = (
     "present.pacing",
     "textures.pack",
     "textures.edits",
+    "textures.glyphs",
     "textures.art",
     "textures.font",
     "textures.text",
@@ -1621,6 +1642,12 @@ def _check_values(m):
         for p in tex["presets"]:
             if p in ("hud", "traced"):
                 errors.append("enhance.textures.presets.%s: fixed, not redefined" % p)
+    gly = m.get("enhance", {}).get("glyphs")
+    if gly:
+        # The set rows' rules live with the builder (stdlib, no game code).
+        from .enhance.glyphs import config_problems
+
+        errors += config_problems(gly)
     hud = m.get("enhance", {}).get("hud")
     if hud:
         if hud["source"] not in HUD_SOURCES:

@@ -460,6 +460,30 @@ def test_enhance_edit_pack_fails_only_when_it_loaded():
         assert rc == 0 and "EXACT" in out, out
 
 
+def test_enhance_glyphs_fails_only_when_it_loaded():
+    """textures.glyphs: a glyph file that loaded is not stock; refused it
+    changes nothing, and unset logs no line."""
+    with tempfile.TemporaryDirectory() as tmp:
+        rc, out = enhance_case(
+            tmp,
+            [
+                STOCK,
+                "[ENHANCE] textures.glyphs=glyphs.xrgl (1677 glyphs, cell 22x22, scales 2,3,4)",
+            ],
+        )
+        assert rc == 1 and "textures.glyphs=glyphs.xrgl" in out, out
+    with tempfile.TemporaryDirectory() as tmp:
+        rc, out = enhance_case(
+            tmp,
+            [
+                STOCK,
+                "[ENHANCE] textures.glyphs=g.xrgl: cannot open (/opt/g/textures/g.xrgl); "
+                "stock text",
+            ],
+        )
+        assert rc == 0 and "EXACT" in out, out
+
+
 def test_enhance_shader_fails():
     """present.shader is logged only when on; the goldens read the frame
     before the present, but such a run is still not stock."""
