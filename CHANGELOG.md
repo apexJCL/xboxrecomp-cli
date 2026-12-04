@@ -7,6 +7,15 @@ a release by its tag in `game.toml`'s `[cli]` table.
 
 ## [Unreleased]
 
+### Fixed
+- The `realesrgan-ncnn-vulkan` and `upscayl-bin` presets pass the models
+  folder (`-m {model_dir}`): their macOS builds look for a relative
+  `models` folder in the working directory only and crashed with a bare
+  "exit -11" when started from a game's. `model_dir` defaults to the
+  folder that holds the model (the working directory's, the tool's, or
+  the one beside the tool's folder, as in the Upscayl app). A failed or
+  crashed tool now names itself, its model and that folder.
+
 ## [0.25.0] - 2026-12-03
 
 ### Added

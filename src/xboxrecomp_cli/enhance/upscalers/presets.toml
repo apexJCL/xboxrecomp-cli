@@ -6,12 +6,14 @@
 binary = "realesrgan-ncnn-vulkan"
 licence = "MIT"
 homepage = "https://github.com/xinntao/Real-ESRGAN-ncnn-vulkan"
-template = "realesrgan-ncnn-vulkan -i {in_dir} -o {out_dir} -s {scale} -n {model} -t {tile} -g {gpu} -f png"
+template = "realesrgan-ncnn-vulkan -i {in_dir} -o {out_dir} -s {scale} -m {model_dir} -n {model} -t {tile} -g {gpu} -f png"
 model = "realesrgan-x4plus"
 models = ["realesrgan-x4plus", "realesrgan-x4plus-anime", "realesr-animevideov3"]
 # Its main.cpp names a model's files by scale for realesr-animevideov3 alone, so
 # the x4plus models are fixed at 4x: the build shrinks from there. The model
-# rows below say which is which.
+# rows below say which is which. -m always: its macOS build opens a relative
+# models folder from the working directory only, and crashes without one;
+# model_dir defaults to the folder that holds the model.
 scales = [4]
 
 [tool.waifu2x-ncnn-vulkan]
@@ -39,7 +41,9 @@ min_side = 128
 binary = "upscayl-bin"
 licence = "AGPL-3.0"
 homepage = "https://github.com/upscayl/upscayl-ncnn"
-template = "upscayl-bin -i {in} -o {out} -s {scale} -n {model} -g {gpu}"
+# -m as for realesrgan-ncnn-vulkan: the Upscayl app keeps it in bin/ and
+# its models in the models/ beside bin/.
+template = "upscayl-bin -i {in} -o {out} -s {scale} -m {model_dir} -n {model} -g {gpu}"
 model = "upscayl-standard-4x"
 scales = [2, 3, 4]
 mode = "file"

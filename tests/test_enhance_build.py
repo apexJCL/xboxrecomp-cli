@@ -1019,7 +1019,7 @@ def test_a_tool_of_the_wrong_size_or_a_failure_is_said(d):
     up = command.from_config(
         "bad", {"bad": {"template": "x -i {in_dir} -o {out_dir}", "path": path}}, {}
     )
-    with pytest.raises(UpscalerError, match="exit 3: broke"):
+    with pytest.raises(UpscalerError, match="exit 3, .*: broke"):
         up.upscale([(4, 4, noise(4, 4, opaque=True))], 2)
 
 
@@ -1381,14 +1381,58 @@ def test_model_dir_counts_only_when_the_template_passes_it(d, monkeypatch):
     write(os.path.join(tooldir, "models", "realesrgan-x4plus.bin"), "beside")
     write(os.path.join(mine, "realesrgan-x4plus.bin"), "mine")
     monkeypatch.chdir(d)
-    unused = _ncnn(tooldir, model_dir=mine)
-    assert unused.model_files() == {"realesrgan-x4plus.bin": hashlib.sha256(b"beside").hexdigest()}
-    used = _ncnn(
+    unused = _ncnn(
         tooldir,
-        template="realesrgan-ncnn-vulkan -i {in_dir} -o {out_dir} -m {model_dir} -n {model}",
+        template="realesrgan-ncnn-vulkan -i {in_dir} -o {out_dir} -n {model}",
         model_dir=mine,
     )
+    assert unused.model_files() == {"realesrgan-x4plus.bin": hashlib.sha256(b"beside").hexdigest()}
+    # The preset passes -m: the local table's folder.
+    used = _ncnn(tooldir, model_dir=mine)
     assert used.model_files() == {"realesrgan-x4plus.bin": hashlib.sha256(b"mine").hexdigest()}
+
+
+@pytest.mark.parametrize("preset", ["realesrgan-ncnn-vulkan", "upscayl-bin"])
+def test_the_ncnn_presets_always_pass_the_models_folder(preset):
+    # Their macOS builds open a relative models folder from the working
+    # directory only and segfault without one.
+    assert "-m {model_dir}" in command.presets()["tool"][preset]["template"]
+
+
+def test_model_dir_defaults_to_the_folder_that_holds_the_model(d, monkeypatch):
+    tooldir = os.path.join(d, "tool")
+    write(os.path.join(tooldir, "models", "realesrgan-x4plus.bin"), "beside")
+    monkeypatch.chdir(d)
+    up = _ncnn(tooldir)
+    assert up.values(4, up.table)["model_dir"] == os.path.join(tooldir, "models")
+    argv = command.substitute(up.template, dict(up.values(4, up.table), in_dir="i", out_dir="o"))
+    assert argv[argv.index("-m") + 1] == os.path.join(tooldir, "models")
+    # An app's layout: the tool in bin/, its models in the models/ beside bin/.
+    app = os.path.join(d, "App", "Resources")
+    write(os.path.join(app, "models", "upscayl-standard-4x.bin"), "app")
+    tool = fake_tool(os.path.join(app, "bin"), "upscayl-bin")
+    up = command.from_config("u", {"u": {"preset": "upscayl-bin", "path": tool}}, {})
+    assert up.model_dir() == os.path.join(app, "models")
+    assert up.model_files() == {"upscayl-standard-4x.bin": hashlib.sha256(b"app").hexdigest()}
+    # A folder nobody holds the model in: the one beside the tool, where its
+    # error then says it looked.
+    bare = _ncnn(os.path.join(d, "elsewhere"))
+    want = os.path.join(os.path.realpath(os.path.join(d, "elsewhere")), "models")
+    assert bare.model_dir() == want and bare.values(4, bare.table)["model_dir"] == want
+
+
+def test_a_tool_crash_names_the_tool_the_model_and_its_folder(d):
+    tooldir = os.path.join(d, "tool")
+    write(os.path.join(tooldir, "models", "realesrgan-x4plus.bin"), "m")
+    up = _ncnn(tooldir)
+    msg = up._failure(-11, [])
+    assert msg.startswith("ncnn: crashed (SIGSEGV), ") and up.path in msg
+    assert "model realesrgan-x4plus" in msg
+    assert "model dir " + os.path.join(tooldir, "models") in msg
+    assert up._failure(2, ["bad", "args"]).endswith(
+        "exit 2, %s, model realesrgan-x4plus, "
+        "model dir %s: bad / args" % (up.path, os.path.join(tooldir, "models"))
+    )
 
 
 def test_the_plugins_pins_are_the_ones_the_line_prints():

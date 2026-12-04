@@ -139,7 +139,7 @@ how often an entry was used.
 
 The model files are what `model` names: that file or folder, at a path as written
 or a bare name beside the tool; and `<model>.*` or `<model>-x<scale>.*` in
-`model_dir`, or with no `model_dir` in the `models` folder beside the tool. The build sees no further than that. A wrapper
+`model_dir`, or with no `model_dir` in the `models` folder that holds the model: in the working directory, beside the tool, or beside the tool's folder (an app's `bin/` and `models/`, as Upscayl's). The `realesrgan-ncnn-vulkan` and `upscayl-bin` presets always pass that folder with `-m`: their macOS builds open a relative one from the working directory only and crash without it. A tool that fails or crashes is named with its model and the folder it was sent. The build sees no further than that. A wrapper
 script, or a plugin that finds its own files, has bytes of its own only: change
 what it runs and the build still says current, so delete the pack yourself.
 

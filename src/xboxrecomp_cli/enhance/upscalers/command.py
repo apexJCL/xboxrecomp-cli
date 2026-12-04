@@ -12,6 +12,7 @@ import os
 import re
 import shlex
 import shutil
+import signal
 import subprocess
 import tempfile
 import tomllib
@@ -221,8 +222,13 @@ class Command(Upscaler):
         self._model_files = None
 
     def values(self, scale, table):
-        # No default for model_dir: a template that needs it says so at the run.
-        extra = {"model_dir": table["model_dir"]} if table.get("model_dir") else {}
+        # A template that passes model_dir gets the local table's, else the
+        # models folder the tool would have opened by itself (model_dir());
+        # with neither, the run says so.
+        folder = table.get("model_dir") or (
+            self.model_dir() if "{model_dir}" in self.template else ""
+        )
+        extra = {"model_dir": folder} if folder else {}
         return {
             **extra,
             "scale": scale,
@@ -301,6 +307,42 @@ class Command(Upscaler):
                 return where
         return None
 
+    def model_dir(self):
+        """The folder `{model_dir}` names: the local table's `model_dir`, else
+        the models folder that holds the model, in the working directory, then
+        beside the tool, then the folder above it (an app bundle's
+        bin/ and models/); with none, the models folder beside the tool. The ncnn builds for macOS open a
+        relative models folder from the working directory only, so a preset
+        passes the folder rather than leave it to the tool."""
+        if self.table.get("model_dir"):
+            return self.table["model_dir"]
+        holds = self._holds_model()
+        found = self._tool_relative("models", holds)
+        if found:
+            return found
+        beside = os.path.dirname(os.path.realpath(self.path))
+        up = os.path.join(os.path.dirname(beside), "models")
+        # None holds it: the folder beside the tool, where its docs put it, so
+        # the tool's own error (or _failure) names where it looked.
+        return up if holds(up) else os.path.join(beside, "models")
+
+    def _holds_model(self):
+        model = self.table.get("model") or self.preset.get("model", "")
+        # An ncnn model is <name>.param and <name>.bin, or <name>-x2.bin for
+        # the one it names by scale; a name that only starts the same is
+        # another model.
+        ours = re.compile(re.escape(_stem(model)) + r"(?:-x\d)?(?:\..*)?", re.DOTALL)
+
+        def holds(folder):
+            return (
+                bool(model)
+                and os.path.isdir(folder)
+                and any(ours.fullmatch(n) for n in os.listdir(folder))
+            )
+
+        holds.ours = ours
+        return holds
+
     def model_paths(self):
         """{name: path} of the files `model` names: the file or folder, at a
         path as written or a bare name beside the tool (a folder is how
@@ -327,17 +369,10 @@ class Command(Upscaler):
                 for name in sorted(names):
                     path = os.path.join(root, name)
                     files[os.path.relpath(path, where)] = path
-        stem = _stem(model)
-        # An ncnn model is <name>.param and <name>.bin, or <name>-x2.bin for
-        # the one it names by scale; a name that only starts the same is
-        # another model.
-        ours = re.compile(re.escape(stem) + r"(?:-x\d)?(?:\..*)?", re.DOTALL)
-
-        def holds(folder):
-            return os.path.isdir(folder) and any(ours.fullmatch(n) for n in os.listdir(folder))
-
-        if "{model_dir}" in self.template and self.table.get("model_dir"):
-            folder = self.table["model_dir"]
+        holds = self._holds_model()
+        ours = holds.ours
+        if "{model_dir}" in self.template:
+            folder = self.model_dir()
         else:
             # A model_dir the template never passes is not where the tool looks.
             folder = self._tool_relative("models", holds)
@@ -424,9 +459,28 @@ class Command(Upscaler):
             raise UpscalerError("%s: %s" % (self.name, e)) from e
         if r.returncode:
             tail = (r.stderr or r.stdout).strip().splitlines()[-3:]
-            raise UpscalerError("%s: exit %d: %s" % (self.name, r.returncode, " / ".join(tail)))
+            raise UpscalerError(self._failure(r.returncode, tail))
         if self.is_plugin:
             self._take_report(r.stdout)
+
+    def _failure(self, code, tail):
+        """What a failed run says: the tool, the model and the folder it was
+        sent, so a crash on a missing model reads as one."""
+        if code < 0:
+            try:
+                how = "crashed (%s)" % signal.Signals(-code).name
+            except ValueError:
+                how = "crashed (signal %d)" % -code
+        else:
+            how = "exit %d" % code
+        model = self.table.get("model") or self.preset.get("model", "")
+        where = [self.path]
+        if model:
+            where.append("model " + model)
+        if "{model_dir}" in self.template:
+            where.append("model dir " + (self.model_dir() or "none"))
+        msg = "%s: %s, %s" % (self.name, how, ", ".join(where))
+        return msg + (": " + " / ".join(tail) if tail else "")
 
     def _take_report(self, stdout):
         """The plugin's one JSON line says what really ran: the record's."""
