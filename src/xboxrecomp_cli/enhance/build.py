@@ -39,6 +39,7 @@ from . import (
     recolour,
     seams,
     tga,
+    tim2,
     detile,
     tone,
     xpr,
@@ -531,11 +532,27 @@ def _paired_rows(data, path):
     return out
 
 
-def name_rows(data, path, source=""):
+def _tim2_rows(data, path, opts):
+    """A TIM2 file's rows: per picture its exact entry under the file's
+    colours (when the options say the port binds them), then the plane."""
+    pics, skipped = tim2.pictures(data, *opts)
+    out = []
+    for t, pname in inventory.tim2_names(path, pics, skipped):
+        row = Row(t.width, t.height, "P8", t.indices, False, t.colours)
+        if t.exact and t.bits == 8 and len(t.colours) == 256:
+            out.append((pname + "/clut", row))
+        out.append((pname, row))
+    return out
+
+
+def name_rows(data, path, source="", tim2_opts=None):
     """[(name, Row)] of the textures the file holds; the same names the
-    inventory gave them (inventory.candidates, which `source` steers too)."""
+    inventory gave them (inventory.candidates, which `source` and
+    `tim2_opts` steer too)."""
     if source == "paired":
         return _paired_rows(data, path)
+    if tim2.is_tim2(data):
+        return _tim2_rows(data, path, tim2_opts or inventory.TIM2_DEFAULTS)
     if xpr.is_mix(data):
         rows = xpr.parse_mix(data, raw=True)
         return [(path + "/" + sub.lower() if sub else path, _xpr_row(d)) for sub, d, _ in rows if d]
@@ -579,8 +596,8 @@ def sources_of(picked, feeders, dumps):
             continue
         for path, data in f.items():
             try:
-                rows = name_rows(data, path, f.name)
-            except (dds.DdsError, xpr.XprError, struct.error, ValueError):
+                rows = name_rows(data, path, f.name, getattr(f, "tim2", None))
+            except (dds.DdsError, xpr.XprError, tim2.Tim2Error, struct.error, ValueError):
                 continue
             for name, row in rows:
                 for h in by_origin.get((f.name, name), ()):

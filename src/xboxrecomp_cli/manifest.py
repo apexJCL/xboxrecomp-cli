@@ -245,7 +245,7 @@ SPEC = {
     # table has no HUD set to build.
     "enhance": {},
     "enhance.textures": {
-        # The readers, in order (enhance/sources/): archive, hook, loose,
+        # The readers, in order (enhance/sources/): afs, archive, hook, loose,
         # paired, dump. Empty: the [enhance.hud] reader when it names archives, and
         # the dump.
         "sources": (STRS, []),
@@ -258,6 +258,15 @@ SPEC = {
         # fnmatch patterns, as loose, of the files holding P8 textures with
         # their palettes (enhance/paired.py), any extension.
         "paired": (STRS, []),
+        # fnmatch patterns, as loose, of the CRI AFS archives the `afs` source
+        # reads; each entry goes through `codec` and `split` (enhance/packed.py)
+        # when they are set.
+        "afs": (STRS, []),
+        "codec": (STR, ""),
+        "split": (STR, ""),
+        # How the port reads a TIM2 picture's CLUT (enhance/tim2.py).
+        "tim2_alpha": (STR, "ps2"),
+        "tim2_clut16": (STR, "5551"),
         "hook": (STR, ""),
         # Names never packed, whatever their class.
         "exclude": (STRS, []),
@@ -544,7 +553,10 @@ LANGUAGES = ("en", "ja", "de", "fr", "es", "it", "ko", "zh", "pt")
 # benches (package says the manifest has no [package]). A game without
 # [public] is not published; one without [layout] has the standard one;
 # one without [hud] has no HUD table.
-TEXTURE_SOURCES = ("archive", "hook", "loose", "paired", "dump")
+TEXTURE_SOURCES = ("afs", "archive", "hook", "loose", "paired", "dump")
+# enhance/packed.py's names (kept here so the manifest imports nothing of it).
+TEXTURE_CODECS = ("lz16w",)
+TEXTURE_SPLITS = ("offsets",)
 TEXTURE_CLASS_KEYS = ("font", "text", "ui", "world", "grid")
 OPTIONAL = {
     "package",
@@ -1585,6 +1597,16 @@ def _check_values(m):
             why = rel_path_problem(arc)
             if why:
                 errors.append("enhance.textures.archives: %r %s" % (arc, why))
+        for k, allowed in (
+            ("codec", TEXTURE_CODECS),
+            ("split", TEXTURE_SPLITS),
+            ("tim2_alpha", ("ps2", "as-is")),
+            ("tim2_clut16", ("5551", "none")),
+        ):
+            if tex[k] and tex[k] not in allowed:
+                errors.append("enhance.textures.%s: one of %s" % (k, ", ".join(allowed)))
+        if "afs" in tex["sources"] and not tex["afs"]:
+            errors.append('enhance.textures.afs: required with "afs" in sources')
         if tex["hook"]:
             why = rel_path_problem(tex["hook"])
             if why:

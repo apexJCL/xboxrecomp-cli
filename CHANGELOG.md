@@ -7,6 +7,18 @@ a release by its tag in `game.toml`'s `[cli]` table.
 
 ## [Unreleased]
 
+### Added
+- `enhance textures`: an `afs` source for CRI AFS archives (the name table
+  names each entry), with an optional entry `codec` (`lz16w`, an LZ over
+  16-bit words) and `split` (`offsets`, a u32 offset table) in
+  `[enhance.textures]`.
+- `enhance textures` reads TIM2 pictures (8- and 4-bit, 16/24/32-bit CLUTs,
+  CSM1 order): a recolour entry per plane and an exact entry under the
+  file's colours, with `tim2_alpha` and `tim2_clut16` for the port's reading
+  of the CLUT.
+- `swizzle` of a one-byte texture through a cached order: a plane's hash
+  costs a fraction of the per-texel loop.
+
 ### Fixed
 - The `realesrgan-ncnn-vulkan` and `upscayl-bin` presets pass the models
   folder (`-m {model_dir}`): their macOS builds look for a relative

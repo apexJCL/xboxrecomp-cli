@@ -1,5 +1,7 @@
 """Where textures are read: one Source interface (base.py) over the readers.
 
+  afs      CRI AFS archives under globs of game_files, each entry through
+           the game's codec and split (afs.py, ../packed.py)
   archive  IPK1 pairs under game_files (archive.py)
   hook     a stdlib script in the game's repo indexes a container the CLI
            has no reader for (hook.py)
@@ -12,6 +14,7 @@ for the HUD pack; [enhance.textures] sources lists any of them, in order.
 
 import os
 
+from .afs import AfsSource
 from .archive import IpkSource
 from .base import Entry, Source, SourceError
 from .dump import DumpSource
@@ -28,6 +31,7 @@ from .loose import LooseSource
 
 __all__ = [
     "PROTOCOL",
+    "AfsSource",
     "DumpSource",
     "Entry",
     "HookArchive",

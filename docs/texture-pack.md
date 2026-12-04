@@ -392,6 +392,48 @@ data past the texture's indices. A header that breaks any of these is
 dropped, and a file with none left is listed under "no hash" rather than
 guessed at. A container of another layout needs its own reader.
 
+## Packed archives
+
+Some games keep their textures inside archives the CLI reads itself, with no
+hook: `sources = ["afs", ...]` reads CRI AFS archives (`afs` in
+`[enhance.textures]` names them by glob). Each entry is named
+`<archive path>/<name>` from the archive's name table, or `#<index>` without
+one. Then, as the game's table says:
+
+- `codec = "lz16w"` decodes an entry that is not already split: an LZ over
+  16-bit words (a u16 flag word per 16 items, literal words and tokens of a
+  5-bit length and an 11-bit distance in words, a long form, distance 0 at
+  the end).
+- `split = "offsets"` reads an entry that starts with a table of u32 offsets
+  (its first offset is the table's length, `0xFFFFFFFF` an unused slot) as
+  its subfiles, `<entry>/<slot>`.
+
+An entry the codec or the split refuses is read as stored, and the readers
+take it by its own magic or list it under "no hash". Every entry is decoded
+in Python on each inventory and build; a disc's worth takes under a minute.
+
+### TIM2 pictures
+
+A TIM2 file (Sony's PS2 container, which some Xbox ports keep) is read for
+its indexed pictures: 8-bit and 4-bit indices with a 16-, 24- or 32-bit
+CLUT, the 256-colour CLUTs in CSM1 order. A port that uploads the indices as
+P8 hashes them swizzled, so each picture gets the entries of [Palettized
+textures](#palettized-textures):
+
+- a recolour entry under its plane, named for the picture (`<file>`, or
+  `<file>/#<n>` in a file of several);
+- an exact entry under the file's own colours, `<picture>/clut`, when the
+  CLUT has 256 colours and the game's table says the port binds them as the
+  file holds them.
+
+Two facts are the port's, so the table sets them: `tim2_alpha` (`"ps2"`
+doubles alpha, `"as-is"` keeps 0..255) and `tim2_clut16` (`"5551"`, or
+`"none"` to leave a 16-bit CLUT picture to its recolour entry). A dump
+confirms both: a picture whose exact hash it never holds while its plane is
+dumped is a sign the colours are read wrong. A picture with a mip chain is
+hashed at level 0 only, and a side that is not a power of two is listed with
+why.
+
 ## Upscalers
 
 Built in: `nearest`, `box`, `xbr` (edge-directed, for HUD art and text), `epx`,

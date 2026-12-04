@@ -20,7 +20,7 @@ import math
 import tomllib
 
 CLASSES = ("font", "text", "ui", "world")
-SOURCES = ("archive", "hook", "loose", "paired", "dump")
+SOURCES = ("afs", "archive", "hook", "loose", "paired", "dump")
 PRESETS = ("hud", "ui", "world", "all", "traced")
 # The presets a game cannot redefine: `hud` is its [enhance.hud], `traced`
 # the magnification's (traced.py).
@@ -84,6 +84,10 @@ def game_config(m):
         "archives": arcs,
         "loose": list(tex.get("loose", [])),
         "paired": list(tex.get("paired", [])),
+        "afs": list(tex.get("afs", [])),
+        "codec": tex.get("codec", ""),
+        "split": tex.get("split", ""),
+        "tim2": (tex.get("tim2_alpha") or "ps2", tex.get("tim2_clut16") or "5551"),
         "hook": tex.get("hook") or hud.get("hook", ""),
         "exclude": _low(tex.get("exclude", [])),
         "presets": dict(tex.get("presets", {})),

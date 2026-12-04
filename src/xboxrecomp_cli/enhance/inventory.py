@@ -39,13 +39,15 @@ import json
 import os
 import struct
 
-from . import classes, dds, edges, paired, recolour, swizzle, texhash, tga, tiles, traced, xpr
-from .sources import DumpSource, HookArchive, IpkSource, LooseSource, SourceError
+from . import classes, dds, edges, paired, recolour, swizzle, texhash, tga, tiles, tim2, traced, xpr
+from .sources import AfsSource, DumpSource, HookArchive, IpkSource, LooseSource, SourceError
 from .sources.dump import hash_text
 
 SCHEMA = 1
 JOINED, NOT_SEEN, UNNAMED = "joined", "not seen", "unnamed"
 FILE_NAME = "inventory.json"
+# A TIM2 file's options when the game names none (tim2.py): the PS2's.
+TIM2_DEFAULTS = ("ps2", "5551")
 # The facts a sidecar hands to the entry as they are. Dumps older than the
 # draw facts have no `bump`, `rt` or `drawn_2d`, which reads as unknown.
 SIDECAR_KEYS = (
@@ -354,12 +356,58 @@ def _from_paired(source, name, data):
     return out
 
 
-def candidates(source, name, data, reencodes=False):
+def tim2_names(name, pics, skipped):
+    """[(picture, its name)]: the file's own name for a lone picture, else
+    `<file>/#<index>`."""
+    if len(pics) + len(skipped) == 1:
+        return [(t, name) for t in pics]
+    return [(t, "%s/#%d" % (name, t.index)) for t in pics]
+
+
+def _from_tim2(source, name, data, opts):
+    """A TIM2 file's indexed pictures (tim2.py), each as the P8 a port that
+    keeps the indices uploads: a recolour candidate under its plane, and an
+    exact one, `<picture>/clut`, under the file's 256 colours when the
+    options say the port binds those."""
+    pics, skipped = tim2.pictures(data, *opts)
+    out = []
+    for t, pname in tim2_names(name, pics, skipped):
+        group = []
+        if not swizzle.is_pow2(t.width) or not swizzle.is_pow2(t.height):
+            c = Candidate(source, pname, name)
+            c.note = "%dx%d is not a power of two: the port resizes it" % (t.width, t.height)
+            c.width, c.height = t.width, t.height
+            out.append(c)
+            continue
+        plane = texhash.tex_hash(swizzle.swizzle(t.indices, t.width, t.height, 1))
+        if t.exact and t.bits == 8 and len(t.colours) == 256:
+            fold = texhash.tex_hash(tga.guest_palette(t.colours)) * 31 & texhash.MASK
+            c = Candidate(source, pname + "/clut", name)
+            c.hashes = [(1, hash_text(plane ^ fold))]
+            group.append(c)
+        c = Candidate(source, pname, name)
+        c.plane, c.indices = hash_text(plane), (t.indices, False)
+        group.append(c)
+        for c in group:
+            c.width, c.height, c.levels = t.width, t.height, 1
+            c.format, c.layout = "P8", "swizzled"
+        out += group
+    for i, why in skipped:
+        c = Candidate(source, "%s/#%d" % (name, i), name)
+        c.note = why
+        out.append(c)
+    return out
+
+
+def candidates(source, name, data, reencodes=False, tim2_opts=None):
     """The textures in one file, by what its bytes are; [] when it holds none.
-    The `paired` source's files are read for their resource headers alone."""
+    The `paired` source's files are read for their resource headers alone.
+    `tim2_opts`: (tim2_alpha, tim2_clut16), the game's [enhance.textures]."""
     try:
         if source == "paired":
             return _from_paired(source, name, data)
+        if tim2.is_tim2(data):
+            return _from_tim2(source, name, data, tim2_opts or TIM2_DEFAULTS)
         if xpr.is_mix(data):
             return _from_container(source, name, xpr.parse_mix(data, raw=True))
         if data[:4] == xpr.XPR_MAGIC:
@@ -373,7 +421,7 @@ def candidates(source, name, data, reencodes=False):
             c = Candidate(source, name)
             from_tga(c, data)
             return [c]
-    except (dds.DdsError, xpr.XprError, struct.error, ValueError) as e:
+    except (dds.DdsError, xpr.XprError, tim2.Tim2Error, struct.error, ValueError) as e:
         c = Candidate(source, name)
         c.note = str(e)
         return [c]
@@ -738,6 +786,10 @@ def open_sources(cfg, kinds, dump_dirs, game_files, repo):
             feeders.append(LooseSource(game_files, cfg["loose"]))
         elif kind == "paired":
             feeders.append(LooseSource(game_files, cfg["paired"], "paired", ()))
+        elif kind == "afs":
+            feeders.append(AfsSource(game_files, cfg["afs"], cfg["codec"], cfg["split"]))
+    for f in feeders:
+        f.tim2 = cfg.get("tim2", TIM2_DEFAULTS)
     return feeders, dumps
 
 
@@ -754,7 +806,7 @@ def scan(feeders, dumps=(), reencodes=False):
     out = []
     for src in feeders:
         for path, data in src.items():
-            for c in candidates(src.name, path, data, reencodes):
+            for c in candidates(src.name, path, data, reencodes, getattr(src, "tim2", None)):
                 if c.guess and (c.width, c.height, c.format, c.levels) not in shapes:
                     c.probe = c.top = None
                 out.append(c)

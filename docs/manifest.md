@@ -703,10 +703,15 @@ This table is optional. Without it, `enhance textures` takes what it can from `[
 
 | Key | Default | Meaning |
 |---|---|---|
-| `sources` | from `[enhance.hud]`, plus `"dump"`; else `["dump"]` | Where textures come from: `"archive"` (IPK1 pairs), `"hook"` (`[enhance.hud]`'s protocol), `"loose"` (files under `data.game_files`), `"paired"` (files holding P8 textures with their palettes), `"dump"` (a run's `RECOMP_DEBUG=tex_dump` directory). With no archive or hook, entries stay unnamed unless a loose file names them. |
+| `sources` | from `[enhance.hud]`, plus `"dump"`; else `["dump"]` | Where textures come from: `"afs"` (CRI AFS archives, through `codec` and `split`), `"archive"` (IPK1 pairs), `"hook"` (`[enhance.hud]`'s protocol), `"loose"` (files under `data.game_files`), `"paired"` (files holding P8 textures with their palettes), `"dump"` (a run's `RECOMP_DEBUG=tex_dump` directory). With no archive or hook, entries stay unnamed unless a loose file names them. |
 | `archives` | `[enhance.hud]`'s and its languages' | The archives to read, as in `[enhance.hud]`. |
 | `loose` | `[]` | fnmatch patterns of loose files, `/` separators. |
 | `paired` | `[]` | fnmatch patterns of the files `"paired"` reads, whatever their extension: each P8 texture's resource header and its palettes make an exact entry per palette and a recolour entry for the plane ([texture-pack.md](texture-pack.md#palettized-textures)). |
+| `afs` | `[]` | fnmatch patterns, `/` separators, of the CRI AFS archives under `data.game_files` that `"afs"` reads (required with it). An entry is named `<archive path>/<name>` from the archive's name table, else `#<index>` ([texture-pack.md](texture-pack.md#packed-archives)). |
+| `codec` | `""` | The codec an `"afs"` entry goes through before it is read: `"lz16w"` (an LZ over 16-bit words), or none. An entry it cannot decode is read as stored. |
+| `split` | `""` | How a decoded (or stored) entry splits into subfiles, `<entry>/<slot>`: `"offsets"` (a u32 offset table at its start), or none. |
+| `tim2_alpha` | `"ps2"` | How a TIM2 picture's 32-bit CLUT alpha reads: `"ps2"` (0x80 is opaque, so it doubles) or `"as-is"` (a port that stores 0..255). |
+| `tim2_clut16` | `"5551"` | How a TIM2 16-bit CLUT widens: `"5551"` (each field `(v << 3) \| (v >> 2)`, alpha 255 when its bit is set and 0 when clear), or `"none"` when the port widens them otherwise: such a picture gets its recolour entry only. |
 | `hook` | `[enhance.hud]`'s | The hook script; required with `"hook"`. |
 | `exclude` | `[]` | Patterns of entries left out of every pack. |
 | `classes` | `{}` | Per class (`ui`, `text`, `font`, `world`, and `grid` for a sprite sheet's fact), the name patterns that make an entry of it. `world` is special: when set, a named entry that no pattern holds is excluded. |

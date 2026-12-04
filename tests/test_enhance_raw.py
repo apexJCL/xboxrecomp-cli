@@ -65,6 +65,16 @@ def test_unswizzle_undoes_swizzle(w, h, bpp):
         assert s != rows
 
 
+def test_the_one_byte_order_cache_holds_small_sizes_compactly():
+    big = bytes(i & 0xFF for i in range(512 * 512))
+    small = big[: 64 * 64]
+    swizzle._ORDER.clear()
+    assert swizzle.unswizzle(swizzle.swizzle(big, 512, 512, 1), 512, 512, 1) == big
+    assert swizzle.unswizzle(swizzle.swizzle(small, 64, 64, 1), 64, 64, 1) == small
+    assert list(swizzle._ORDER) == [(64, 64)]
+    assert swizzle._ORDER[(64, 64)].itemsize == 4
+
+
 def test_unswizzle_refuses_what_it_cannot_hold():
     with pytest.raises(ValueError, match="powers of two"):
         swizzle.unswizzle(bytes(12), 6, 2, 1)

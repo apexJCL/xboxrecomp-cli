@@ -292,7 +292,7 @@ def _inventory_path(a):
 
 
 def _one_line_about_sources(kinds):
-    if not {"archive", "hook"} & set(kinds):
+    if not {"afs", "archive", "hook"} & set(kinds):
         if {"loose", "paired"} & set(kinds):
             return "no archive reader here: entries stay unnamed unless a loose file names them"
         return "no archive reader here: every entry stays unnamed"
