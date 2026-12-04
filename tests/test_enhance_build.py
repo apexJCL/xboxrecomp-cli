@@ -447,6 +447,7 @@ from test_enhance_raw import p8_hash, palette32, tga_file  # noqa: E402
 from test_enhance_textures import (  # noqa: E402
     A4R4G4B4,
     A8R8G8B8,
+    blocks_hash,
     dump_texture,
     game_with,
     inv_args,
@@ -2353,3 +2354,64 @@ def test_the_record_keeps_the_bytes_of_a_command_tools_model(d, capsys):
             "mymodel.param": hashlib.sha256(b"p").hexdigest(),
         }
         capsys.readouterr()
+
+
+def _chain_over(top_idx, small_idx, w=16, h=16):
+    """A DXT1 chain to 1x1: level 0 of top_idx, the smaller levels of small_idx."""
+    data, levels = dxt1_blocks(w, h, top_idx), 1
+    while w > 1 or h > 1:
+        w, h = max(1, w // 2), max(1, h // 2)
+        data += dxt1_blocks(w, h, small_idx)
+        levels += 1
+    return data, levels
+
+
+def _level0_game(names):
+    G = game_with(WORLD_TOML)
+    files = []
+    for name, small, *top in names:
+        data, levels = _chain_over(top[0] if top else 1, small)
+        files.append((name, dds_file(16, 16, b"DXT1", data, mips=levels), False))
+    write_archive(G.game_files, "media", files)
+    return G
+
+
+def test_a_mipped_file_goes_into_the_pack_under_its_level_0_key(d, capsys):
+    """BLX-1420: the index holds the file's level-0 key, not its chain's hash,
+    so the runtime's fallback finds the chain the game rebuilds."""
+    with fake_tree(d):
+        G = _level0_game([("world\\wall.dds", 2)])
+        assert textures.run(inv_args()) == 0
+        cfgp = world_config(d, '[class.world]\nscale = 2\nupscaler = "nearest"\n')
+        assert textures.run(build_args(preset="all", config=cfgp)) == 0
+        out_dir = os.path.join(G.dist, "enhance", "textures")
+        rows = pack.read_index(os.path.join(out_dir, "textures.pack"))[4]
+        top = int(blocks_hash(dxt1_blocks(16, 16, 1)), 16)
+        assert [r[0] for r in rows if r[4] & pack.KIND_MASK == pack.KIND_WORLD] == [top]
+        capsys.readouterr()
+
+
+def test_a_key_a_skipped_texture_shares_is_left_out(d, capsys):
+    """Two files over one level 0, one skipped by a rule: the runtime would
+    serve the skipped one's uploads from the other's entry, so neither is
+    written, and the record says why."""
+    with fake_tree(d):
+        G = _level0_game(
+            [("world\\wall.dds", 2), ("world\\wall_dark.dds", 3), ("world\\floor.dds", 2, 0)]
+        )
+        assert textures.run(inv_args()) == 0
+        cfgp = world_config(
+            d,
+            '[class.world]\nscale = 2\nupscaler = "nearest"\n\n'
+            '[rule."world/wall_dark*"]\nskip = true\n',
+        )
+        assert textures.run(build_args(preset="all", config=cfgp)) == 0
+        out_dir = os.path.join(G.dist, "enhance", "textures")
+        rows = pack.read_index(os.path.join(out_dir, "textures.pack"))[4]
+        top = int(blocks_hash(dxt1_blocks(16, 16, 1)), 16)
+        assert [r[0] for r in rows] == [int(blocks_hash(dxt1_blocks(16, 16, 0)), 16)]
+        rec = tomllib.loads(open(os.path.join(out_dir, "textures-pack.toml"), "rb").read().decode())
+        assert rec["dropped_top"] == [
+            {"key": "%016X" % top, "built": ["world/wall.dds"], "skipped": ["world/wall_dark.dds"]}
+        ]
+        assert "1 level-0 keys left out" in capsys.readouterr().out

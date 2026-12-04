@@ -344,6 +344,9 @@ def _summary(doc, path, full):
         out.append("  %-6s %8d %9d %12d" % (c, r["entries"], r["packable"], r["texels"]))
     if skipped:
         out.append("  skipped: " + ", ".join("%s %d" % (k, skipped[k]) for k in sorted(skipped)))
+    by_top = [e for e in rows if any(o.get("by") == "top" for o in e.get("origins", ()))]
+    if by_top:
+        out.append("  joined by level 0 (the game rebuilt the small levels): %d" % len(by_top))
     variants = [e for e in rows if e.get("palette_variants", 0) > 1]
     if variants:
         images = round(sum(1 / e["palette_variants"] for e in variants))
@@ -734,7 +737,12 @@ def run_build(a):
             host.say(line)
         return 0
     host.require(G.xbe, "enhance textures build")
-    picked = build.filter_only(estimate.treated(doc["entries"], preset, config, cfg), a.only or [])
+    treat = estimate.treated(doc["entries"], preset, config, cfg)
+    picked = build.filter_only(treat, a.only or [])
+    if not picked:
+        raise CliError("preset %s: no entry to build" % preset)
+    skipped = build.skipped_of(doc["entries"], treat, preset, cfg)
+    picked, shared_top, dropped_top = build.key_by_top(picked, config, skipped)
     if not picked:
         raise CliError("preset %s: no entry to build" % preset)
     is_hud = preset == "hud"
@@ -793,6 +801,16 @@ def run_build(a):
     )
     for line in build.fallback_notes(fell) + build.notes_of(picked, ups):
         host.say("  " + line)
+    if dropped_top:
+        host.say(
+            "  %d level-0 keys left out: a texture the rules skip has the same level 0"
+            " (dropped_top in %s)" % (len(dropped_top), toml_name)
+        )
+    if shared_top:
+        host.say(
+            "  %d level-0 keys shared by textures of other names: one entry each"
+            " (shared_top in %s)" % (len(shared_top), toml_name)
+        )
     made = build.Build(
         picked, config, cfg, feeders, dumps, spill, jobs, font, ups, each_note=a.notes
     )
@@ -823,7 +841,7 @@ def run_build(a):
         spill.discard()
     pack.read_index(path)
     defaulted = build.wrap_defaulted(picked, made.entries)
-    fallen = {int(e["hash"], 16): t["fell_back"] for e, t in picked if "fell_back" in t}
+    fallen = {int(build.pack_key(e), 16): t["fell_back"] for e, t in picked if "fell_back" in t}
     ctx = {
         "tool": "xboxrecomp-cli " + __version__,
         "scale": scale,
@@ -839,6 +857,8 @@ def run_build(a):
         "fell_back": {e.hash: fallen[e.hash] for e in made.entries if e.hash in fallen},
         "languages": languages,
         "only": list(a.only or ()),
+        "shared_top": shared_top,
+        "dropped_top": dropped_top,
         "upscalers": made.upscalers,
         "font": made.font_info,
     }

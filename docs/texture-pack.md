@@ -27,8 +27,10 @@ machine, for you.
 
 1. `mygame enhance textures inventory --dump DIR ...`: every texture of the
    sources and dumps, with the hash the runtime looks up. A dump comes from a
-   run with `RECOMP_DEBUG=tex_dump=DIR`. Dump the scenes you care about: a
-   texture the game changes on load has no known hash until a dump holds it.
+   run with `RECOMP_DEBUG=tex_dump=DIR`. A mipped file is keyed by its level 0
+   (see [Level-0 keys](#level-0-keys)), so most games need few dumps or none;
+   a texture the game resizes or builds at run time has no known hash until
+   a dump holds it.
 2. `mygame enhance textures estimate --preset P`: bytes per class, VRAM per
    dumped scene and minutes, before any of it is spent.
 3. `mygame enhance textures compare`: optional. The same crops through every
@@ -351,6 +353,42 @@ edits = "textures.edits.pack"
   hashes are added over the pack.
 - `package` ships the pack, not an edit pack: keep yours in your own
   `textures` folder.
+
+## Level-0 keys
+
+A game's load often rebuilds the small levels of a file's mip chain: it
+re-encodes the levels under 4x4, generates the levels a short file lacks, and
+each draw's LOD clamp decides how many levels the runtime hashes. So the full
+hash of the upload is in no file. Level 0 stays the file's bytes, and the
+runtime (toolkit texture-pack.md, "Level-0 key") looks a missed upload up
+once more by the hash of level 0 alone. The build therefore writes a mipped
+file's entry under its level-0 key (the inventory's `top`), and one entry
+serves every chain the game builds on it. An entry only a dump holds keeps
+the dumped hash.
+
+The inventory joins a dump to its file by the full hash first, then by the
+sidecar's `top_hash`, and, for a dump older than it, by level 0's decoded
+texels, exactly (origins marked `by: top`; a near match is no join, since
+the entry would trade the dump's exact hash for a key its upload lacks).
+Name rules then reach those textures, and a `hash:` rule may name the dumped
+hash or the level-0 key.
+
+Two files may hold the same level 0 under other names (a shared sky, one
+file in two archives). They make one pack entry: the one whose rule comes
+first in the config, then the one with more levels, then one a dump saw,
+then the first name. The build prints how many keys were shared, and the
+record lists each under `[[shared_top]]` with the names and the one kept,
+since their rules may differ.
+
+A key that a texture the rules skip also holds (a skip rule, a skip fact, a
+class switched off, a language not picked) is not written at all: the
+runtime's fallback would serve the skipped texture's uploads from it. The
+build prints how many keys it left out, and the record lists each under
+`[[dropped_top]]` with the names built and skipped.
+
+A pack keyed this way on a runtime without the fallback matches only the
+uploads of one level. Files the game resizes on load (sides not powers of
+two) have no level-0 key; they still need a dump.
 
 ## Palettized textures
 

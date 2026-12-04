@@ -31,6 +31,15 @@ under 4, so none is flagged). A dump still names such a file, by comparing one
 small decoded level and then level 0 (`by: content`), and the dump's hash is
 then the real one.
 
+A game's load often rebuilds the small levels of a chain (re-encodes those
+under 4x4, generates the levels a short file lacks) and each draw's LOD clamp
+decides how many levels are hashed, but level 0 stays the file's bytes. The
+runtime looks a missed upload up once more by the hash of level 0 alone
+(toolkit texture-pack.md, "Level-0 key"), so each file texture also has a
+`top` key, its one-level prefix hash, which the pack uses for it. A dump the
+exact hashes miss joins its file by that key (`by: top`): from the sidecar's
+`top_hash`, or in a dump older than it by level 0's decoded texels.
+
 inventory.json holds names, hashes, sizes, formats, classes, facts and use
 counts, never a texel.
 """
@@ -39,7 +48,21 @@ import json
 import os
 import struct
 
-from . import classes, dds, edges, paired, recolour, swizzle, texhash, tga, tiles, tim2, traced, xpr
+from . import (
+    classes,
+    dds,
+    edges,
+    paired,
+    raw,
+    recolour,
+    swizzle,
+    texhash,
+    tga,
+    tiles,
+    tim2,
+    traced,
+    xpr,
+)
 from .sources import AfsSource, DumpSource, HookArchive, IpkSource, LooseSource, SourceError
 from .sources.dump import hash_text
 
@@ -66,6 +89,7 @@ SIDECAR_KEYS = (
     "rt",
     "bump",
     "drawn_2d",
+    "top_hash",
 )
 
 DDPF_ALPHA = 0x2
@@ -102,6 +126,7 @@ class Candidate:
 
     __slots__ = ("source", "name", "entry", "width", "height", "levels", "format", "layout")
     __slots__ += ("hashes", "note", "guess", "probe", "top", "palettes", "plane", "indices")
+    __slots__ += ("top_key",)
 
     def __init__(self, source, name, entry=""):
         self.source = source
@@ -126,6 +151,10 @@ class Candidate:
         # (its bytes, swizzled?) to name a dump's P8 by its colours.
         self.plane = ""
         self.indices = None
+        # The level-0 key (the runtime's fallback) when level 0 is the
+        # guest's bytes; `top` then holds those bytes while a dump without
+        # `top_hash` may need them (scan).
+        self.top_key = ""
 
 
 def _prefix_hashes(data, extents):
@@ -188,10 +217,12 @@ def from_dds(c, data, reencodes=False):
         c.hashes = _prefix_hashes(d.data, ext)
         npot = not swizzle.is_pow2(d.width) or not swizzle.is_pow2(d.height)
         small = d.levels > 1 and any(min(w, h) < 4 for w, h in sizes)
+        c.top = d.data[: ext[0]]
         if npot or (reencodes and small):
             c.guess = True
             c.probe = _probe(d.data, sizes, ext)
-            c.top = d.data[: ext[0]]
+        # A re-encode spares level 0; a resize does not.
+        _set_top(c, not npot)
         return
     c.layout = "swizzled"
     if not swizzle.is_pow2(d.width) or not swizzle.is_pow2(d.height):
@@ -208,6 +239,16 @@ def from_dds(c, data, reencodes=False):
         guest.append(swizzle.swizzle(d.data[off : off + n], w, h, bpp))
         off += n
     c.hashes = _prefix_hashes(b"".join(guest), [len(g) for g in guest])
+    c.top = guest[0]
+    _set_top(c, True)
+
+
+def _set_top(c, ok):
+    """The candidate's level-0 key, when its level 0 is the guest's bytes. A
+    one-level file's hash is that key already, and still names the dumps of
+    the chains the game generates under it."""
+    if ok and c.hashes:
+        c.top_key = c.hashes[0][1]
 
 
 def from_tga(c, data):
@@ -243,12 +284,11 @@ def _probe(data, sizes, ext):
     return 0, b""
 
 
-def _same_level(rgba, bgra):
-    """Whether a decoded level is the dumped one, within the decoders' rounding.
-    A fully transparent texel's color means nothing."""
+def _same_level(rgba, bgra, tol=PROBE_TOLERANCE):
+    """Whether a decoded level is the dumped one, within the decoders' rounding
+    (tol). A fully transparent texel's color means nothing."""
     if len(rgba) != len(bgra):
         return False
-    tol = PROBE_TOLERANCE
     for i in range(0, len(rgba), 4):
         if abs(rgba[i + 3] - bgra[i + 3]) > tol:
             return False
@@ -296,6 +336,7 @@ def _name_by_content(guesses, entries, texture_of):
                     if not _same_level(top, _dump_level(texture_of[e["hash"]], 0)):
                         continue
                 e["origins"].append(dict(_origin(c), by="content"))
+                _keep_top(e, c)
                 hit = True
         if not hit:
             left.append(c)
@@ -327,6 +368,8 @@ def _from_xpr_dds(c, t):
         bpp = next(b for n, b in xpr.RAW_FORMATS.values() if n == t.fourcc)
         ext = [w * h * bpp for w, h in sizes]
     c.hashes = _prefix_hashes(t.data, ext)
+    c.top = t.data[: ext[0]]
+    _set_top(c, True)
 
 
 def _from_paired(source, name, data):
@@ -565,13 +608,18 @@ def join(cands, dumps):
     dumped = set(entries)
     unhashed = []
     texture_of = {}
+    by_top = {}
     for d in dumps:
         for h, t in d.textures.items():
             if t.path:
                 texture_of.setdefault(h, t)
+            top = str(t.meta.get("top_hash") or "").upper()
+            if top:
+                by_top.setdefault(top, set()).add(h)
     rest = []
     guesses = []
     planes = []
+    tops = []
     for c in cands:
         if c.plane:
             planes.append(c)
@@ -593,16 +641,33 @@ def join(cands, dumps):
             if not c.plane:
                 unhashed.append(c)
             continue
-        hit = [(lv, h) for lv, h in c.hashes if h in dumped]
-        for _, h in hit:
+        hit = [h for _, h in c.hashes if h in dumped]
+        for h in hit:
             e = entries[h]
             e["status"] = JOINED
             e["origins"].append(_origin(c))
+            _keep_top(e, c)
+        # Other chains of the same file (another draw's LOD clamp, levels the
+        # game rebuilt) by the sidecar's level-0 key.
+        for h in sorted(by_top.get(c.top_key, ())) if c.top_key else ():
+            if h in hit:
+                continue
+            e = entries[h]
+            e["status"] = JOINED
+            e["origins"].append(dict(_origin(c), by="top"))
+            _keep_top(e, c)
+            hit.append(h)
+        if c.top is not None:
+            tops.append(c)
         if hit:
             continue
         (guesses if c.guess else rest).append(c)
     named = set(id(c) for c in _name_by_content(guesses, entries, texture_of))
     rest += [c for c in guesses if id(c) in named]
+    # And by level 0's texels in a dump older than `top_hash`: every
+    # candidate, since one a dump named exactly may have other chains too.
+    joined = _join_by_top(tops, entries, texture_of)
+    rest = [c for c in rest if id(c) not in joined]
     for c in rest:
         # Not seen: keyed by the whole chain, the prefixes kept so a later
         # dump, or whoever reads the list, can tell a wrong hash from an
@@ -626,11 +691,108 @@ def join(cands, dumps):
             }
             if len(c.hashes) > 1:
                 e["prefixes"] = [{"levels": lv, "hash": p} for lv, p in c.hashes]
-            if c.guess:
+            # A guess's chain is not the guest's, but a level 0 that is
+            # keys the entry all the same.
+            if c.guess and not c.top_key:
                 e["hash_guess"] = True
+            _keep_top(e, c)
         e["origins"].append(_origin(c))
     _plane_entries(entries, planes, dumps)
     return entries, unhashed
+
+
+def _keep_top(e, c):
+    """The entry's pack key: its file's level 0 (the runtime's fallback finds
+    every chain of it), unless that is the entry's hash already."""
+    if c.top_key and c.top_key != e["hash"] and "top" not in e:
+        e["top"] = c.top_key
+
+
+def _block_texels(fourcc, data, w, bx, by):
+    """RGBA of one 4x4 DXT block of a level, with its (x, y) origin."""
+    bb = dds.BLOCK_BYTES[fourcc]
+    off = (by * ((w + 3) // 4) + bx) * bb
+    return dds.decode_level(fourcc, 4, 4, data[off : off + bb], nv2a=True)
+
+
+def _same_block(rgba, bgra, w, h, bx, by, tol=0):
+    """Whether a decoded 4x4 block is the dumped level's there (_same_level)."""
+    for k in range(16):
+        x, y = bx * 4 + (k & 3), by * 4 + (k >> 2)
+        if x >= w or y >= h:
+            continue
+        i, j = k * 4, (y * w + x) * 4
+        if abs(rgba[i + 3] - bgra[j + 3]) > tol:
+            return False
+        if rgba[i + 3] == 0:
+            continue
+        if (
+            abs(rgba[i] - bgra[j + 2]) > tol
+            or abs(rgba[i + 1] - bgra[j + 1]) > tol
+            or abs(rgba[i + 2] - bgra[j]) > tol
+        ):
+            return False
+    return True
+
+
+def _top_rgba(c):
+    """Level 0 of a candidate kept for the comparison, as RGBA, or None."""
+    if c.layout == "dxt":
+        return dds.decode_level(c.format.encode(), c.width, c.height, c.top, nv2a=True)
+    if not raw.bytes_per_texel(c.format):
+        return None
+    return raw.decode_level(c.format, c.width, c.height, c.top, True, None)
+
+
+def _join_by_top(cands, entries, texture_of):
+    """Join the unnamed mipped dumps that carry no `top_hash` (dumps older
+    than it) to the file whose level 0 their level 0 decodes as, texel for
+    texel with the runtime's own widening (dds nv2a): the load rebuilt only
+    the small levels. Exact, not within the rounding _name_by_content
+    allows: the join re-keys the entry to the file's level-0 key, so a near
+    match would trade the dump's exact hit for a key the game's upload never
+    has. Returns the ids of the candidates that joined one."""
+    wanted = {}
+    for h, e in entries.items():
+        t = texture_of.get(h)
+        if e["status"] == UNNAMED and t is not None and _wants_top(t):
+            wanted.setdefault((e["width"], e["height"], e.get("format")), []).append(e)
+    joined = set()
+    if not wanted:
+        return joined
+    top_of = {}
+    for c in cands:
+        rows = wanted.get((c.width, c.height, c.format)) if c.top_key and c.top else None
+        if not rows:
+            continue
+        w, h = c.width, c.height
+        bw, bh = (w + 3) // 4, (h + 3) // 4
+        # Five blocks of level 0 first, the corners and the centre: they rule
+        # out nearly every other file before the whole level is decoded.
+        spots = sorted({(0, 0), (bw - 1, 0), (0, bh - 1), (bw - 1, bh - 1), (bw // 2, bh // 2)})
+        blocks = None
+        rgba = None
+        for e in rows:
+            if e["status"] != UNNAMED:
+                continue
+            if e["hash"] not in top_of:
+                top_of[e["hash"]] = _dump_level(texture_of[e["hash"]], 0)
+            bgra = top_of[e["hash"]]
+            if c.layout == "dxt":
+                fourcc = c.format.encode()
+                if blocks is None:
+                    blocks = [_block_texels(fourcc, c.top, w, bx, by) for bx, by in spots]
+                if not all(_same_block(b, bgra, w, h, *s) for b, s in zip(blocks, spots)):
+                    continue
+            if rgba is None:
+                rgba = _top_rgba(c) or b""
+            if not _same_level(rgba, bgra, 0):
+                continue
+            e["status"] = JOINED
+            e["origins"].append(dict(_origin(c), by="top"))
+            _keep_top(e, c)
+            joined.add(id(c))
+    return joined
 
 
 def _same_colours(idx, words):
@@ -793,22 +955,44 @@ def open_sources(cfg, kinds, dump_dirs, game_files, repo):
     return feeders, dumps
 
 
+def _wants_top(t):
+    """Whether a dumped texture may join a file by level 0's decoded texels:
+    mipped, its texels dumped, and no `top_hash` to join by."""
+    m = t.meta
+    return (
+        bool(t.path)
+        and (m.get("levels") or 1) > 1
+        and not m.get("top_hash")
+        and not m.get("cube")
+        and m.get("layout") in ("dxt", "swizzled")
+        and m.get("format") != "P8"
+    )
+
+
 def scan(feeders, dumps=(), reencodes=False):
-    """Every candidate of the feeders, in their order. A guess keeps its blocks
-    only if a dump holds that shape, the one case they are compared: a game has
-    thousands, and every file's level 0 would stay in memory."""
+    """Every candidate of the feeders, in their order. A candidate keeps its
+    level 0 bytes only if a dump may be compared with it: a guess when a dump
+    holds its shape, a mipped file when a dump without `top_hash` has its size
+    and format. A game has thousands, and every file's level 0 would stay in
+    memory."""
     shapes = set()
+    tops = set()
     for d in dumps:
         for t in d.textures.values():
             if t.path:
                 m = t.meta
                 shapes.add((m["width"], m["height"], m.get("format"), m.get("levels") or 1))
+                if _wants_top(t):
+                    tops.add((m["width"], m["height"], m.get("format")))
     out = []
     for src in feeders:
         for path, data in src.items():
             for c in candidates(src.name, path, data, reencodes, getattr(src, "tim2", None)):
-                if c.guess and (c.width, c.height, c.format, c.levels) not in shapes:
-                    c.probe = c.top = None
+                guess = c.guess and (c.width, c.height, c.format, c.levels) in shapes
+                if c.guess and not guess:
+                    c.probe = None
+                if not guess and not (c.top_key and (c.width, c.height, c.format) in tops):
+                    c.top = None
                 out.append(c)
     return out
 

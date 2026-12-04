@@ -71,16 +71,21 @@ def parse(data):
     return Dds(width, height, levels, fourcc if pf_flags & DDPF_FOURCC else b"", data[HEADER:])
 
 
-def _rgb565(v):
+def _rgb565(v, nv2a=False):
     r = (v >> 11) & 0x1F
     g = (v >> 5) & 0x3F
     b = v & 0x1F
+    if nv2a:
+        # The runtime's d3d8_expand_channel: v * 255 / max, floored. It is
+        # one below the bit copy for some values, which a decoded level-0
+        # join must not mistake for a different texture.
+        return (r * 255 // 31, g * 255 // 63, b * 255 // 31)
     return ((r << 3) | (r >> 2), (g << 2) | (g >> 4), (b << 3) | (b >> 2))
 
 
-def _colors(c0, c1, opaque_only):
-    r0, g0, b0 = _rgb565(c0)
-    r1, g1, b1 = _rgb565(c1)
+def _colors(c0, c1, opaque_only, nv2a=False):
+    r0, g0, b0 = _rgb565(c0, nv2a)
+    r1, g1, b1 = _rgb565(c1, nv2a)
     cols = [(r0, g0, b0, 255), (r1, g1, b1, 255)]
     if c0 > c1 or opaque_only:
         cols.append(((2 * r0 + r1) // 3, (2 * g0 + g1) // 3, (2 * b0 + b1) // 3, 255))
@@ -91,8 +96,9 @@ def _colors(c0, c1, opaque_only):
     return cols
 
 
-def decode_level(fourcc, w, h, block):
-    """One DXT level to RGBA bytes."""
+def decode_level(fourcc, w, h, block, nv2a=False):
+    """One DXT level to RGBA bytes. nv2a: widen 565 colours as the runtime's
+    decoder does, so the texels equal a texture dump's bit for bit."""
     bb = BLOCK_BYTES[fourcc]
     bw, bh = (w + 3) // 4, (h + 3) // 4
     out = bytearray(w * h * 4)
@@ -101,18 +107,18 @@ def decode_level(fourcc, w, h, block):
         for bx in range(bw):
             if fourcc == b"DXT1":
                 c0, c1, idx = struct.unpack_from("<HHI", block, off)
-                cols = _colors(c0, c1, False)
+                cols = _colors(c0, c1, False, nv2a)
                 alphas = None
             elif fourcc == b"DXT3":
                 a = struct.unpack_from("<Q", block, off)[0]
                 c0, c1, idx = struct.unpack_from("<HHI", block, off + 8)
-                cols = _colors(c0, c1, True)
+                cols = _colors(c0, c1, True, nv2a)
                 alphas = [((a >> (4 * k)) & 0xF) * 17 for k in range(16)]
             else:
                 a0, a1 = block[off], block[off + 1]
                 bits = int.from_bytes(block[off + 2 : off + 8], "little")
                 c0, c1, idx = struct.unpack_from("<HHI", block, off + 8)
-                cols = _colors(c0, c1, True)
+                cols = _colors(c0, c1, True, nv2a)
                 if a0 > a1:
                     table = [a0, a1] + [((7 - k) * a0 + k * a1) // 7 for k in range(1, 7)]
                 else:

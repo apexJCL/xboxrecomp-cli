@@ -728,7 +728,7 @@ This table is optional. Without it, `enhance textures` takes what it can from `[
 | `classes` | `{}` | Per class (`ui`, `text`, `font`, `world`, and `grid` for a sprite sheet's fact), the name patterns that make an entry of it. `world` is special: when set, a named entry that no pattern holds is excluded. |
 | `presets` | `{}` | The game's own presets: a list of classes and name patterns. `hud` and `traced` cannot be redefined. |
 | `preview` | `[]` | The game's picks for comparing upscalers: name patterns or hashes, first among `enhance textures compare`'s samples. |
-| `reencodes_small_levels` | `false` | The game's load re-encodes the levels under 4x4 of a DDS mip chain. Such a file's hash is then a guess: it joins a dump by content, and stays `needs_dump` until one holds it. Set it when a dump shows it: chains of the game's DDS files with no hash match, while the rest match. |
+| `reencodes_small_levels` | `false` | The game's load re-encodes the levels under 4x4 of a DDS mip chain. Such a file's chain hash is then a guess: it joins a dump by content. Its level 0 is not re-encoded, so its pack entry goes under the level-0 key and needs no dump (texture-pack.md, "Level-0 keys"). Set it when a dump shows it: chains of the game's DDS files with no hash match, while the rest match. |
 
 The owner's choices are not here: `config/enhance-textures.toml` (classes, rules, upscalers) and its untracked `enhance-textures.local.toml` are theirs. See [texture-pack.md](texture-pack.md).
 

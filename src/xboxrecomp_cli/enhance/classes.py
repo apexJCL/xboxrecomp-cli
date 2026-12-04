@@ -276,7 +276,8 @@ def parse_config(text):
 
 def _rule_matches(key, e):
     if key.lower().startswith("hash:"):
-        return key[5:].upper() == e["hash"]
+        # The dumped hash, or the file's level-0 key the pack writes.
+        return key[5:].upper() in (e["hash"], e.get("top"))
     return matches(e, _low([key]))
 
 

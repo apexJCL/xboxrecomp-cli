@@ -8,6 +8,7 @@ import json
 import os
 import struct
 import sys
+import tomllib
 
 import pytest
 
@@ -17,6 +18,7 @@ from test_enhance import dds_file, dxt1_blocks, mix_file, write_archive  # noqa:
 
 from xboxrecomp_cli import host, manifest  # noqa: E402
 from xboxrecomp_cli.enhance import (  # noqa: E402
+    build,
     classes,
     dds,
     estimate,
@@ -365,11 +367,216 @@ def test_a_reencoded_chain_is_named_by_content(d):
             {"source": "media", "name": "dds/same.dds", "levels": levels, "by": "content"}
         ]
         left = e[blocks_hash(other)]
-        assert left["status"] == inventory.NOT_SEEN and left["hash_guess"]
+        # Its chain is a guess, but level 0 is the guest's bytes: the pack
+        # keys it by level 0 (BLX-1420), which the runtime's fallback finds.
+        assert left["status"] == inventory.NOT_SEEN and "hash_guess" not in left
+        assert left["top"] == blocks_hash(other[:128]) and not left["skip"]
+        assert got["top"] == blocks_hash(same[:128])
+
+
+def test_a_resized_dxt_still_needs_a_dump(d):
+    """A DXT file whose sides are not powers of two: the load resizes level 0
+    too, so no key of its bytes is the guest's and the entry waits for a dump."""
+    with fake_tree(d):
+        G = game_with()
+        data = dxt1_blocks(12, 8, 1) + dxt1_blocks(6, 4, 1)
+        files = [("dds\\npot.dds", dds_file(12, 8, b"DXT1", data, mips=2), 0)]
+        write_archive(G.game_files, "media", files)
+        textures.run(inv_args())
+        (left,) = load_doc(G)["entries"]
+        assert left["hash_guess"] and "top" not in left
         assert left["skip"] == "needs_dump"
         # A rule cannot bring it in: an entry under this hash would match nothing.
-        config = {"rule": {"dds/other*": {"skip": False}}}
+        config = {"rule": {"dds/npot*": {"skip": False}}}
         assert classes.treatment(left, config)["skip"] == "needs_dump"
+
+
+def _rebuilt(w, h, idx, small_idx):
+    """A file's chain (level 0 of `idx`, the rest of 1) and the dump of the
+    game's upload: level 0 the file's, every smaller level rebuilt with
+    `small_idx`, as a load that re-encodes or generates them."""
+    file_data, _, levels = chain(w, h, idx)
+    top = dxt1_blocks(w, h, idx)
+    px = bgra(bytes(dds.decode_level(b"DXT1", w, h, top)))
+    lw, lh = w, h
+    for _ in range(levels - 1):
+        lw, lh = max(1, lw // 2), max(1, lh // 2)
+        px += bgra(bytes(dds.decode_level(b"DXT1", lw, lh, dxt1_blocks(lw, lh, small_idx))))
+    return file_data, top, px, levels
+
+
+def test_a_dump_joins_its_file_by_top_hash(d):
+    """BLX-1420: the small levels are the game's, so no hash of the file is
+    the dump's; the sidecar's top_hash is the file's level-0 key."""
+    with fake_tree(d):
+        G = game_with()
+        data, top, px, levels = _rebuilt(16, 16, 1, 3)
+        write_archive(
+            G.game_files, "media", [("dds\\a.dds", dds_file(16, 16, b"DXT1", data, mips=levels), 0)]
+        )
+        dump = os.path.join(d, "scene")
+        # No texels: the key alone joins it.
+        dump_texture(dump, "00000000000000AB", 16, 16, levels=levels, top_hash=blocks_hash(top))
+        textures.run(inv_args(dump=[dump]))
+        e = by_hash(load_doc(G))
+        got = e["00000000000000AB"]
+        assert got["status"] == inventory.JOINED and got["top"] == blocks_hash(top)
+        assert got["origins"] == [
+            {"source": "media", "name": "dds/a.dds", "levels": levels, "by": "top"}
+        ]
+        assert build.pack_key(got) == blocks_hash(top)
+        # The file is not listed again as not seen.
+        assert len(e) == 1
+
+
+def test_an_older_dump_joins_its_file_by_level_0(d):
+    """A dump with no top_hash: level 0's decoded texels name the file, and
+    a file whose level 0 differs is left alone."""
+    with fake_tree(d):
+        G = game_with()
+        data, top, px, levels = _rebuilt(16, 16, 1, 3)
+        other, _, _ = chain(16, 16, 2)
+        write_archive(
+            G.game_files,
+            "media",
+            [
+                ("dds\\a.dds", dds_file(16, 16, b"DXT1", data, mips=levels), 0),
+                ("dds\\b.dds", dds_file(16, 16, b"DXT1", other, mips=levels), 0),
+            ],
+        )
+        dump = os.path.join(d, "scene")
+        dump_texture(dump, "00000000000000AC", 16, 16, levels=levels, texels=px)
+        textures.run(inv_args(dump=[dump]))
+        e = by_hash(load_doc(G))
+        got = e["00000000000000AC"]
+        assert got["status"] == inventory.JOINED and got["top"] == blocks_hash(top)
+        assert [(o["name"], o["by"]) for o in got["origins"]] == [("dds/a.dds", "top")]
+        left = e[blocks_hash(other)]
+        assert left["status"] == inventory.NOT_SEEN
+        assert left["top"] == blocks_hash(other[:128])
+
+
+def test_an_older_dump_near_its_file_stays_unnamed(d):
+    """Level 0 one step off in one texel is no join: the entry would move to
+    the file's level-0 key and lose the exact hit of its dumped hash."""
+    with fake_tree(d):
+        G = game_with()
+        data, top, px, levels = _rebuilt(16, 16, 1, 3)
+        write_archive(
+            G.game_files, "media", [("dds\\a.dds", dds_file(16, 16, b"DXT1", data, mips=levels), 0)]
+        )
+        near = bytearray(px)
+        near[0] = near[0] + 1 if near[0] < 255 else 254
+        dump = os.path.join(d, "scene")
+        dump_texture(dump, "00000000000000AF", 16, 16, levels=levels, texels=bytes(near))
+        textures.run(inv_args(dump=[dump]))
+        got = by_hash(load_doc(G))["00000000000000AF"]
+        assert got["status"] == inventory.UNNAMED and "top" not in got
+        assert build.pack_key(got) == "00000000000000AF"
+
+
+def test_name_rules_reach_an_entry_joined_by_level_0(d):
+    with fake_tree(d):
+        G = game_with()
+        data, top, px, levels = _rebuilt(16, 16, 1, 3)
+        write_archive(
+            G.game_files,
+            "media",
+            [("dds\\sky.dds", dds_file(16, 16, b"DXT1", data, mips=levels), 0)],
+        )
+        dump = os.path.join(d, "scene")
+        dump_texture(dump, "00000000000000AD", 16, 16, levels=levels, texels=px)
+        textures.run(inv_args(dump=[dump]))
+        got = by_hash(load_doc(G))["00000000000000AD"]
+        t = classes.treatment(got, {"rule": {"dds/sky*": {"upscaler": "nearest"}}})
+        assert t["rules"] == ["dds/sky*"] and t["upscaler"] == "nearest"
+        # A hash rule may name the level-0 key as well as the dumped hash.
+        t = classes.treatment(got, {"rule": {"hash:" + got["top"]: {"scale": 3}}})
+        assert t["scale"] == 3
+
+
+def test_entries_sharing_a_level_0_key_keep_one():
+    """Two names over the same level 0: one pack entry, the rule's first, and
+    the key listed for the record; one file under two chains is no report."""
+
+    def ent(h, name, top, status="not seen"):
+        return {"hash": h, "top": top, "status": status, "origins": [{"name": name}]}
+
+    a = ent("01", "dds/a_sky.dds", "AA")
+    b = ent("02", "dds/b_sky.dds", "AA")
+    c1 = ent("03", "dds/c.dds", "CC", "joined")
+    c2 = ent("04", "dds/c.dds", "CC", "joined")
+    solo = {"hash": "05", "status": "unnamed", "origins": []}
+    # One file in two archives is no report either.
+    d1 = ent("06", "rd21/d.dds", "DD")
+    d2 = ent("07", "mix/r01.mix/d", "DD")
+    config = {"rule": {"dds/x*": {}, "dds/b_*": {"scale": 3}}}
+    picked = [(a, {"rules": []}), (b, {"rules": ["dds/b_*"]}), (c2, {}), (c1, {}), (solo, {})]
+    picked += [(d1, {}), (d2, {})]
+    out, shared, dropped = build.key_by_top(picked, config)
+    assert dropped == []
+    assert [(build.pack_key(e), e["hash"]) for e, _ in out] == [
+        ("05", "05"),
+        ("AA", "02"),
+        ("CC", "03"),
+        ("DD", "07"),
+    ]
+    assert shared == [
+        {"key": "AA", "chosen": "dds/b_sky.dds", "names": ["dds/a_sky.dds", "dds/b_sky.dds"]}
+    ]
+    # Without a rule between them, the first name.
+    out, shared, _ = build.key_by_top([(b, {}), (a, {})], {})
+    assert out[0][0] is a and shared[0]["chosen"] == "dds/a_sky.dds"
+    # Between rules alike, the longer chain: a `keep` class keeps its levels.
+    short = dict(ent("08", "dds/a_one.dds", "EE"), levels=1)
+    full = dict(ent("09", "dds/b_full.dds", "EE"), levels=5)
+    out, _, _ = build.key_by_top([(short, {}), (full, {})], {})
+    assert out[0][0] is full
+
+
+def test_a_key_a_skipped_entry_holds_is_dropped():
+    """A skip rule on one name must not be undone by the fallback serving
+    its uploads from another name's entry of the same level 0."""
+
+    def ent(h, name):
+        return {
+            "hash": h,
+            "top": "00000000000000AA",
+            "class": "world",
+            "status": "joined",
+            "levels": 7,
+            "facts": [],
+            "origins": [{"name": name, "source": "files", "levels": 7}],
+        }
+
+    a = ent("0000000000000001", "tex/a_sky02.dds")
+    b = ent("0000000000000002", "tex/a_hikari01.dds")
+    config = classes.parse_config('[rule."hash:0000000000000001"]\nskip = true\n')
+    cfg = {"presets": {}, "hud": {}, "classes": {}, "language_of": {}}
+    picked = estimate.treated([a, b], "world", config, cfg)
+    assert [e["hash"] for e, _ in picked] == [b["hash"]]
+    skipped = build.skipped_of([a, b], picked, "world", cfg)
+    out, shared, dropped = build.key_by_top(picked, config, skipped)
+    assert out == [] and shared == []
+    assert dropped == [
+        {"key": "00000000000000AA", "built": ["tex/a_hikari01.dds"], "skipped": ["tex/a_sky02.dds"]}
+    ]
+
+
+def test_a_hash_rule_reaches_an_entry_by_its_level_0_key():
+    e = {
+        "hash": "0000000000000001",
+        "top": "00000000000000AA",
+        "class": "world",
+        "status": "joined",
+        "levels": 7,
+        "facts": [],
+        "origins": [{"name": "tex/a.dds", "source": "files", "levels": 7}],
+    }
+    config = classes.parse_config('[rule."hash:00000000000000AA"]\nscale = 3\n')
+    cfg = {"presets": {}, "hud": {}, "classes": {}, "language_of": {}}
+    t = classes.treatment(e, config, "world", cfg)
+    assert t["rules"] == ["hash:00000000000000AA"]
 
 
 def test_same_level_allows_rounding_only():
@@ -1234,7 +1441,10 @@ def test_the_switch_is_the_games(d):
         assert e["status"] == inventory.NOT_SEEN and "hash_guess" not in e and e["skip"] == ""
         G = game_with(REENCODES)
         textures.run(inv_args(source=["archive"]))
-        assert load_doc(G)["entries"][0]["skip"] == "needs_dump"
+        # The chain is a guess then, but level 0 is not: packable by its
+        # level-0 key (BLX-1420).
+        e = load_doc(G)["entries"][0]
+        assert "hash_guess" not in e and e["top"] == blocks_hash(data[:128]) and e["skip"] == ""
 
 
 def test_content_naming_has_level_0_confirm_it(d):
@@ -1463,3 +1673,55 @@ def test_a_bump_map_has_no_figure(d):
         assert entries[h]["bump"] is True
         assert "mag_scale1" not in entries[h] and "draws" not in entries[h]
     assert traced.figure_of({"bump": True, "mag_scale1": 1.5}) is None
+
+
+def test_the_record_lists_shared_level_0_keys():
+    ctx = {
+        "tool": "t",
+        "scale": 2,
+        "text_scale": 0,
+        "preset": "world",
+        "xbe_sha256": "x",
+        "pack_sha256": "p",
+        "config_path": "c",
+        "config_sha256": "c",
+        "scope": "any",
+        "languages": [],
+        "only": [],
+        "upscalers": {},
+        "shared_top": [{"key": "AA", "chosen": "dds/b.dds", "names": ["dds/a.dds", "dds/b.dds"]}],
+    }
+    ctx["dropped_top"] = [{"key": "BB", "built": ["dds/c.dds"], "skipped": ["dds/d.dds"]}]
+    text = build.record_text([], ctx)
+    rec = tomllib.loads(text)
+    assert rec["shared_top_keys"] == 1 and rec["dropped_top_keys"] == 1
+    assert rec["dropped_top"] == ctx["dropped_top"]
+    assert "shared_top_keys = 1\n" in text
+    assert '[[shared_top]]\nkey = "AA"\nchosen = "dds/b.dds"\n' in text
+    assert 'names = ["dds/a.dds", "dds/b.dds"]' in text
+
+
+def test_a_one_level_file_names_the_chain_the_game_generates(d):
+    """A one-level file whose load generates the whole chain, in a dump with
+    no top_hash; the file's hash is its level-0 key already."""
+    with fake_tree(d):
+        G = game_with()
+        top = dxt1_blocks(16, 16, 1)
+        _, _, px, levels = _rebuilt(16, 16, 1, 3)
+        write_archive(G.game_files, "media", [("dds\\one.dds", dds_file(16, 16, b"DXT1", top), 0)])
+        dump = os.path.join(d, "scene")
+        dump_texture(dump, "00000000000000AE", 16, 16, levels=levels, texels=px)
+        textures.run(inv_args(dump=[dump]))
+        e = by_hash(load_doc(G))
+        got = e["00000000000000AE"]
+        assert [(o["name"], o["by"]) for o in got["origins"]] == [("dds/one.dds", "top")]
+        assert build.pack_key(got) == blocks_hash(top)
+        assert len(e) == 1
+
+
+def test_nv2a_decode_widens_565_as_the_runtime():
+    """d3d8_expand_channel floors v * 255 / 31; the bit copy is one above
+    it for red 17, which an exact level-0 join must not count as a change."""
+    block = struct.pack("<HHI", 17 << 11, 0, 0)
+    assert dds.decode_level(b"DXT1", 4, 4, block)[0] == 140
+    assert dds.decode_level(b"DXT1", 4, 4, block, nv2a=True)[0] == 139

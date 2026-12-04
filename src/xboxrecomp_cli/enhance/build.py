@@ -16,6 +16,7 @@ import functools
 import hashlib
 import json
 import math
+import os
 import struct
 import threading
 import time
@@ -705,6 +706,85 @@ def filter_only(picked, only):
     return [(e, t) for e, t in picked if hit(e)]
 
 
+def pack_key(e):
+    """The hash an entry goes into the pack under: its file's level-0 key when
+    it has one (inventory `top`; the runtime's fallback finds every chain the
+    game builds on that level 0), else the hash a dump or the file gave."""
+    return e.get("top") or e["hash"]
+
+
+def _rule_rank(t, order):
+    ranks = [order[r] for r in t.get("rules", ()) if r in order]
+    return min(ranks) if ranks else len(order)
+
+
+def _label(e):
+    return e["origins"][0]["name"] if e.get("origins") else e["hash"]
+
+
+def key_by_top(picked, config, skipped=()):
+    """(picked, shared, dropped): one entry per pack key. Entries whose files
+    share a level 0 (two names over the same bytes, or one file the dumps saw
+    under several chains) would write that key twice; the same bytes make the
+    same picture, so one is kept. Which, deterministically: the one whose
+    rule comes first in the config, then the one with more levels (a `keep`
+    class then gets the whole chain), then one a dump saw (its facts), then
+    the first name, then the hash. `shared` lists each key that merged
+    entries of more than one base name, for the record: the treatments may
+    differ. skipped: the preset's entries the rules left out (a skip rule, a
+    skip fact, a class off, a language not picked). The runtime's fallback
+    would serve such an entry's uploads from a built entry of its key, so a
+    key any of them holds is not written; `dropped` lists those keys with
+    the names on both sides."""
+    order = {k: i for i, k in enumerate(config.get("rule", {}))}
+    left = collections.defaultdict(list)
+    for e in skipped:
+        left[pack_key(e)].append(e)
+    groups = collections.defaultdict(list)
+    for e, t in picked:
+        groups[pack_key(e)].append((e, t))
+    out = []
+    shared = []
+    dropped = []
+    for key in sorted(groups):
+        rows = groups[key]
+        rows.sort(
+            key=lambda r: (
+                _rule_rank(r[1], order),
+                -r[0].get("levels", 1),
+                0 if r[0].get("status") == "joined" else 1,
+                _label(r[0]),
+                r[0]["hash"],
+            )
+        )
+        if key in left:
+            dropped.append(
+                {
+                    "key": key,
+                    "built": sorted(_label(e) for e, _ in rows),
+                    "skipped": sorted(_label(e) for e in left[key]),
+                }
+            )
+            continue
+        out.append(rows[0])
+        names = sorted({o["name"] for e, _ in rows for o in e.get("origins", ())})
+        # One file in two archives (a stage's copy of a shared texture, a
+        # container's entry named without its .dds) is the same texture; only
+        # other base names are worth a look.
+        bases = {os.path.splitext(n.rsplit("/", 1)[-1])[0].lower() for n in names}
+        # One entry of several names is files of one chain's bytes, merged by
+        # the inventory before level-0 keys: nothing new to look at.
+        if len(rows) > 1 and len(bases) > 1:
+            shared.append({"key": key, "chosen": _label(rows[0][0]), "names": names})
+    return out, shared, dropped
+
+
+def skipped_of(entries, picked, preset, cfg):
+    """The preset's entries treated() left out, for key_by_top."""
+    kept = {id(e) for e, _ in picked}
+    return [e for e in entries if id(e) not in kept and classes.in_preset(e, preset, cfg)]
+
+
 def listing(entries, preset, config, cfg):
     """--list: every entry of the preset with its class, its rules, what it gets
     or why it does not."""
@@ -868,7 +948,7 @@ def wrap_defaulted(picked, entries):
     return sorted(
         e["origins"][0]["name"] if e.get("origins") else e["hash"]
         for e, t in picked
-        if int(e["hash"], 16) in built and edges.defaulted(e, t["edges"])
+        if int(pack_key(e), 16) in built and edges.defaulted(e, t["edges"])
     )
 
 
@@ -938,6 +1018,9 @@ def record_text(entries, ctx):
         "wrap_defaulted = %d" % ctx.get("wrap_defaulted", 0),
         "fell_back = %d" % len(ctx.get("fell_back", {})),
         "entries = %d" % len(entries),
+        "# Level-0 keys shared by textures of other names: one entry was kept.",
+        "shared_top_keys = %d" % len(ctx.get("shared_top", ())),
+        "dropped_top_keys = %d" % len(ctx.get("dropped_top", ())),
     ]
     font = ctx.get("font")
     if font:
@@ -1002,6 +1085,22 @@ def record_text(entries, ctx):
             # The rule's upscaler this machine lacked: the class's ran instead.
             lines.append("fell_back_from = %s" % _toml(ctx["fell_back"][e.hash]))
         lines.append("")
+    for s in ctx.get("shared_top", ()):
+        lines += [
+            "[[shared_top]]",
+            'key = "%s"' % s["key"],
+            "chosen = %s" % _toml(s["chosen"]),
+            "names = [%s]" % ", ".join(_toml(n) for n in s["names"]),
+            "",
+        ]
+    for d in ctx.get("dropped_top", ()):
+        lines += [
+            "[[dropped_top]]",
+            'key = "%s"' % d["key"],
+            "built = [%s]" % ", ".join(_toml(n) for n in d["built"]),
+            "skipped = [%s]" % ", ".join(_toml(n) for n in d["skipped"]),
+            "",
+        ]
     return "\n".join(lines)
 
 
@@ -1274,7 +1373,7 @@ class Build:
             if self.each_note:
                 host.say("%s: %s" % (label, n))
         entry = pack.PackEntry(
-            int(h, 16),
+            int(pack_key(e), 16),
             uw,
             uh,
             None,
