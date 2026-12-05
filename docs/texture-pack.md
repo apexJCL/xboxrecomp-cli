@@ -390,6 +390,38 @@ A pack keyed this way on a runtime without the fallback matches only the
 uploads of one level. Files the game resizes on load (sides not powers of
 two) have no level-0 key; they still need a dump.
 
+## The stock transcode cache
+
+`mygame enhance textures stock` makes a different kind of pack: the game's
+own DXT textures, at their own size and levels, re-encoded as ASTC (pack
+version 7). It is for a GPU that has no BC textures, a Mali or Adreno phone,
+where the runtime would otherwise decode every DXT texture to RGBA8 on the
+CPU at its upload and keep it at four to eight times the bytes. The runtime
+loads it from `textures.stock` (toolkit `docs/runtime/config.md`), apart from
+`textures.pack`, and only its GLES backend uploads ASTC; an HD pack's entry
+still wins, and the pack's switches do not touch it.
+
+- Sources: game.toml's `[enhance.textures]` file sources (no dump). Every
+  DXT texture is keyed as above (Level-0 keys), one-level files by their
+  hash; a file the load resizes (sides not powers of two) is left out.
+- Footprints: `--astc` for mipped textures, the scene's, `--astc-flat` for
+  one-level ones, mostly 2D art, text and the HUD; both default to 4x4. On
+  BLiNX 1, 4x4 everywhere gives a mean error of 0.17 a channel against the
+  RGBA decode, 6x6 on the mipped ones 0.99 for 19% fewer bytes, and the
+  phone's GPU time did not change with either (the bytes it saves are upload
+  time and memory, not sampling).
+- The encoder: Arm's astcenc, pinned in `android/pins.json` by URL and
+  sha256 and fetched into `third_party/astcenc-<version>/` on first use, or
+  `--astcenc PATH`. `--quality` passes its preset (default `medium`);
+  `--check` decodes level 0 back and records its mae and bad% per texture.
+- Output: `dist/enhance/textures/textures.stock.xrtp` and its record,
+  `textures-stock.toml` (names, hashes, sizes, footprints, errors; no
+  texels). Both come from your game files: never share them. The cache is
+  a pack file, but not named `*.pack`: the menu's Pack page offers every
+  `*.pack` in the textures folder as an HD pack, which this is not. Copy it
+  to the device's `textures` folder beside `config/` and set
+  `textures.stock = "textures.stock.xrtp"`.
+
 ## Palettized textures
 
 A P8 texture's hash folds in the palette the game binds, so one picture has a

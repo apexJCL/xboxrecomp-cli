@@ -484,6 +484,31 @@ def test_enhance_glyphs_fails_only_when_it_loaded():
         assert rc == 0 and "EXACT" in out, out
 
 
+def test_enhance_stock_cache_fails_only_when_it_loaded():
+    """textures.stock: a stock transcode cache that loaded (lossy ASTC in
+    place of the decoded DXT) is not stock; refused it changes nothing."""
+    with tempfile.TemporaryDirectory() as tmp:
+        rc, out = enhance_case(
+            tmp,
+            [
+                STOCK,
+                "[ENHANCE] textures.stock=textures.stock.xrtp (2725 entries; v7; ASTC 1594 4x4,"
+                " 0 5x5, 1131 6x6, 0 8x8)",
+            ],
+        )
+        assert rc == 1 and "textures.stock=textures.stock.xrtp" in out, out
+    with tempfile.TemporaryDirectory() as tmp:
+        rc, out = enhance_case(
+            tmp,
+            [
+                STOCK,
+                "[ENHANCE] textures.stock=s.pack: cannot open (/opt/g/textures/s.pack); "
+                "textures decoded as stock",
+            ],
+        )
+        assert rc == 0 and "EXACT" in out, out
+
+
 def test_enhance_shader_fails():
     """present.shader is logged only when on; the goldens read the frame
     before the present, but such a run is still not stock."""

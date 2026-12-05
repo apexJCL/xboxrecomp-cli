@@ -173,6 +173,8 @@ REFUSED_NAMES = {
     "textures-pack.toml": "a texture pack's manifest (made from game data)",
     "hud-edits.toml": "an edit pack's record (made from game data)",
     "textures-edits.toml": "an edit pack's record (made from game data)",
+    "textures-stock.toml": "a stock transcode cache's record (made from game data)",
+    "textures.stock.xrtp": "a stock transcode cache (made from game data)",
     "enhance-textures.local.toml": "this machine's upscaler paths (never tracked)",
 }
 # Directories refused wherever they are, as the baseline ignores them

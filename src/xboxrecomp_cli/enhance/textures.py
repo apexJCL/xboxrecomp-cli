@@ -8,6 +8,8 @@
   unpack     a pack's entries as <hash>.png, to edit and bring back with repack
   repack     the whole pack again, with the edited PNG files in it
   build      the pack, from your own game files; it stays with you
+  stock      the stock transcode cache: the game's DXT textures as ASTC, for
+             a GPU without BC (a phone); textures.stock, GLES only
   compare    every upscaler on a few of the game's textures, side by side
   pick       a class's upscaler and scale, written into the config
   backend    the local upscalers this CLI knows of, and the torch plugin's install line
@@ -35,6 +37,7 @@ from . import (
     imported,
     inventory,
     pack,
+    stock,
     textures_cfg,
     tiles,
     traced,
@@ -272,6 +275,13 @@ def configure(p):
     k.add_argument("upscaler", metavar="UPSCALER")
     k.add_argument("--scale", type=int, choices=(2, 3, 4))
     k.add_argument("--config", help="the config to write (default config/enhance-textures.toml)")
+    st = sub.add_parser(
+        "stock",
+        description="the stock transcode cache: the game's own DXT textures as ASTC, at their "
+        "own size, for a GPU without BC (a phone's GLES); textures.stock loads it. Made from "
+        "your game files: it stays with you",
+    )
+    stock.configure(st)
     w = sub.add_parser(
         "backend",
         description="the local upscalers this CLI knows of; it ships and downloads none",
@@ -1056,5 +1066,6 @@ def run(a):
         "compare": run_compare,
         "pick": run_pick,
         "backend": run_backend,
+        "stock": stock.run_stock,
     }
     return verbs.get(a.verb, run_estimate)(a)

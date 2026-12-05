@@ -773,6 +773,7 @@ TOOLKIT_ENHANCE_KEYS = (
     "textures.pack",
     "textures.edits",
     "textures.glyphs",
+    "textures.stock",
     "textures.art",
     "textures.font",
     "textures.text",

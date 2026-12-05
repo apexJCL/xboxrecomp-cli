@@ -33,6 +33,12 @@ Version 6 adds FLAG_MIP_BLEND: under a guest texture of one level the
 runtime blends the entry's chain between levels, half a level sharp, instead
 of taking the nearest. The build marks the chains of `mips = "guest"` and
 writes version 6 only when an entry is marked.
+
+Version 7 adds FLAG_ASTC: the payload is ASTC LDR blocks, 16 bytes each, of
+the square footprint in bits 10-12 (ASTC_SIDES), each level's last row and
+column of blocks padded; the sides need not be whole blocks. The stock
+transcode cache (stock.py, the runtime's textures.stock) is made of these,
+for GPUs without BC. Never with a BC flag or recolour.
 """
 
 import contextlib
@@ -47,7 +53,8 @@ VERSION_CHAINS = 3
 VERSION_DETILE = 4
 VERSION_RECOLOUR = 5
 VERSION_BLEND = 6
-VERSIONS = (1, 2, 3, 4, 5, 6)
+VERSION_ASTC = 7
+VERSIONS = (1, 2, 3, 4, 5, 6, 7)
 HEADER = struct.Struct("<4sIIIQQ")
 ENTRY = struct.Struct("<QIIIIQ")
 
@@ -60,6 +67,11 @@ FLAG_BC1 = 0x20
 FLAG_DETILE_HEX = 0x40
 FLAG_RECOLOUR = 0x80
 FLAG_MIP_BLEND = 0x100
+FLAG_ASTC = 0x200
+ASTC_SHIFT = 10
+ASTC_MASK = 0x7 << ASTC_SHIFT
+# The footprints a v7 reader takes, by their field value.
+ASTC_SIDES = (4, 5, 6, 8)
 MAX_SIDE = 16384
 MAX_COUNT = 1 << 20
 
@@ -91,6 +103,7 @@ class PackEntry:
         "spilled",
         "from_base",
         "sharpen",
+        "astc",
     )
 
     def __init__(
@@ -130,11 +143,14 @@ class PackEntry:
         self.from_base = False
         # The build's sharpen table, for the record only: never in the pack.
         self.sharpen = None
+        # FLAG_ASTC's footprint side (4, 5, 6 or 8), 0 for none: version 7.
+        self.astc = 0
 
     @property
     def flags(self):
         return (
-            self.kind
+            (FLAG_ASTC | ASTC_SIDES.index(self.astc) << ASTC_SHIFT if self.astc else 0)
+            | self.kind
             | (FLAG_BC3 if self.bc3 else 0)
             | (FLAG_BC1 if self.bc1 else 0)
             | (FLAG_DETILE_HEX if self.detile else 0)
@@ -191,8 +207,14 @@ def rgba_to_argb(rgba):
 
 def _check_entry(e, version):
     """What the runtime's reader refuses, refused here with the entry's name."""
-    if e.bc3 and e.bc1:
+    if e.bc3 and e.bc1 or e.astc and (e.bc3 or e.bc1):
         raise ValueError("entry %s has two block formats" % e.name)
+    if e.astc and e.astc not in ASTC_SIDES:
+        raise ValueError("entry %s: ASTC %dx%d is not a footprint" % (e.name, e.astc, e.astc))
+    if e.astc and e.recolour:
+        raise ValueError("recolour entry %s is block-compressed" % e.name)
+    if e.astc and version < VERSION_ASTC:
+        raise ValueError("entry %s needs texture pack version %d (ASTC)" % (e.name, VERSION_ASTC))
     block = e.bc3 or e.bc1
     # The runtime refuses partial blocks: D3D11 creates BC textures in whole
     # blocks only.
@@ -334,7 +356,7 @@ def read_header(path):
     if magic != MAGIC:
         raise ValueError("not a texture pack (bad magic)")
     if version not in VERSIONS:
-        raise ValueError("texture pack version %d, this CLI reads 1 to 6" % version)
+        raise ValueError("texture pack version %d, this CLI reads 1 to 7" % version)
     return count, scale
 
 
@@ -349,6 +371,11 @@ def level_sizes(w, h, levels):
 def payload_bytes(w, h, levels, flags=0):
     """Bytes of an entry's chain: whole blocks at every level, however small."""
     n = 0
+    if flags & FLAG_ASTC:
+        side = ASTC_SIDES[(flags & ASTC_MASK) >> ASTC_SHIFT]
+        for lw, lh in level_sizes(w, h, levels):
+            n += ((lw + side - 1) // side) * ((lh + side - 1) // side) * 16
+        return n
     for lw, lh in level_sizes(w, h, levels):
         blocks = ((lw + 3) // 4) * ((lh + 3) // 4)
         n += blocks * 16 if flags & FLAG_BC3 else blocks * 8 if flags & FLAG_BC1 else lw * lh * 4
@@ -387,6 +414,7 @@ def read_index(path):
         | (FLAG_DETILE_HEX if version >= VERSION_DETILE else 0)
         | (FLAG_RECOLOUR if version >= VERSION_RECOLOUR else 0)
         | (FLAG_MIP_BLEND if version >= VERSION_BLEND else 0)
+        | (FLAG_ASTC | ASTC_MASK if version >= VERSION_ASTC else 0)
     )
     for i in range(count):
         h, w, ht, levels, flags, off = ENTRY.unpack_from(raw, i * ENTRY.size)
@@ -402,7 +430,13 @@ def read_index(path):
             raise ValueError("%s: flags 0x%x" % (where, flags))
         if flags & FLAG_BC3 and flags & FLAG_BC1:
             raise ValueError("%s: two block formats" % where)
-        if flags & FLAG_RECOLOUR and flags & (FLAG_BC3 | FLAG_BC1):
+        if flags & FLAG_ASTC and flags & (FLAG_BC3 | FLAG_BC1):
+            raise ValueError("%s: two block formats" % where)
+        if flags & ASTC_MASK and not flags & FLAG_ASTC:
+            raise ValueError("%s: an ASTC footprint without FLAG_ASTC" % where)
+        if flags & FLAG_ASTC and (flags & ASTC_MASK) >> ASTC_SHIFT >= len(ASTC_SIDES):
+            raise ValueError("%s: an unknown ASTC footprint" % where)
+        if flags & FLAG_RECOLOUR and flags & (FLAG_BC3 | FLAG_BC1 | FLAG_ASTC):
             raise ValueError("%s: a recolour entry with a block format" % where)
         if flags & FLAG_DETILE_HEX and (flags & KIND_MASK) != KIND_WORLD:
             raise ValueError("%s: a detile mark on a non-world entry" % where)

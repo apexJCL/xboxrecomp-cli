@@ -1204,6 +1204,13 @@ ENHANCE_EDITS_RE = re.compile(
     r"(\S+?):?(?:\s|$)"
 )
 
+# "[ENHANCE] textures.stock=<path> (N entries; ...)" when a stock transcode
+# cache loaded (lossy ASTC in place of the decoded DXT, GLES only); refused
+# ("...; textures decoded as stock") it changes nothing. Unset logs no line.
+ENHANCE_STOCK_CACHE_RE = re.compile(
+    r"\[ENHANCE\] textures\.stock=(?!.*; textures decoded as stock$)(\S+?):?(?:\s|$)"
+)
+
 # "[ENHANCE] textures.glyphs=<path> (N glyphs, ...)" when a glyph file
 # loaded; refused ("...; stock text") it changes nothing. Unset logs no
 # line: stock.
@@ -1230,6 +1237,7 @@ ENHANCE_STOCK = (
     ("textures.pack", ENHANCE_PACK_RE, "none"),
     ("textures.edits", ENHANCE_EDITS_RE, "none"),
     ("textures.glyphs", ENHANCE_GLYPHS_RE, "none"),
+    ("textures.stock", ENHANCE_STOCK_CACHE_RE, "none"),
     # On the pack's own line, so only a run with a pack shows them.
     ("textures.art", game_key_re("textures.art"), "on"),
     ("textures.font", game_key_re("textures.font"), "on"),

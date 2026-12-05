@@ -7,6 +7,21 @@ a release by its tag in `game.toml`'s `[cli]` table.
 
 ## [Unreleased]
 
+### Added
+- `enhance textures stock`: the stock transcode cache, the game's own DXT
+  textures as ASTC at their own size, for a GPU without BC (a phone's
+  GLES; the runtime's `textures.stock`, toolkit pack format v7). Keyed by
+  level 0 like a pack from the files; `--astc` for mipped textures
+  and `--astc-flat` for one-level ones (both default 4x4),
+  `--quality`, `--check` records each texture's error against the RGBA
+  decode. The encoder is Arm's astcenc 5.7.1, pinned by sha256 in
+  `android/pins.json` and fetched into `third_party/` on first use
+  (`--astcenc PATH` for one of yours). Made from your game files: never
+  share it. `pack.py` reads and writes v7 (`FLAG_ASTC`, the footprint in
+  bits 10-12). The golden check fails a run whose cache loaded, the
+  manifest knows `textures.stock`, and `layout.py` refuses
+  `textures-stock.toml` in a repository.
+
 ## [0.27.0] - 2026-12-04
 
 ### Added

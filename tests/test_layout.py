@@ -164,6 +164,11 @@ def test_refused_paths():
     gen = G.m["pipeline"]["gen"]
     assert layout.refused_path(G, gen + "/recomp_0000.c")
     assert layout.refused_path(G, "game_files/default.xbe")
+    # The stock cache is not *.pack (the menu would list it as an HD pack),
+    # so it is refused by name, anywhere.
+    assert layout.refused_path(G, "textures/textures.stock.xrtp")
+    assert layout.refused_path(G, "Textures.Stock.XRTP")
+    assert layout.refused_path(G, "docs/textures-stock.toml")
     assert layout.refused_path(G, "dist/x.zip") and not layout.refused_path(G, "docs/dist.md")
     assert layout.refused_path(G, "build-win/x") and not layout.refused_path(
         G, "openspec/changes/build-resources/design.md"
