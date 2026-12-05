@@ -13,6 +13,16 @@ binary  as split, then a threshold on the alpha chosen so the upscaled image
 
 split and binary replace only a fill: where the colour under alpha 0 is an
 image (colour_defined), the game may show it, and it goes up as it is.
+
+Whatever the mode, the exact values come back after the upscale
+(restore_exact, `alpha_exact`, on by default): where the game's own bilinear
+sample of the source would read alpha exactly 0, the output is 0, and 255
+likewise. A model given the alpha as grey leaves 1 to 8 over a clear area
+and 247 to 254 inside an opaque one, and a Lanczos shrink rings a few levels
+past an edge; a blend draws that 1 as a faint film, and Auto Modellista's
+hub cap, clear in stock, drew dark over the wheel's logo. Between texels of
+different alpha (a cutout's edge, a glow's falloff) the upscaler's value
+stays, so soft edges keep their gradient.
 """
 
 import collections
@@ -139,3 +149,93 @@ def binarize(rgba, cover):
     out = bytearray(rgba)
     out[3::4] = a.translate(table)
     return bytes(out)
+
+
+def _taps(n_src, n_out, wrap):
+    """Per output texel along an axis: the two source texels a bilinear sample
+    at its centre weighs (one twice where the centre falls on a texel's),
+    past the edge by the address mode. A mirror's first texel past the edge
+    is the edge texel, as a clamp's."""
+    out = []
+    for x in range(n_out):
+        # The centre in source texels, less a half, in units of 1 / (2 n_out).
+        j, frac = divmod((2 * x + 1) * n_src - n_out, 2 * n_out)
+        pair = (j, j + 1) if frac else (j, j)
+        out.append(tuple(t % n_src if wrap else min(max(t, 0), n_src - 1) for t in pair))
+    return out
+
+
+def exact_bounds(sw, sh, src_alpha, ow, oh, wrap_u=False, wrap_v=False):
+    """Yields per output row (lo, hi): the least and greatest source alpha
+    the stock bilinear sample at each pixel's centre weighs. hi 0 is a pixel
+    the game draws fully clear, lo 255 one it draws fully opaque."""
+    tx = _taps(sw, ow, wrap_u)
+    t0 = [a for a, _ in tx]
+    t1 = [b for _, b in tx]
+    rows = {}
+
+    def row(r):
+        if r not in rows:
+            line = src_alpha[r * sw : (r + 1) * sw]
+            a0 = [line[i] for i in t0]
+            a1 = [line[i] for i in t1]
+            rows[r] = (list(map(min, a0, a1)), list(map(max, a0, a1)))
+        return rows[r]
+
+    for r0, r1 in _taps(sh, oh, wrap_v):
+        lo0, hi0 = row(r0)
+        lo1, hi1 = row(r1)
+        yield list(map(min, lo0, lo1)), list(map(max, hi0, hi1))
+
+
+def restore_exact(sw, sh, src_alpha, ow, oh, out, wrap_u=False, wrap_v=False):
+    """`out` (ow x oh RGBA) with alpha 0 wherever the source (sw x sh, its
+    alpha bytes) would sample exactly 0, and 255 where exactly 255. The colour
+    is left as it is: under a clear texel it is already the fill the build
+    put there, or the image a colour_defined texture keeps."""
+    a = bytearray(out[3::4])
+    for y, (lo, hi) in enumerate(exact_bounds(sw, sh, src_alpha, ow, oh, wrap_u, wrap_v)):
+        o = y * ow
+        a[o : o + ow] = bytes(
+            0 if top == 0 else 255 if low == 255 else v
+            for v, low, top in zip(a[o : o + ow], lo, hi)
+        )
+    res = bytearray(out)
+    res[3::4] = a
+    return bytes(res)
+
+
+def inexact(sw, sh, src_alpha, ow, oh, out, wrap_u=False, wrap_v=False):
+    """(clear, clear_off, opaque, opaque_off): how many output pixels the
+    source samples as exactly 0 and how many of those are not 0, then the same
+    for 255. The measure restore_exact brings to (n, 0, m, 0)."""
+    a = out[3::4]
+    clear = clear_off = full = full_off = 0
+    for y, (lo, hi) in enumerate(exact_bounds(sw, sh, src_alpha, ow, oh, wrap_u, wrap_v)):
+        o = y * ow
+        for v, low, top in zip(a[o : o + ow], lo, hi):
+            if top == 0:
+                clear += 1
+                clear_off += v != 0
+            elif low == 255:
+                full += 1
+                full_off += v != 255
+    return clear, clear_off, full, full_off
+
+
+def restore_flat(sw, sh, src, ow, oh, out, wrap_u=False, wrap_v=False):
+    """`out` with every pixel whose bilinear sample reads one source value
+    (all four channels the same in each weighed texel) set to that value: a
+    recolour entry's probes, where a flat run of one index must read back as
+    that index alone, its alpha and colour exact."""
+    tx = _taps(sw, ow, wrap_u)
+    res = bytearray(out)
+    for y, (r0, r1) in enumerate(_taps(sh, oh, wrap_v)):
+        rows = (r0 * sw, r1 * sw)
+        o = y * ow * 4
+        for x, (c0, c1) in enumerate(tx):
+            i = (rows[0] + c0) * 4
+            v = src[i : i + 4]
+            if all(src[(r + c) * 4 : (r + c) * 4 + 4] == v for r in rows for c in (c0, c1)):
+                res[o + x * 4 : o + x * 4 + 4] = v
+    return bytes(res)

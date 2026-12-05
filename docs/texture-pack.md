@@ -85,6 +85,23 @@ when it is an exact multiple of the guest, up to 15; any other entry (a
 hud --import` and `--from-dumps` take their own `--mips auto|full|none` and
 never build a `guest` chain.
 
+Alpha 0 and 255 come back exact after the upscale. A model given the alpha
+as a grey image leaves 1 to 8 over a clear area and 247 to 254 inside an
+opaque one, and a Lanczos shrink rings a few levels past an edge; a blend
+draws that as a faint film, and an alpha test with a low reference passes
+it (Auto Modellista's hub cap drew dark over the wheel's logo). So after the
+upscaler, the shrink, `dering` and the crop, and before `binary`, the mips
+and the encode, a pixel whose bilinear sample of the source would read only
+texels of alpha 0 gets 0, and only texels of 255 gets 255. Past the edge the
+sample follows the address mode (`wrap` wraps; `clamp`, `mirror` and a
+cell's border clamp). Every other pixel, a cutout's edge or a glow's falloff,
+keeps the upscaler's alpha, and the colour is never touched. The mips of a
+clear or opaque area then stay exact, and BC3 keeps 0 and 255 (they are a
+block's endpoints). It is on for every class and upscaler; `alpha_exact =
+false` in a class or rule keeps the upscaler's alpha as it came, `--list`
+shows it and the record says `alpha_exact = false` for each such entry. Its
+time is the `exact alpha` row of `build-logs/timings.json`.
+
 `encode = "auto"` looks at the texels, not at the format: BC1 when every one is
 opaque, BC3 otherwise. A texture whose sides are not whole blocks stays raw, and
 the build says so.
@@ -468,6 +485,12 @@ A plane a dump names but no file or `.xti` holds gets its exact entries only.
 A dump older than `plane_hash` is joined to a file's plane by its colours:
 one colour per index of the one plane of its size that fits. A one-colour
 dump fits every plane, so it names none.
+
+An exact entry only a dump saw has no name of its own; it takes its plane's
+file origins (same size only) as `plane_origins`, for its class, language,
+font atlas and the rules only (its texels still come from the dump). Unnamed, it fell to `world` while its plane was
+`ui` or `text`, and a HUD picture went through the world model. A build,
+`--list` or `estimate` fills them in on an older inventory.
 
 The hash is of the bytes, not the format, so a flat plane can share its hash
 with a one-colour texture of another format. The exact entry keeps the key,

@@ -750,6 +750,8 @@ class App:
             t.get("tone_strength"),
             # The clamp changes the pixels next to a hard edge.
             t.get("dering", False),
+            # Alpha put back to 0 and 255 where the source is exact.
+            t.get("alpha_exact", True),
             # The unsharp mask after the shrink: another amount, other pixels.
             json.dumps(t.get("sharpen"), sort_keys=True),
             # With edges = "cells", each cell is padded and upscaled alone; a
@@ -829,6 +831,7 @@ class App:
             0,
             dering=job.dering,
             sharpen=job.sharpen,
+            exact=job.exact,
         )
         if job.cover is not None:
             # The threshold is the texture's, not the window's.

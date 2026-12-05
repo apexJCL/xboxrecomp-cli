@@ -598,6 +598,7 @@ def run_estimate(a):
         raise CliError("%s: no inventory yet: run enhance textures inventory first" % path) from e
     except (OSError, ValueError) as e:
         raise CliError("%s: %s" % (path, e)) from e
+    inventory.inherit_planes(doc["entries"], cfg)
     jobs = a.jobs or resources.cores() or 1
     est = estimate.estimate(doc["entries"], preset, config, cfg, load_timings(G.logs), jobs)
     if a.json:
@@ -666,9 +667,12 @@ def _inventory_for_build(a, cfg, dump_dirs):
     path = _inventory_path(_inv_only(a))
     if os.path.exists(path):
         try:
-            return inventory.load(path)
+            doc = inventory.load(path)
         except (OSError, ValueError) as e:
             raise CliError("%s: %s" % (path, e)) from e
+        # An inventory written before exact entries took their plane's names.
+        inventory.inherit_planes(doc["entries"], cfg)
+        return doc
     if a.inventory:
         raise CliError("%s: no such inventory" % path)
     feeders, dumps = _open(cfg, dump_dirs, G)

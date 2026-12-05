@@ -933,6 +933,36 @@ def _plane_entries(entries, planes, dumps):
         entries[h] = e
 
 
+def inherit_planes(entries, cfg=None):
+    """Each exact palette entry with no name of its own (only a dump saw it)
+    takes its index plane's file origins as `plane_origins`, so it is classed
+    as that file is (class, language, font atlas, rules): unnamed, it fell to
+    `world`, and a HUD picture's exact entry went through the world class's
+    model while its plane's entry was `ui` (Auto Modellista's cockpit and
+    meter). Only a plane of the entry's own size counts: the hash names
+    bytes, and another size is another picture. The origins never feed the
+    texels: those stay the dump's. With `cfg`, such entries are classified
+    again, for an inventory written before this. `entries` is a list or a
+    {hash: entry}; returns how many took origins."""
+    rows = list(entries.values()) if isinstance(entries, dict) else entries
+    planes = {e["hash"]: e for e in rows if e.get("recolour")}
+    n = 0
+    for e in rows:
+        p = planes.get(e.get("plane", ""))
+        if e.get("recolour") or e.get("origins") or p is None or not p.get("origins"):
+            continue
+        if (p.get("width"), p.get("height")) != (e.get("width"), e.get("height")):
+            continue
+        keep = ("source", "name", "entry")
+        origins = [{k: o[k] for k in keep if o.get(k)} for o in p["origins"]]
+        if e.get("plane_origins") != origins:
+            e["plane_origins"] = origins
+            if cfg is not None:
+                classes.classify(e, cfg)
+        n += 1
+    return n
+
+
 def open_sources(cfg, kinds, dump_dirs, game_files, repo):
     """(feeders, dumps) of the kinds in order; SourceError or OSError when one
     cannot be opened."""
@@ -1000,6 +1030,7 @@ def scan(feeders, dumps=(), reencodes=False):
 def build(cfg, feeders, dumps):
     """The inventory document."""
     entries, unhashed = join(scan(feeders, dumps, cfg["reencodes_small_levels"]), dumps)
+    inherit_planes(entries)
     rows = [classes.classify(entries[h], cfg) for h in sorted(entries)]
     return {
         "schema": SCHEMA,

@@ -105,8 +105,15 @@ def game_config(m):
     }
 
 
+def _named_by(entry):
+    """The origins an entry is classed by: its own, or for a palette's exact
+    entry only a dump saw, its index plane's file (inventory.inherit_planes),
+    for the class, the language and the rules, never for its texels."""
+    return entry.get("origins") or entry.get("plane_origins", ())
+
+
 def _names(entry):
-    for o in entry.get("origins", ()):
+    for o in _named_by(entry):
         yield o["name"]
         if o.get("entry"):
             yield o["entry"]
@@ -121,13 +128,13 @@ def language_of(entry, cfg):
     """The one language this texture belongs to, or "". A language archive
     also carries shared art (a stage's own textures, copied per language); the
     same hash outside it, or in a second language, is not that language's."""
-    langs = {cfg["language_of"].get(o["source"], "") for o in entry.get("origins", ())}
+    langs = {cfg["language_of"].get(o["source"], "") for o in _named_by(entry)}
     return langs.pop() if len(langs) == 1 else ""
 
 
 def is_font(entry, cfg):
     atlas = cfg["font_atlas"]
-    if atlas and any(o["name"] == atlas for o in entry.get("origins", ())):
+    if atlas and any(o["name"] == atlas for o in _named_by(entry)):
         return True
     return matches(entry, cfg["font"])
 
@@ -203,7 +210,7 @@ def skip_reason(e, cfg):
         return "excluded"
     # A game that lists its world names keeps the rest out; an unnamed entry
     # has no name to test.
-    if e["class"] == "world" and cfg["world"] and e.get("origins"):
+    if e["class"] == "world" and cfg["world"] and any(_names(e)):
         if not matches(e, cfg["world"]):
             return "excluded"
     return ""

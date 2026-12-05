@@ -22,6 +22,23 @@ a release by its tag in `game.toml`'s `[cli]` table.
   manifest knows `textures.stock`, and `layout.py` refuses
   `textures-stock.toml` in a repository.
 
+### Fixed
+- `enhance textures`: alpha 0 and 255 come back exact after the upscale. A
+  pixel whose bilinear sample of the source reads only clear texels gets
+  alpha 0, only opaque ones 255; edges and soft falloffs keep the
+  upscaler's alpha, and colour is untouched. The split path's models left
+  1 to 8 over clear areas (a film under blends, and Auto Modellista's hub
+  cap drawn dark over the wheel's logo) and 247 to 254 inside opaque ones.
+  On by default, so a rebuild changes every entry with alpha;
+  `alpha_exact = false` in a class or rule keeps the old output, and the
+  record and `--list` say so.
+- `enhance textures`: an exact palette entry only a dump saw takes its
+  index plane's file origins (`plane_origins`) for its class, language,
+  font atlas and the rules, so a HUD or text picture's palette is no longer
+  built as `world`, nor a language archive's palette shipped in every
+  language. A build,
+  `--list` or `estimate` fills them in on an older inventory.
+
 ## [0.27.0] - 2026-12-04
 
 ### Added

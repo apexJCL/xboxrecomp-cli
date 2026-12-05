@@ -104,6 +104,7 @@ class PackEntry:
         "from_base",
         "sharpen",
         "astc",
+        "alpha_exact",
     )
 
     def __init__(
@@ -141,6 +142,8 @@ class PackEntry:
         # spilled names a payload in write's base pack instead (a repack's
         # unchanged entry, copied as it is).
         self.from_base = False
+        # The build's record: False for an entry built with `alpha_exact = false`.
+        self.alpha_exact = True
         # The build's sharpen table, for the record only: never in the pack.
         self.sharpen = None
         # FLAG_ASTC's footprint side (4, 5, 6 or 8), 0 for none: version 7.

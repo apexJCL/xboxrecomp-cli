@@ -60,7 +60,17 @@ KIND = {
     "world": pack.KIND_WORLD,
 }
 # Labels of the rows in build-logs/timings.json, beside the upscalers' own.
-STEPS = ("pad", "alpha split", "down-to-scale", "sharpen", "dering", "mip chain", "bc1", "bc3")
+STEPS = (
+    "pad",
+    "alpha split",
+    "down-to-scale",
+    "sharpen",
+    "dering",
+    "exact alpha",
+    "mip chain",
+    "bc1",
+    "bc3",
+)
 TIMED = time.perf_counter
 # Batches made and not yet finished, past which the parent reads no more
 # sources: what it holds is that many batches' images, never a game's.
@@ -74,7 +84,8 @@ class Job:
     Cells (D2) make a job of each cell's padded images, in the same one list.
     `sharpen` is (radius, amount256, threshold) of the unsharp mask on each
     colour result (sharpen.py), or None; `dering` then clamps each result to
-    the images it was made of (dering.py)."""
+    the images it was made of (dering.py). `exact` puts back alpha 0 and 255
+    where the source samples exactly that (alpha.restore_exact)."""
 
     def __init__(
         self,
@@ -91,6 +102,7 @@ class Job:
         dering=False,
         aprons=None,
         sharpen=None,
+        exact=True,
     ):
         self.w, self.h, self.rgba = w, h, rgba
         self.scale, self.native = scale, native
@@ -110,6 +122,7 @@ class Job:
         self.pad = edges.PAD if pad is None else pad
         self.dering = dering
         self.sharpen = sharpen
+        self.exact = exact
         # By side, the texels of the texture drawn against it (seams.py); a
         # whole image's only, a cell's neighbour is its own sheet's.
         self.aprons = aprons if mode_u != "cells" else None
@@ -222,9 +235,30 @@ class Job:
             self.seconds["alpha split"] += TIMED() - t
             t = TIMED()
             cell = edges.crop(pw * s, ph * s, rgba, n, n, w * s, h * s) if n else rgba
+            self.seconds["pad"] += TIMED() - t
+            if self.exact and self.opaque:
+                # Every texel 255: so is every sample. An RGBA model may not
+                # say so.
+                t = TIMED()
+                cell = bytearray(cell)
+                cell[3::4] = b"\xff" * (len(cell) // 4)
+                cell = bytes(cell)
+                self.seconds["exact alpha"] += TIMED() - t
+            elif self.exact:
+                # Per tile, as the game samples it: a cell clamps at its own
+                # border, a whole image by its address mode.
+                t = TIMED()
+                src = edges.crop(self.w, self.h, self.rgba, x, y, w, h)[3::4]
+                cell = alpha.restore_exact(
+                    w, h, src, w * s, h * s, cell, self.mode_u == "wrap", self.mode_v == "wrap"
+                )
+                self.seconds["exact alpha"] += TIMED() - t
+            t = TIMED()
             edges.blit(uw, full, x * s, y * s, w * s, h * s, cell)
             self.seconds["pad"] += TIMED() - t
         rgba = bytes(full)
+        # After the exact values: the threshold then never cuts into an area
+        # the source holds clear or opaque.
         if self.cover is not None:
             rgba = alpha.binarize(rgba, self.cover)
         return uw, uh, rgba
@@ -291,6 +325,7 @@ def make_job(up, w, h, rgba, t, entry):
         t.get("dering", False),
         t.get("aprons"),
         sharpen.params(t["sharpen"]) if t.get("sharpen") else None,
+        t.get("alpha_exact", True),
     )
     job.detile, job.detile_note = mark, why
     return job
@@ -386,9 +421,28 @@ class RecolourJob:
     def finish(self, outs):
         uw, uh, f = self.file.finish(outs[: self.n_file])
         _, _, g = self.grey.finish(outs[self.n_file :])
+        if self.file.exact:
+            # A flat run of one index reads back as that index alone, not a
+            # pair the model's film tips toward its neighbour: the probes
+            # take the source's values wherever the sample reads one.
+            t = TIMED()
+            f, g = (self._flat(job, img) for job, img in ((self.file, f), (self.grey, g)))
+            self.seconds["exact alpha"] += TIMED() - t
         for k, v in self.grey.seconds.items():
             self.seconds[k] += v
         return uw, uh, (f, g)
+
+    def _flat(self, job, img):
+        s = job.scale
+        full = bytearray(img)
+        for x, y, w, h in job._tiles():
+            src = edges.crop(job.w, job.h, job.rgba, x, y, w, h)
+            cell = edges.crop(job.w * s, job.h * s, img, x * s, y * s, w * s, h * s)
+            cell = alpha.restore_flat(
+                w, h, src, w * s, h * s, cell, job.mode_u == "wrap", job.mode_v == "wrap"
+            )
+            edges.blit(job.w * s, full, x * s, y * s, w * s, h * s, cell)
+        return bytes(full)
 
     def encode(self, uw, uh, probes, e, t):
         """(levels, payload, bc3, bc1, notes), as encode_chain's."""
@@ -809,6 +863,8 @@ def listing(entries, preset, config, cfg):
                 what += " sharpen=r%d:%g" % (t["sharpen"].get("radius", 1), t["sharpen"]["amount"])
             if t.get("dering"):
                 what += " dering"
+            if not t.get("alpha_exact", True):
+                what += " alpha_exact=false"
             if t.get("tone", "none") != "none":
                 what += " tone=%s:%g" % (t["tone"], t.get("tone_strength", tone.STRENGTH))
             if t.get("detile", "none") != "none":
@@ -1072,6 +1128,9 @@ def record_text(entries, ctx):
             lines.append("recolour = true")
         if e.blend:
             lines.append("mip_blend = true")
+        if not e.alpha_exact:
+            # The upscaler's alpha as it came, near-0 film and all.
+            lines.append("alpha_exact = false")
         sh = e.sharpen
         if sh:
             r, a256, th = sharpen.params(sh)
@@ -1394,6 +1453,7 @@ class Build:
         )
         # For the record: the pass changed the texels, the config says how.
         entry.sharpen = t.get("sharpen")
+        entry.alpha_exact = t.get("alpha_exact", True)
         self.spill.add(entry, payload)
         self.entries.append(entry)
         for k, v in seconds.items():

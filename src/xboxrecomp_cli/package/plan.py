@@ -330,6 +330,11 @@ def _texture_inputs():
         doc = inventory.load(os.path.join(G.dist, "enhance", "inventory.json"))
     except (OSError, ValueError):
         doc = None
+    if doc is not None:
+        from ..enhance import classes
+
+        # As the build: an older inventory's unnamed palettes take their plane's class.
+        inventory.inherit_planes(doc["entries"], classes.game_config(G.m))
     path = os.path.join(G.root, textures.DEFAULT_CONFIG)
     try:
         conf = textures_cfg.load(path).doc if os.path.isfile(path) else None
