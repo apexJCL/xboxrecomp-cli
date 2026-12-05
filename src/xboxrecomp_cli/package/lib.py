@@ -451,16 +451,20 @@ def compute_version(cat_dir, tk_dir, gen_dir, exe, cli_dir=None, options=""):
     return format_version(build_time((cat_dir, tk_dir), exe), cat, tk, gsha, cli, options)
 
 
-def options_digest(cache_vals, seed=None, hud_sha=None):
+def options_digest(cache_vals, seed=None, hud_sha=None, mods=None):
     """The version's -o part: 6 hex of the option set (the --seed-config
     text: render scale and the like), the HUD pack's sha256 and the CMake
     -D values a package checks (the build type, build.nonstock_vars, the
     build.stock_cmake defines), or "" for a stock build. The build time and
     the commits no longer tell two builds of one commit apart, so without
     it a 2x and a 1x build would share a version, and a bundle record and
-    an install's versions/<v>."""
+    an install's versions/<v>.
+
+    mods: the third-party mod packages built in, [[id, version, sha256]]
+    sorted (mods/record.py options_rows); none leaves the digest as it
+    was, so a build without them keeps its version."""
     debug, nonstock = cache_problems(cache_vals)
-    if not (debug or nonstock or seed is not None or hud_sha):
+    if not (debug or nonstock or seed is not None or hud_sha or mods):
         return ""
     cmake = {"CMAKE_BUILD_TYPE": cache_vals.get("CMAKE_BUILD_TYPE", "")}
     for var in NONSTOCK_VARS:
@@ -472,6 +476,8 @@ def options_digest(cache_vals, seed=None, hud_sha=None):
         "seed": hashlib.sha256(seed.encode()).hexdigest() if seed is not None else None,
         "hud_pack": hud_sha or None,
     }
+    if mods:
+        doc["mods"] = [list(r) for r in mods]
     text = json.dumps(doc, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(text.encode()).hexdigest()[:6]
 

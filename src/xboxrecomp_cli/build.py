@@ -358,6 +358,9 @@ def build(
     # stale" (or missing) would hide the cause and its fix (setup, not recomp).
     toolkit.require_pin()
     host.require(os.path.join(g.gen, "recomp_funcs.h"), "recomp")
+    # The build set before any key or source check: gen/ and the game's
+    # sources are judged with the mods' hooks, seeds and names in.
+    pipeline.ensure_mods(g)
     if not stale_ok:
         pipeline.refuse_stale_gen("--stale-gen-ok")
     if not traced_ok:
@@ -370,6 +373,7 @@ def build(
     cmake, ninja = build_tools(system_tools)
     env = host.build_env()
     bdir = bdir or build_dir(target)
+    mods = mods_prepare(g)
     tk = toolkit.toolkit_dir()
     if not os.path.isfile(os.path.join(tk, "CMakeLists.txt")):
         raise CliError("no toolkit at %s: run '%s setup' or set XBOXRECOMP_DIR" % (tk, host.prog()))
@@ -389,12 +393,13 @@ def build(
     for w in sizing.warnings:
         host.say("WARNING: " + w)
     extra = (pool_args(bdir, sizing.gen_jobs) if pool else []) + game_args(bdir)
+    extra += mods_args(bdir, mods)
     launcher = ccache_launcher(ccache)
     cc_args = ccache_args(bdir, launcher, cmake_args)
     record_ccache_mark(bdir, cc_args)
     extra += cc_args
     if launcher:
-        env = ccache_env(env, bdir)
+        env = ccache_env(env, bdir, also=mods_dirs(mods))
         host.say("build: ccache %s (cache %s)" % (launcher, env["CCACHE_DIR"]))
     stats0 = ccache_stats(launcher, env)
     configured = os.path.isfile(os.path.join(bdir, "CMakeCache.txt"))
@@ -421,6 +426,18 @@ def build(
             configured,
             sizing,
             timer,
+            pre_link=lambda: timer.timed(
+                "mods start check",
+                lambda: mods_start_check(
+                    target,
+                    bdir,
+                    ninja,
+                    env,
+                    mods,
+                    compiled=calls_mods(g),
+                    jobs=sizing.jobs,
+                ),
+            ),
         )
     except BaseException:
         timer.doc["edges"] = edges_since(bdir, edges0)
@@ -429,11 +446,142 @@ def build(
     timer.doc["edges"] = edges_since(bdir, edges0)
     timer.doc["ccache"] = ccache_state(bdir, ccache_counts(stats0, ccache_stats(launcher, env)))
     timer.finish(bdir, ok=True, exe=exe)
+    if target != "android":
+        from .mods import record
+
+        record.write_record(exe, mods)
     return exe
 
 
+# ---- mod packages (drop-in mods D4, D5) ------------------------------------------
+
+
+def mods_prepare(g):
+    """The build set (the command's, else the game's own mods only, as for
+    a bench build) with its generated files written."""
+    from .mods import effective, generate
+
+    bs = effective.ensure(g, user=False)
+    if not bs.packages:
+        return bs
+    bs.generated = generate.write(g, bs)
+    from . import shared_features
+
+    if not shared_features.calls_mods(g):
+        host.say(
+            "mods: WARNING: the game's CMake has no xboxrecomp_mods() call: the %d mod "
+            "package(s) of the build set are not compiled in (%s)"
+            % (len(bs.packages), ", ".join(p.id for p in bs.packages))
+        )
+    return bs
+
+
+def calls_mods(g):
+    from . import shared_features
+
+    return shared_features.calls_mods(g)
+
+
+def objdump_dirs(target):
+    """The bin folders of the target's own toolchain, for its objdump:
+    llvm-mingw (windows, and linux through linux_sdk's clang), the NDK
+    (android)."""
+    if target in ("windows", "linux"):
+        root = fetch.mingw_root()
+        return [os.path.join(root, "bin")] if root else []
+    if target == "android":
+        try:
+            from .android import sdk as android_sdk
+            from .android import setup as android_setup
+
+            root = android_setup.build_inputs()["sdk"]
+            return [android_sdk.ndk_bin(root, android_sdk.load_pins())]
+        except Exception:  # noqa: BLE001 (no NDK here: PATH's llvm-objdump)
+            return []
+    return []
+
+
+def mods_start_check(target, bdir, ninja, env, bs, compiled=True, jobs=None):
+    """Before the link (D10): the third-party packages' objects, built for
+    the target, must hold no constructor or destructor section, which
+    would run at program start whether the mod is on or off. A check that
+    cannot run refuses the build: it never passes by default. compiled:
+    whether the game's CMake compiles the packages in (False only under
+    XBR_MODS_UNCOMPILED_OK, where none is in the exe)."""
+    if bs is None or not bs.third or not compiled:
+        return
+    from .mods import compile as mods_compile
+
+    def refuse(why):
+        raise host.Refusal(
+            "mods: the start-code check of %s cannot run: %s. Leave the third-party "
+            "packages out (--no-user-mods) to build without it"
+            % (", ".join(p.id for p in bs.third), why),
+            "mods_start_code",
+        )
+
+    objs = mods_compile.package_objects(bdir, bs.third)
+    if objs is None:
+        refuse("no build.ninja in %s (it needs the Ninja generator)" % bdir)
+    missing = sorted(mid for mid, v in objs.items() if not v)
+    if missing:
+        refuse("no objects of %s in %s/build.ninja" % (", ".join(missing), bdir))
+    flat = [o for v in objs.values() for o in v]
+    nj = ninja or shutil.which("ninja")
+    if not nj:
+        refuse("no ninja to build their objects")
+    cmd = [nj, "-C", bdir] + (["-j", str(jobs)] if jobs else []) + flat
+    host.run(cmd, env=env)
+    od = mods_compile.target_objdump(target, objdump_dirs(target))
+    if not od:
+        refuse("no llvm-objdump that reads %s objects" % target)
+    bad = mods_compile.start_code(bdir, objs, od)
+    if bad:
+        raise host.Refusal(
+            "mod packages with code that runs at program start whether the mod is on or "
+            "off (constructor or destructor sections): %s. Leave them out "
+            "(`%s mods exclude ID`) or ask their authors to start from init."
+            % (
+                "; ".join("%s (%s)" % (k, "; ".join(v)) for k, v in sorted(bad.items())),
+                host.cli_name(),
+            ),
+            "mods_start_code",
+        )
+
+
+def mods_args(bdir, bs):
+    """-DXBR_MODS_CMAKE for the generated list (compared with the cache
+    like game_args); an empty one clears a list from an earlier build."""
+    gen = getattr(bs, "generated", None) if bs is not None else None
+    if gen:
+        return ["-DXBR_MODS_CMAKE=" + gen["list"]]
+    if bdir and cached(bdir, "XBR_MODS_CMAKE"):
+        return ["-DXBR_MODS_CMAKE="]
+    return []
+
+
+def mods_dirs(bs):
+    """The third-party mods folder, for ccache's base dir."""
+    if bs is None or not bs.third or not bs.mods_dir:
+        return ()
+    return (bs.mods_dir,)
+
+
 def configure_and_compile(
-    g, target, bdir, tk, cmake, ninja, env, cmake_args, extra, stock, configured, sizing, timer
+    g,
+    target,
+    bdir,
+    tk,
+    cmake,
+    ninja,
+    env,
+    cmake_args,
+    extra,
+    stock,
+    configured,
+    sizing,
+    timer,
+    pre_link=None,
 ):
     if stock or not configured:
         cfg = [
@@ -472,6 +620,8 @@ def configure_and_compile(
             lambda: host.run([cmake, "-S", g.root, "-B", bdir] + list(cmake_args) + extra, env=env),
             "reconfigure",
         )
+    if pre_link is not None:
+        pre_link()
     timer.timed(
         "cmake --build",
         lambda: host.run(

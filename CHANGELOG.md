@@ -8,6 +8,36 @@ a release by its tag in `game.toml`'s `[cli]` table.
 ## [Unreleased]
 
 ### Added
+- Mod packages (docs/mods.md): `mods list|show|add|remove|exclude|include|
+  enable|disable|check|generate|new|update`, with `--json` (schema 1). A
+  package is a folder with `mod.toml` (schema 1), `README.md` and C
+  sources; third-party packages live in a mods folder outside the game's
+  tree (default `<git-dir>/xbr/mods/`, `--mods-dir`, `XBR_MODS_DIR`) and
+  come from a folder, a zip or a git URL. The build merges the game's
+  built-in packages and the third-party ones into the pipeline's names,
+  release maps, seeds and hook slots (the game wins a clash; a package
+  `analyze` refuses is left out in a second pass of `hooks`), writes
+  `<out>/mods/xbr_mods.{c,cmake}` for the toolkit's `xboxrecomp_mods()`
+  and passes `-DXBR_MODS_CMAKE`. A build records its mods beside the exe
+  (`xbr_mods.json`) and in `manifest.json` (`mods`); third-party packages
+  enter the version's `-o` digest, the bundle record says `modded`, and
+  `package --plan --json` lists `output.mods` (packages, skipped,
+  dropped). `golden run` refuses a build with a third-party package
+  unless `--allow-user-mods`. `--no-user-mods` builds the game's own
+  only; `bench` builds never take third-party packages. A game with no
+  package builds, keys and versions exactly as before. Before the link,
+  the build compiles the third-party packages' objects for the target and
+  refuses one with start or exit code (constructor or destructor
+  sections, read with the target's objdump); a check that cannot run
+  refuses the build. A package refused in the `hooks` stage that seeded
+  the analysis has the analysis run again without it, and its refusal is
+  keyed on the game's own analysis inputs and the rest of the build set.
+  A third-party `st0`/`no_st0` on a slot it does not own must match the
+  slot. Staleness and source checks see the build set first.
+- `features`: the `mods` row (a game with built-in packages needs
+  `xboxrecomp_mods()` in its CMake). A game without that call leaves its
+  third-party packages out (`XBR_MODS_UNCOMPILED_OK=1` takes them anyway,
+  with a warning).
 - `enhance textures stock`: the stock transcode cache, the game's own DXT
   textures as ASTC at their own size, for a GPU without BC (a phone's
   GLES; the runtime's `textures.stock`, toolkit pack format v7). Keyed by
@@ -23,6 +53,8 @@ a release by its tag in `game.toml`'s `[cli]` table.
   `textures-stock.toml` in a repository.
 
 ### Fixed
+- docs: a linux bundle takes patches like steamos (manifest.md said
+  "always a full bundle").
 - `enhance textures`: alpha 0 and 255 come back exact after the upscale. A
   pixel whose bilinear sample of the source reads only clear texels gets
   alpha 0, only opaque ones 255; edges and soft falloffs keep the

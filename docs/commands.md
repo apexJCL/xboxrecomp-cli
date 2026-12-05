@@ -387,6 +387,35 @@ with a warning ([manifest.md](manifest.md#saves)). Refusals end with
 `refused: CODE` (`running`, `emulator`, `target`, `link`, `backup`,
 `source`, `save`, `empty`, `write`, `busy`, `stage`).
 
+### `mygame mods <verb>`
+
+Mod packages ([mod packages](mods.md)): the game's own (`mods/<id>/`,
+built-in) and a player's (third-party, in the mods folder outside the
+game's tree). Every verb takes `--mods-dir DIR` (and `--mods-dir-move`)
+and `--json` (schema 1; a refusal prints `{"ok": false, "code",
+"message"}` and exits 1).
+
+| Verb | What it does |
+|---|---|
+| `list` | Every package: origin, version, in build or not, the reason it cannot build here, licence, source, sha256 and `rebuild_cost` (`class` compile, recomp or analyze; `stages`; `estimate_s` from this folder's timings, null before a first run). |
+| `show ID [--describe] [--exe P]` | One package: its manifest, hooks, names, problems and cost; `--describe` adds its settings from a built exe's descriptor. |
+| `add SRC [--replace]` | A folder, a `.zip`, or a git URL (`https://`, `ssh://`, `user@host:path` or `file://`, with `#REF`) into the mods folder, checked before it takes its place; in the next build, off until switched on. Prints that a mod is native code with no sandbox. |
+| `remove ID [--purge-config] [--yes]` | Deletes a third-party package; an install on this computer that holds it gets `mods.<id> = false` first (and its keys dropped with `--purge-config`), and the row stays as `removed` until an update without it applies. |
+| `exclude ID`, `include ID` | Leave a third-party package out of the build, or put it back, keeping its folder. |
+| `enable ID`, `disable ID [--unload]` | Switch a mod on or off in the config of this computer's install (`--target`) or a seed (`--seed FILE`): no build. |
+| `check [ID\|DIR...] [--compile] [--describe] [--test]` | The static checks; exit 1 on any problem. |
+| `generate [--builtin \| --out DIR] [--no-user-mods]` | The generated table without a build: the game's tracked `mods/xbr_mods.builtin.{c,cmake}`, or the build set's files in DIR for a hand configure. |
+| `new ID [--builtin] [--out DIR]` | A package from the toolkit's mod template. |
+| `update ID [--ref REF] [--yes]` | A git package at a ref: shows the manifest diff and the files added and removed; applies with `--yes`. |
+
+`remove`, `exclude` and `include` refuse a built-in (`refused: builtin`):
+it is part of the game; `disable --unload` stops it instead.
+
+`build`, `all`, `analyze`, `package` and the pipeline stages take
+`--mods-dir`, `--mods-dir-move` and `--no-user-mods` (the game's own mods
+only). `golden run` refuses an exe built with a third-party package unless
+`--allow-user-mods`, and marks its verdicts non-reference.
+
 ### `mygame enhance textures`
 
 What a game's textures are and what a pack of them would cost; it builds nothing. Reads `[enhance.textures]` when `game.toml` has one. A dump alone is enough: a game with no archive reader gets a full inventory, its entries unnamed.

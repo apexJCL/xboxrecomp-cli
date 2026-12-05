@@ -551,12 +551,24 @@ def stage_hooks(extra=()):
     begin_stage("hooks")
     G = g()
     host.require(os.path.join(G.out, "disasm", "functions.json"), "disasm")
-    unplaced = []
-    slots = hooks.resolve(G, unplaced=unplaced)
+    slots, unplaced, deduped = _resolve_hooks(G)
+    if not hooks.entries(G.m):
+        # Every package that brought a slot was left out, and the game has
+        # none: no slot file, and none written into its tracked config/.
+        merged = os.path.join(G.out, "hooks", "hook_functions.json")
+        if os.path.exists(merged):
+            os.remove(merged)
+        host.say("0 hook slots")
+        return
     path = hooks.json_path(G)
     rel = hooks.release_id(G) if hooks.uses_names(G.m) else None
-    hooks.write_json(path, slots, G.m, unplaced, rel)
+    hooks.write_json(path, slots, G.m, unplaced, rel, deduped)
     host.say("%d hook slot(s) -> %s" % (len(slots), G.rel(path)))
+    # With mod packages that add hooks, the list is the merged one beside
+    # the analysis (D4.3): the game's own file is neither read nor warned of.
+    merged = getattr(G, "mods", None) is not None and G.mods.adds_hooks
+    if merged:
+        return
     if hooks.uses_names(G.m):
         if os.path.exists(G.hook_functions):
             host.say(
@@ -569,6 +581,46 @@ def stage_hooks(extra=()):
         host.say(
             "warning: %s is not tracked by git; commit it with game.toml" % G.rel(G.hook_functions)
         )
+
+
+def _resolve_hooks(G):
+    """hooks.resolve over the build set: a third-party mod package whose
+    entries cannot be slots is left out, and the rest resolved again, so
+    gen/ never holds half a package (mods/effective.py, the second pass).
+    Returns (slots, unplaced, deduped)."""
+    from .mods import effective
+
+    while True:
+        unplaced, deduped = [], []
+        try:
+            slots = hooks.resolve(G, unplaced=unplaced, deduped=deduped)
+        except hooks.PackagesRefused as e:
+            ran = group_inputs()["analysis"]
+            effective.refuse_after_resolve(G, e.refused)
+            if group_inputs()["analysis"] != ran:
+                # The analysis ran with the refused packages' seeds (or
+                # names they seed by): run it again without them, so the
+                # key says what gen/ is made from and a later build
+                # without those packages finds nothing of them there.
+                host.say("mods: analysis again without %s" % ", ".join(sorted(e.refused)))
+                # With the extras a developer recorded for each stage, so the
+                # rerun lifts what the first run did.
+                extras = _load_json(G.stage_extras, {})
+                for name, fn in analyze_stages():
+                    if name == "hooks":
+                        continue
+                    if name == "names":
+                        if extras.get("names"):
+                            stage_names(extras["names"])
+                        else:
+                            fn()
+                    else:
+                        fn(extras.get(name, ()))
+            continue
+        bs = getattr(G, "mods", None)
+        if bs is not None:
+            effective.forget_refusals(G, [p.id for p in bs.third])
+        return slots, unplaced, deduped
 
 
 def write_hook_slots():
@@ -933,8 +985,43 @@ def gen_key(extra=None):
     }
 
 
+def ensure_mods(G):
+    """The build set merged into G before anything reads its inputs: the
+    command's, else the game's own mods only (a bench or a build called
+    from code), so a key written with the built-ins' hooks and seeds is
+    judged with them."""
+    from .mods import effective
+
+    return effective.ensure(G, user=False)
+
+
 def write_gen_key():
-    _write_json(g().gen_key, gen_key())
+    key = gen_key()
+    bs = getattr(g(), "mods", None)
+    if bs is not None and bs.third:
+        # Not compared: the stale hint names them (user_mods_hint).
+        key["user_mods"] = sorted(p.id for p in bs.third)
+    _write_json(g().gen_key, key)
+
+
+def user_mods_hint():
+    """When gen/ was generated with third-party mod packages this build
+    set lacks: the words that say so, else ""."""
+    G = g()
+    rec = _load_json(G.gen_key, None)
+    had = rec.get("user_mods") if isinstance(rec, dict) else None
+    if not had:
+        return ""
+    bs = getattr(G, "mods", None)
+    now = {p.id for p in bs.third} if bs is not None else set()
+    gone = [m for m in had if m not in now]
+    if not gone:
+        return ""
+    return (
+        "; gen/ was generated with third-party mod packages (%s): build with them, or "
+        "regenerate without them ('%s analyze --no-user-mods && %s recomp --no-user-mods')"
+        % (", ".join(gone), host.prog(), host.prog())
+    )
 
 
 GEN_KEY_FIELD_NAMES = {
@@ -967,6 +1054,7 @@ def gen_plan(extra=None):
     stage (with slots), and recomp after any of them (the symbol map
     included)."""
     G = g()
+    ensure_mods(G)
     if os.path.exists(G.regen_marker):
         return full_steps(), ["the last recomp did not finish"]
     if not os.path.isfile(os.path.join(G.gen, "recomp_funcs.h")):
@@ -1056,8 +1144,15 @@ def refuse_stale_gen(override):
     why = gen_stale_reasons(extra=_load_json(g().stage_extras, {}))
     if why:
         raise CliError(
-            "%s/ is stale: %s; run '%s analyze && %s recomp' (%s to build anyway)"
-            % (g().rel(g().gen), ", ".join(why), host.prog(), host.prog(), override)
+            "%s/ is stale: %s; run '%s analyze && %s recomp' (%s to build anyway)%s"
+            % (
+                g().rel(g().gen),
+                ", ".join(why),
+                host.prog(),
+                host.prog(),
+                override,
+                user_mods_hint(),
+            )
         )
 
 

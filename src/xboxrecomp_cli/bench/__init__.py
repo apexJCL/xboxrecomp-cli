@@ -892,8 +892,14 @@ class Bench:
             if why:
                 raise BenchError(
                     "integrate: %s/ is stale: %s; run '%s analyze && %s recomp' "
-                    "(--stale-gen-ok to integrate anyway)"
-                    % (c.game.m["pipeline"]["gen"], ", ".join(why), c.game.slug, c.game.slug)
+                    "(--stale-gen-ok to integrate anyway)%s"
+                    % (
+                        c.game.m["pipeline"]["gen"],
+                        ", ".join(why),
+                        c.game.slug,
+                        c.game.slug,
+                        user_mods_hint(c),
+                    )
                 )
         # An integration build is a stock build: a store-traced gen/ would
         # put a slow exe's flips/s into the record.
@@ -1145,6 +1151,15 @@ def gen_stale_reasons(cfg):
 
     with ship_mod.driving(cfg):
         return pipeline.gen_stale_reasons(extra=pipeline._load_json(cfg.game.stage_extras, {}))
+
+
+def user_mods_hint(cfg):
+    """pipeline.user_mods_hint() for the tree the bench drives: a bench
+    builds without third-party mod packages."""
+    from .. import pipeline
+
+    with ship_mod.driving(cfg):
+        return pipeline.user_mods_hint()
 
 
 def rsync_escapes_args(version_text):

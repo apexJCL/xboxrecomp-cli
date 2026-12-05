@@ -431,12 +431,20 @@ def _scan(text):
 
 
 def sources(G):
-    """The game's own C sources: src/ without gen/."""
+    """The game's own C sources: src/ without gen/, then the src/ of each
+    mod package in the build (G.mods), which use the names as the game
+    does."""
     gen = os.path.realpath(G.gen)
     out = []
     for d, dirs, files in os.walk(G.path("src")):
         dirs[:] = sorted(x for x in dirs if os.path.realpath(os.path.join(d, x)) != gen)
         out += [os.path.join(d, f) for f in sorted(files) if f.endswith((".c", ".h"))]
+    bs = getattr(G, "mods", None)
+    if bs is not None:
+        from .mods import effective
+
+        for p in bs.packages:
+            out += [os.path.join(p.path, *r.split("/")) for r in effective.sources_of(p)]
     return out
 
 

@@ -181,6 +181,15 @@ the slot (`RECOMP_HOOK_CALL` from the toolkit's `src/kernel/recomp_hook.h`;
 table are inputs of the generation key, so a changed list, signature or
 override stales `gen/` until `analyze` and `recomp` run again.
 
+With mod packages in the build ([mod packages](mods.md)), the table the
+pipeline reads is the game's merged with theirs: their hooks after the
+game's, an entry the game already lists the same slot, their signatures
+namespaced `<id>.<name>`. A package that adds a hook moves the slot file
+to `<out>/hooks/hook_functions.json` (the game's own file is never
+rewritten), and its `[[name]]` rows, release rows and seeds join the
+game's in `<out>/mods/`. The game's `[mods]` table here stays the game's
+own; `mods list` shows what each package adds.
+
 ```toml
 [mods]
 hook_functions = ["0x0003B180", "sig:hud_draw", "0x00041A20"]
@@ -323,9 +332,11 @@ under `package.content`).
   missing) and on a distribution that ships umu-run. The bundle also gets
   the CLI's `running_game.py` with `build.exe` baked in, for
   `install.sh status`.
-- **linux** (`launch.sh`, `README.part`, `LICENSES/`): a folder that runs
-  where it is unpacked, and its tar `<app>-<version>-linux.tar` (always a
-  full bundle; no `--patch-from`). It holds `build.exe` (RUNPATH
+- **linux** (`launch.sh`, `install.sh`, `README.part`, `LICENSES/`): a
+  folder that runs where it is unpacked, and its tar
+  `<app>-<version>-linux.tar`; an update against an install (the folder
+  `<SLUG>_ROOT` names, default the steamos root with `-linux`) or a bundle
+  record is a patch tar, as on steamos (`--patch-from`, `--full`). It holds `build.exe` (RUNPATH
   `$ORIGIN/lib`), `lib/` with DXVK-native, vkd3d-shader and the sniper
   libraries a SteamOS host lacks (SDL3, libepoxy, OpenSSL 1.1), taken from
   where the build linked them, and `launch.sh`, which sets the same

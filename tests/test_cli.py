@@ -699,6 +699,7 @@ def test_command_table():
         "features",
         "pins",
         "package",
+        "mods",
         "clean",
         "import",
         "disc",

@@ -267,7 +267,30 @@ def compile_inputs(btarget, a, lib, icon_args, bdir):
         # A cache value no stock configure resets (the generated code's
         # options): it shapes the exe, so it is an input.
         inputs["nonstock"] = {v: cache.get(v, "") for v in lib.NONSTOCK_VARS}
+    mods = mods_input(G)
+    if mods:
+        # Only with packages, so the key of a game without them is what it
+        # was (drop-in mods D11).
+        inputs["mods"] = mods
     return inputs
+
+
+def mods_input(G):
+    """The build set's packages ({id, origin, sha256}, the content digests:
+    a third-party package lives outside the game tree) and the generated
+    files' sha256; None without packages."""
+    bs = getattr(G, "mods", None)
+    if bs is None or not bs.packages:
+        return None
+    from ..mods import generate, record
+
+    gen = generate.write(G, bs)
+    return {
+        "packages": [
+            {k: r[k] for k in ("id", "origin", "sha256")} for r in record.manifest_rows(bs)
+        ],
+        "generated": generate.digests([gen["table"], gen["list"], gen["env"]]),
+    }
 
 
 def toolchain_moved(st, cstage, inputs):
@@ -613,6 +636,11 @@ def record_bundle(st, target, man_path, bundle, made):
     e.update(
         {
             "version": man.get("version", "") if isinstance(man, dict) else "",
+            # Built with a third-party mod package (drop-in mods D11).
+            "modded": isinstance(man, dict)
+            and any(
+                isinstance(m, dict) and m.get("origin") != "built-in" for m in man.get("mods") or []
+            ),
             "bundle": st._store_path(bundle),
             "size": tree_size(bundle) if os.path.exists(bundle) else 0,
         }

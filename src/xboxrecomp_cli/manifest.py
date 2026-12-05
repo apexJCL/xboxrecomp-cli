@@ -2030,9 +2030,9 @@ def globs_meet(a, b):
 
 # A hook_functions entry: a VA, a [mods.signatures] row by name, or a port
 # name ([pipeline] names), placed per release.
-HOOK_VA = re.compile(r"^0x[0-9A-Fa-f]{1,8}$")
-HOOK_SIG = re.compile(r"^sig:([A-Za-z0-9_.-]+)$")
-HOOK_NAME = re.compile(r"^name:([A-Za-z_][A-Za-z0-9_]*)$")
+HOOK_VA = re.compile(r"\A0x[0-9A-Fa-f]{1,8}\Z")
+HOOK_SIG = re.compile(r"\Asig:([A-Za-z0-9_.-]+)\Z")
+HOOK_NAME = re.compile(r"\Aname:([A-Za-z_][A-Za-z0-9_]*)\Z")
 SIG_KEYS = ("pattern", "section")
 
 
@@ -2242,6 +2242,10 @@ class Game:
         if "package" not in self.m:
             raise ManifestError("%s has no [package] table: this game is not packaged" % FILE)
         return self.m["package"]
+
+    def mods_or_none(self):
+        """The build set a command merged in (mods/effective.py), or None."""
+        return getattr(self, "mods", None)
 
     def build_dir(self, target):
         b = self.m["build"]

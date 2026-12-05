@@ -4,7 +4,7 @@ run lock, each stopped once the last frame its check reads is dumped.
 
   <game> golden run [SCEN...] [--backend metal|cpu|gles] [--secs S] [--exe PATH]
                     [--out DIR] [--keep-frames] [--bmp-frames] [--big-ok]
-                    [--lock-wait S] [VAR=val...]
+                    [--lock-wait S] [--allow-user-mods] [VAR=val...]
 
 SCEN: golden.json's scenarios (default: all, in its order). Per scenario:
 
@@ -545,6 +545,7 @@ def parse(args):
         "bmp": False,
         "big_ok": False,
         "lock_wait": 3600,
+        "allow_user_mods": False,
         "extra": [],
     }
     it = iter(args)
@@ -570,6 +571,8 @@ def parse(args):
             o["bmp"] = True
         elif a == "--big-ok":
             o["big_ok"] = True
+        elif a == "--allow-user-mods":
+            o["allow_user_mods"] = True
         elif a.startswith("-"):
             raise RunError("golden run: unknown option %s" % a)
         elif "=" in a:
@@ -616,6 +619,18 @@ def cmd_run(args):
             file=sys.stderr,
         )
         return 1
+    why = user_mods_refusal(o["exe"], o["allow_user_mods"])
+    if why:
+        print("golden run: " + why, file=sys.stderr)
+        return 1
+    if os.path.isfile(o["exe"]) and mods_record_missing(o["exe"]):
+        print(
+            "golden run: note: no mods build record beside %s (xbr_mods.json): an exe built "
+            "before mod packages, or copied without it; taken as the game's own build" % o["exe"]
+        )
+    o["non_reference"] = user_mods_note(o["exe"])
+    if o["non_reference"]:
+        print("golden run: NON-REFERENCE: " + o["non_reference"])
     g = G.load_golden()
     names = list(g["scenarios"])
     bad = [s for s in o["scens"] if s not in names]
@@ -691,6 +706,8 @@ def cmd_run(args):
         [os.path.join(d, "frames") for d, _w in verdicts.values()], say=say, bmp=o["bmp"]
     )
     say("\ngolden run: verdicts: %s (%.0f s of runs)" % (", ".join(words), total))
+    if o.get("non_reference"):
+        say("golden run: non-reference: " + o["non_reference"])
     rc = 1 if 1 in rcs else 2 if any(rcs) else 0
     if verdicts:
         doc = live.record_for_exe(o["exe"], o["exe_sha256"])
@@ -706,6 +723,35 @@ def cmd_run(args):
             verdicts=verdicts,
         )
     return rc
+
+
+def user_mods_refusal(exe, allow):
+    """Why golden refuses exe (drop-in mods D11), or None: a build with a
+    third-party mod package is no reference build, so it runs only with
+    --allow-user-mods, and its verdicts are marked non-reference."""
+    from .mods import record
+
+    ids = record.third_ids(record.read_record(exe))
+    if ids and not allow:
+        return (
+            "%s was built with third-party mod packages (%s): goldens compare the game's own "
+            "build. Build without them (--no-user-mods), or pass --allow-user-mods for a "
+            "non-reference run" % (exe, ", ".join(ids))
+        )
+    return None
+
+
+def mods_record_missing(exe):
+    from .mods import record
+
+    return record.read_record(exe) is None
+
+
+def user_mods_note(exe):
+    from .mods import record
+
+    ids = record.third_ids(record.read_record(exe))
+    return ("built with third-party mods %s" % ", ".join(ids)) if ids else ""
 
 
 def check_and_prune(d, scen, erc, lines, keep):

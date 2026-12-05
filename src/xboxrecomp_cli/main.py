@@ -77,6 +77,7 @@ def _cfg_build(p):
     build_mod.add_ccache_flag(p)
     resources.add_flag(p)
     disk.add_flag(p)
+    _mods_flags(p)
     p.set_defaults(passthrough="extra CMake arguments")
 
 
@@ -140,7 +141,31 @@ def _toolkit_dir_or_none():
 
 
 def _cfg_stage(p):
+    _mods_flags(p)
     p.set_defaults(passthrough="extra arguments for the stage's tool")
+
+
+def _mods_flags(p):
+    from .mods import cli as mods_cli
+
+    mods_cli.add_build_flags(p)
+    p.set_defaults(mods_build_set=True)
+
+
+# The commands whose inputs are the game plus its mod packages (the build
+# set, drop-in mods D4) take _mods_flags, which marks them: they merge it in
+# before they run.
+def apply_mods(a):
+    if not getattr(a, "mods_build_set", False):
+        return
+    from .mods import effective
+
+    effective.apply(
+        host.g(),
+        getattr(a, "mods_dir", None),
+        getattr(a, "mods_dir_move", False),
+        user=not getattr(a, "no_user_mods", False),
+    )
 
 
 def _cfg_recomp(p):
@@ -167,10 +192,12 @@ def _cfg_all(p):
     build_mod.add_ccache_flag(p)
     resources.add_flag(p)
     disk.add_flag(p)
+    _mods_flags(p)
 
 
 def _cfg_analyze(p):
     resources.add_flag(p)
+    _mods_flags(p)
 
 
 def cmd_analyze(a, more=()):
@@ -327,6 +354,7 @@ def _cfg_package(p):
     b = host.g().m["build"]
     nonstock = pkg_lib.nonstock_help(b["nonstock_vars"], b["stock_cmake"])
     p.add_argument("target", choices=("windows", "steamos", "macos", "linux", "android"))
+    _mods_flags(p)
     p.add_argument(
         "--accept-android-sdk-license",
         action="store_true",
@@ -748,6 +776,18 @@ def _cfg_extract(p):
     disk.add_flag(p)
 
 
+def _cfg_mods(p):
+    from .mods import cli
+
+    cli.configure(p)
+
+
+def cmd_mods(a):
+    from .mods import cli
+
+    return cli.run(a)
+
+
 def cmd_extract(a):
     from .extract import cli
 
@@ -789,6 +829,12 @@ def register():
         "generation and the build first when they are needed",
         _cfg_package,
     )(cmd_package)
+    command(
+        "mods",
+        "mod packages: list, add (folder, zip or git URL), remove, enable, disable, check, "
+        "generate, new, update (docs/mods.md)",
+        _cfg_mods,
+    )(cmd_mods)
     command(
         "clean",
         "free space in this folder: the bundles, the build trees, or all that "
@@ -1155,6 +1201,7 @@ def main(argv=None):
     a.extra = extra
     try:
         disk.check(disk.tier(argv), G.root, getattr(a, "low_disk_ok", False))
+        apply_mods(a)
         return a.func(a) or 0
     except (CliError, manifest.ManifestError) as e:
         return refused(name, e)

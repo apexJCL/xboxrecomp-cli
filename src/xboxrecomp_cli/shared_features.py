@@ -33,6 +33,19 @@ SHARED = (
         "config": ("present", "shader"),
         "readme": "Shaders",
     },
+    {
+        "name": "mods",
+        "label": "mod packages: the generated mod table (docs/mods.md)",
+        "code": "cmake/xboxrecomp_mods.cmake",
+        # No toolkit stages it: the game's CMake calls it after its exe.
+        "stage": None,
+        "call": "xboxrecomp_mods",
+        # Only a game with mod packages of its own (mods/*/mod.toml) needs
+        # it yet; one without gets the call when its mods move to packages.
+        "when": "builtin_mods",
+        "config": None,
+        "readme": None,
+    },
 )
 
 # Trees that hold no CMake of the game's own.
@@ -89,16 +102,38 @@ def gaps(game, row, tk):
     has_tk = tk is not None and os.path.isdir(tk)
     if has_tk and not os.path.isfile(os.path.join(tk, *row["code"].split("/"))):
         out.append("the toolkit has no %s: move [toolkit] past it" % row["code"])
-    stage_file, marker = row["stage"]
-    auto = has_tk and marker in (_read(os.path.join(tk, *stage_file.split("/"))) or "")
+    auto = False
+    if row["stage"]:
+        stage_file, marker = row["stage"]
+        auto = has_tk and marker in (_read(os.path.join(tk, *stage_file.split("/"))) or "")
     if has_tk and not auto and not _game_calls(game, row["call"]):
         out.append("no %s(<exe>) in the game's CMake" % row["call"])
-    section, key = row["config"]
-    if not _config_row(game, section, key):
-        out.append("no %s row under [%s] in packaging/config.default.toml" % (key, section))
-    if not _readme_row(game, row["readme"]):
+    if row["config"]:
+        section, key = row["config"]
+        if not _config_row(game, section, key):
+            out.append("no %s row under [%s] in packaging/config.default.toml" % (key, section))
+    if row["readme"] and not _readme_row(game, row["readme"]):
         out.append("no %s row in the README's mods table (docs/readme.md)" % row["readme"])
     return out
+
+
+def has_builtin_mods(game):
+    d = game.path("mods")
+    try:
+        names = os.listdir(d)
+    except OSError:
+        return False
+    return any(os.path.isfile(os.path.join(d, n, "mod.toml")) for n in names)
+
+
+def calls_mods(game):
+    """Whether the game's CMake calls xboxrecomp_mods(), which compiles the
+    build set's packages in."""
+    return _game_calls(game, "xboxrecomp_mods")
+
+
+def applies(game, row):
+    return row.get("when") != "builtin_mods" or has_builtin_mods(game)
 
 
 def report(game, tk=None):
@@ -107,7 +142,7 @@ def report(game, tk=None):
     if not manifest.builds_enhance(game.m):
         return []
     tk = tk or toolkit.toolkit_dir()
-    return [(row, gaps(game, row, tk)) for row in SHARED]
+    return [(row, gaps(game, row, tk)) for row in SHARED if applies(game, row)]
 
 
 def problems(game, tk=None):

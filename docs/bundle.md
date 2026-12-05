@@ -34,6 +34,7 @@ same files as `<sha256>  <path>` lines.
 | `game_tree` | The identity of the game files the bundle was built from: `xbe_sha256` (the game's XBE), `files` (how many `game_files/` entries) and `listing` (the sha256 of their sorted `path sha256 size` lines). Older manifests lack it; package then computes it from `files`. |
 | `root` | Windows only, outside `files`: `stub_abi`, and `stub` and `apply` as `{sha256, size}` (the root tools, below). |
 | `enhance` | `texture_pack`: the whole-game pack the build ships, with `hud_pack`'s fields. `hud_pack`: the HUD pack the build ships, as `{sha256, scale, entries, made_with}`, or absent for none. `made_with` is what makes the same pack again: `scale`, `languages`, `only`, `font_sha256`, `config` (the `[enhance.hud]` digest) and `cli`, from the `hud-pack.toml` beside the pack. No paths. |
+| `mods` | The mod packages built in ([mod packages](mods.md)): `{id, version, origin, sha256}` each, `origin` `built-in` or the third-party package's `path`, `zip` or `git`. Absent for a build with none. A bundle record says `modded` when one is third-party, and `package --plan --json` names in `output.mods.dropped` the third-party ones a base has that the new build lacks. |
 | `notice` | The personal-use notice. |
 
 `source` is one of:
@@ -232,6 +233,16 @@ hdd/ config/ logs/     the player's: never written by install, patch or rollback
   `tweaks:` (`HUD pack 4x, N entries (sha8)` or `none`). `--keep N` (default 3) prunes old versions but never
   removes the current one or the one it came from.
 - A patch is refused while the game runs (`state/launch.lock`).
+
+## linux
+
+The bundle is `<App>-<version>-linux.tar`, a folder that runs where it is
+unpacked; `./install.sh` installs it under the root (`<SLUG>_ROOT`,
+default the steamos root with `-linux`), with the same `versions/<v>`,
+`current` and `state/` layout as steamos, and no Wine prefix. An update
+for a machine with an install is a patch,
+`<App>-<version>-linux-patch-from-<short>.tar`, applied by
+`./install.sh patch` as on steamos.
 
 ## Windows
 

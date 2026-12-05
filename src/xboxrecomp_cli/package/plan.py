@@ -198,7 +198,14 @@ def make_plan(a, lib, imp=None, enhance=True, seed=None, into=None):
     cache = os.path.join(bdir, "CMakeCache.txt")
     if os.path.isfile(exe) and os.path.isfile(cache) and not (hud_on and hud_runs):
         # A HUD pack made again may change the -o part: known after it.
-        options = lib.options_digest(lib.read_cache(cache), seed, hud_sha or None)
+        from ..mods import record as mods_record
+
+        options = lib.options_digest(
+            lib.read_cache(cache),
+            seed,
+            hud_sha or None,
+            mods_record.options_rows(G.mods_or_none()),
+        )
         try:
             version = lib.compute_version(
                 G.root, toolkit.toolkit_dir(), G.gen, exe, cli_dir.source_dir(), options
@@ -504,6 +511,7 @@ def finish(p, st, target, version, a=None, into=None):
     for b in bases:
         b.update(judged(b.pop("base"), proxy, newest, target, version, p))
     out = plan_output(a, p, target, version, newest, proxy)
+    out["mods"] = plan_mods(out)
     disk = plan_disk(a, p, target, out, into)
     if resources.short(disk) and not getattr(a, "ignore_disk_space", False):
         bad = resources.short(disk)[0]
@@ -546,6 +554,21 @@ def finish(p, st, target, version, a=None, into=None):
         "disk": resources.disk_json(disk),
         # The texture choice's figures (D11), for the wizard's Options page.
         "textures": texture_choices() if a is not None else None,
+    }
+
+
+def plan_mods(out):
+    """The output's mods (drop-in mods D3, D11): the packages built in, the
+    ones left out and why, and the third-party ones the base (or the
+    install) has that this build drops."""
+    from ..mods import record as mods_record
+
+    bs = g().mods_or_none()
+    base = out.get("base") or out.get("installed") or {}
+    return {
+        "packages": mods_record.manifest_rows(bs),
+        "skipped": list(bs.skipped) if bs is not None else [],
+        "dropped": mods_record.dropped(base.get("mods"), bs),
     }
 
 
@@ -697,6 +720,7 @@ def plan_output(a, p, target, version, newest, proxy):
         r = {"version": base.version, "made": "", "sha256": base.sha256, "origin": base.origin}
         r["path"] = getattr(base, "path", "")
         r["size"] = None
+        r["mods"] = (base.manifest or {}).get("mods") or []
         r.update(judged(base, proxy, newest, target, version, p))
         return r
 

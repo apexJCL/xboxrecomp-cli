@@ -24,7 +24,7 @@ KINDS = ("function", "global", "field", "label")
 # stales a gen/ annotated the old way.
 ANNOTATION_VERSION = 2
 
-IDENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+IDENT = re.compile(r"\A[A-Za-z_][A-Za-z0-9_]*\Z")
 # Names the pipeline makes itself: a map name shaped like one would be
 # mistaken for, or collide with, a generated function or label.
 GENERATED = re.compile(r"^(sub|loc)_[0-9A-Fa-f]{8}(_|$)")

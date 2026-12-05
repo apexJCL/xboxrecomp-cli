@@ -554,7 +554,9 @@ def stage_payload(target, a, lib, seed=None, hud_pack=None):
         raise CliError(stock_refusal(target, bdir, bad))
     overrides = (debug if a.allow_debug else []) + (nonstock if a.allow_nonstock else [])
     hud_sha = host.sha256_path(hud_pack["path"]) if hud_pack else None
-    options = lib.options_digest(vals, seed, hud_sha)
+    from ..mods import record as mods_record
+
+    options = lib.options_digest(vals, seed, hud_sha, mods_record.options_rows(G.mods_or_none()))
     try:
         version = lib.compute_version(
             G.root, toolkit.toolkit_dir(), G.gen, exe, cli_dir.source_dir(), options
@@ -948,6 +950,13 @@ def write_manifest(root, target, version, overrides, lib, extra=None, hasher=Non
         ex["enhance"] = {field: dict(HUD_PACK)}
     if os.path.isfile(os.path.join(root, SEED_NAME)):
         ex["seed_config"] = True
+    from ..mods import record as mods_record
+
+    rows = mods_record.manifest_rows(G.mods_or_none())
+    if rows:
+        # The mod packages built in (drop-in mods D11): what a patch to an
+        # install drops, and what the Mods page shows.
+        ex["mods"] = rows
     ex.update(extra or {})
     man = lib.build_manifest(
         root,

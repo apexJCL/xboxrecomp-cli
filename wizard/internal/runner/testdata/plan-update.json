@@ -1,7 +1,7 @@
 {
  "schema": 1,
  "target": "steamos",
- "version": "20261018.1606-cbb76f4a-td938c1a-g209e11c4-dirty661a7386",
+ "version": "20261205.0652-cec85a64-t81cf38e-g209e11c4-dirty332d6e37",
  "stages": [
   {
    "stage": "import",
@@ -55,13 +55,13 @@
  ],
  "bases": [
   {
-   "version": "20261018.1606-cbb76f4a-tfe52446-g209e11c4-dirty661a7386",
-   "made": "2026-10-18T16:06:40.151378Z",
-   "sha256": "322e9b650c294eb42ed1b32745495df82d615ea04eaa20df6d778258df588f96",
+   "version": "20261205.0652-cec85a64-t46eba7c-g209e11c4-dirty332d6e37",
+   "made": "2026-12-05T06:52:32.149896Z",
+   "sha256": "7e2f1e299a9ad2a653dd8e9f55af40b4321718c40789f176e112612f06d861e8",
    "size": 122880,
    "on_disk": true,
    "patch_size": null,
-   "id": "322e9b65",
+   "id": "7e2f1e29",
    "usable": true,
    "why": [],
    "why_codes": [],
@@ -79,16 +79,17 @@
  "full_size": 122880,
  "output": {
   "kind": "patch",
-  "why": "from the installed 20261018.1606-cbb76f4a-tfe52446-g209e11c4-dirty661a7386",
+  "why": "from the installed 20261205.0652-cec85a64-t46eba7c-g209e11c4-dirty332d6e37",
   "why_codes": [],
   "base": {
-   "version": "20261018.1606-cbb76f4a-tfe52446-g209e11c4-dirty661a7386",
+   "version": "20261205.0652-cec85a64-t46eba7c-g209e11c4-dirty332d6e37",
    "made": "",
-   "sha256": "322e9b650c294eb42ed1b32745495df82d615ea04eaa20df6d778258df588f96",
-   "origin": "installed 20261018.1606-cbb76f4a-tfe52446-g209e11c4-dirty661a7386",
-   "path": "/tmp/game/deck/versions/20261018.1606-cbb76f4a-tfe52446-g209e11c4-dirty661a7386",
+   "sha256": "7e2f1e299a9ad2a653dd8e9f55af40b4321718c40789f176e112612f06d861e8",
+   "origin": "installed 20261205.0652-cec85a64-t46eba7c-g209e11c4-dirty332d6e37",
+   "path": "/tmp/game/deck/versions/20261205.0652-cec85a64-t46eba7c-g209e11c4-dirty332d6e37",
    "size": null,
-   "id": "322e9b65",
+   "mods": [],
+   "id": "7e2f1e29",
    "usable": true,
    "why": [],
    "why_codes": [],
@@ -105,13 +106,14 @@
   },
   "patch_size": null,
   "installed": {
-   "version": "20261018.1606-cbb76f4a-tfe52446-g209e11c4-dirty661a7386",
+   "version": "20261205.0652-cec85a64-t46eba7c-g209e11c4-dirty332d6e37",
    "made": "",
-   "sha256": "322e9b650c294eb42ed1b32745495df82d615ea04eaa20df6d778258df588f96",
-   "origin": "installed 20261018.1606-cbb76f4a-tfe52446-g209e11c4-dirty661a7386",
-   "path": "/tmp/game/deck/versions/20261018.1606-cbb76f4a-tfe52446-g209e11c4-dirty661a7386",
+   "sha256": "7e2f1e299a9ad2a653dd8e9f55af40b4321718c40789f176e112612f06d861e8",
+   "origin": "installed 20261205.0652-cec85a64-t46eba7c-g209e11c4-dirty332d6e37",
+   "path": "/tmp/game/deck/versions/20261205.0652-cec85a64-t46eba7c-g209e11c4-dirty332d6e37",
    "size": null,
-   "id": "322e9b65",
+   "mods": [],
+   "id": "7e2f1e29",
    "usable": true,
    "why": [],
    "why_codes": [],
@@ -125,6 +127,11 @@
     "new": 0,
     "deleted": 0
    }
+  },
+  "mods": {
+   "packages": [],
+   "skipped": [],
+   "dropped": []
   }
  },
  "import": {
@@ -147,11 +154,11 @@
  "disk": [
   {
    "path": "/tmp/game/game2/build-pkg-win",
-   "free": 40102150144,
-   "need": 2147583659,
+   "free": 42321371136,
+   "need": 2147483648,
    "stages": {
     "build": 536870912,
-    "package": 536970923
+    "package": 536870912
    }
   }
  ],

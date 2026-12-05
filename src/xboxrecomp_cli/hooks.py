@@ -198,14 +198,40 @@ def mods_digest(m):
     return hashlib.sha256(json.dumps(mods_key(m), sort_keys=True).encode()).hexdigest()
 
 
-def resolve(G, xbe_data=None, unplaced=None):
+class PackagesRefused(CliError):
+    """Entries of third-party mod packages that cannot be slots: {package
+    id: [reasons]}. The hooks stage leaves those packages out and resolves
+    again (mods/effective.py, the second pass)."""
+
+    def __init__(self, refused):
+        super().__init__(
+            "; ".join("%s: %s" % (k, "; ".join(v)) for k, v in sorted(refused.items()))
+        )
+        self.refused = refused
+
+
+def resolve(G, xbe_data=None, unplaced=None, deduped=None):
     """[{entry, va, name, signature, ret_pop, x87, x87_from}] for the
     manifest's hook_functions, in its order (the slot index); CliError on
     any entry that cannot be a slot. x87_from is "walk", or "override" when
     [mods] st0 / no_st0 names the entry. The name: entries this release
-    leaves unplaced get no slot, and go on the list unplaced when given."""
+    leaves unplaced get no slot, and go on the list unplaced when given.
+
+    With mod packages in the build (G.mods), an entry that resolves to the
+    VA of an earlier one is the same slot when either came from a package
+    (it goes on deduped, when given, as {entry, same_as}); at most one
+    package may skip the body there, and st0 overrides must agree. A
+    third-party package's entry that cannot be a slot raises
+    PackagesRefused (after every entry is seen) instead of stopping the
+    build: the game wins over a player's mod."""
     from . import xbe as xbe_mod
 
+    bs = getattr(G, "mods", None)
+    owners = bs.owners if bs is not None else {}
+    third = {p.id for p in bs.third} if bs is not None else set()
+    skippers = bs.skippers if bs is not None else {}
+    overrides = bs.overrides if bs is not None else {}
+    refused = {}
     mods = G.m["mods"]
     listing = Listing(os.path.join(G.out, "disasm"))
     shape = Shape(listing)
@@ -216,6 +242,15 @@ def resolve(G, xbe_data=None, unplaced=None):
     data = secs = None
     named = None
     out, errors, seen = [], [], {}
+    same = {}  # va -> every entry deduplicated onto it, the first included
+
+    def fail(e, msg):
+        o = owners.get(e)
+        if o in third:
+            refused.setdefault(o, []).append(msg)
+        else:
+            errors.append(msg)
+
     for e in entries(G.m):
         sig = ""
         if e.startswith("name:"):
@@ -224,13 +259,14 @@ def resolve(G, xbe_data=None, unplaced=None):
             funcs, placed = named
             n = e[5:]
             if n not in funcs:
-                errors.append("%s: not a function in %s" % (e, G.rel(G.names)))
+                fail(e, "%s: not a function in %s" % (e, G.rel(G.names)))
                 continue
             if manual_named(G.recomp_manual, n):
-                errors.append(
+                fail(
+                    e,
                     "%s: %s defines or wraps it (XBR_FN or XBR_GEN), and a function has "
                     "one owner: drop it from hook_functions or from that file"
-                    % (e, G.rel(G.recomp_manual))
+                    % (e, G.rel(G.recomp_manual)),
                 )
                 continue
             if n not in placed:
@@ -245,7 +281,7 @@ def resolve(G, xbe_data=None, unplaced=None):
             sig = e[4:]
             row = mods["signatures"].get(sig)
             if row is None:
-                errors.append("%s: no [mods.signatures] row named %r" % (e, sig))
+                fail(e, "%s: no [mods.signatures] row named %r" % (e, sig))
                 continue
             if data is None:
                 if xbe_data is None:
@@ -255,46 +291,66 @@ def resolve(G, xbe_data=None, unplaced=None):
             try:
                 va = resolve_signature(data, secs, sig, row)
             except CliError as err:
-                errors.append(str(err))
+                fail(e, str(err))
                 continue
         else:
             va = int(e, 16)
         what = "%s (0x%08X)" % (e, va) if sig or e.startswith("name:") else e
         if va in seen:
-            errors.append("%s: the same function as %s" % (what, seen[va]))
+            first = seen[va]
+            if not (owners.get(e) or owners.get(first)):
+                fail(e, "%s: the same function as %s" % (what, first))
+                continue
+            # A package's entry for a function already slotted: one slot,
+            # reported (mod-packages D4.3).
+            why = _dedup_conflict(e, same[va], skippers, overrides)
+            if why:
+                fail(e, "%s: %s" % (what, why))
+                continue
+            same[va].append(e)
+            host.say("hooks: %s is the same function as %s: one slot" % (what, first))
+            if deduped is not None:
+                deduped.append({"entry": e, "same_as": first})
             continue
         seen[va] = e
+        same[va] = [e]
         if va in manual:
-            errors.append(
+            fail(
+                e,
                 "%s: %s defines sub_%08X by hand, and a function has one owner: "
-                "drop it from hook_functions or from that file" % (what, G.rel(G.recomp_manual), va)
+                "drop it from hook_functions or from that file"
+                % (what, G.rel(G.recomp_manual), va),
             )
             continue
         if va in wrapped:
-            errors.append(
+            fail(
+                e,
                 "%s: %s already wraps sub_%08X (it calls sub_%08X_gen), and a function "
                 "has one owner: drop it from hook_functions or from that file"
-                % (what, G.rel(G.recomp_manual), va, va)
+                % (what, G.rel(G.recomp_manual), va, va),
             )
             continue
         if va not in listing.funcs:
-            errors.append(
+            fail(
+                e,
                 "%s: no function starts there in the disassembly (seed it in a "
-                "pipeline.seeds file, then analyze)" % what
+                "pipeline.seeds file, then analyze)" % what,
             )
             continue
         outer = listing.containing(va)
         if outer:
             # The outer function reaches this code by falling or jumping
             # into it, not by a call, so those runs would miss the slot.
-            errors.append(
+            fail(
+                e,
                 "%s: lies inside %s, which can run it without calling it, so a hook "
-                "would miss those runs" % (what, ", ".join("sub_%08X" % o for o in outer))
+                "would miss those runs" % (what, ", ".join("sub_%08X" % o for o in outer)),
             )
             continue
         w = shape.of(va)
         if len(w.pops) != 1:
-            errors.append(
+            fail(
+                e,
                 "%s: %s"
                 % (
                     what,
@@ -302,7 +358,7 @@ def resolve(G, xbe_data=None, unplaced=None):
                     if not w.pops
                     else "its rets pop different byte counts (%s)"
                     % ", ".join(str(p) for p in sorted(w.pops)),
-                )
+                ),
             )
             continue
         if e in override:
@@ -310,7 +366,7 @@ def resolve(G, xbe_data=None, unplaced=None):
         else:
             (x87, why), source = x87_return(shape, va, w), "walk"
         if why:
-            errors.append("%s: %s" % (what, why))
+            fail(e, "%s: %s" % (what, why))
             continue
         out.append(
             {
@@ -323,12 +379,62 @@ def resolve(G, xbe_data=None, unplaced=None):
                 "x87_from": source,
             }
         )
+    claims = {e: dict(v) for e, v in (getattr(bs, "claims", None) or {}).items()}
+    # A third-party entry deduplicated onto another's slot does not decide
+    # it either: its override is a claim on that slot.
+    for es in same.values():
+        for x in es[1:]:
+            if owners.get(x) in third and x in override:
+                claims.setdefault(x, {})[owners[x]] = override[x]
+    if claims:
+        # A third-party package's st0 or no_st0 on a slot it does not own
+        # must say what the slot already is (the walk, or an override).
+        slot_of = {o["entry"]: o for o in out}
+        for es in same.values():
+            if es[0] in slot_of:
+                for x in es:
+                    slot_of[x] = slot_of[es[0]]
+        for e, who in sorted(claims.items()):
+            o = slot_of.get(e)
+            if o is None:
+                continue
+            for pid, want in sorted(who.items()):
+                if want != o["x87"]:
+                    refused.setdefault(pid, []).append(
+                        "%s: says it %s on the x87 stack, and the slot's %s says it %s; a "
+                        "mod does not change a slot it does not own"
+                        % (
+                            e,
+                            "returns" if want else "does not return",
+                            "stack walk" if o["x87_from"] == "walk" else "override",
+                            "does" if o["x87"] else "does not",
+                        )
+                    )
     if errors:
         raise CliError("[mods] hook_functions: " + "; ".join(errors))
+    if refused:
+        raise PackagesRefused(refused)
     return out
 
 
-def write_json(path, slots, m, unplaced=(), release=None):
+def _dedup_conflict(e, others, skippers, overrides):
+    """Why entry e cannot share the slot of others (entries for the same
+    VA), or None: a second package that may skip the body there, or an st0
+    override that disagrees."""
+    mine = set(skippers.get(e, ()))
+    theirs = {o for x in others for o in skippers.get(x, ())}
+    if mine and theirs and mine != theirs:
+        return "%s may already skip this function's body, and only one mod may" % ", ".join(
+            sorted(theirs)
+        )
+    mo = set(overrides.get(e, {}).values())
+    to = {v for x in others for v in overrides.get(x, {}).values()}
+    if len(mo | to) > 1:
+        return "the packages disagree on whether it returns on the x87 stack (st0, no_st0)"
+    return None
+
+
+def write_json(path, slots, m, unplaced=(), release=None, deduped=()):
     """Write the slots (json_path), or leave the file alone when it already
     says the same (line endings aside). config/hook_functions.json is
     tracked: on a Windows checkout (core.autocrlf=true) it sits there with
@@ -338,6 +444,9 @@ def write_json(path, slots, m, unplaced=(), release=None):
     release leaves unplaced, so load_json can tell a skip from a stale
     file."""
     doc = {"version": JSON_VERSION, "mods": mods_key(m), "functions": slots}
+    if deduped:
+        # Mod packages' entries for functions already slotted (resolve).
+        doc["deduped"] = list(deduped)
     if uses_names(m):
         doc["release"] = release
         doc["unplaced"] = list(unplaced)
@@ -385,6 +494,10 @@ def load_json(G):
         )
     slots = doc.get("functions") or []
     want = entries(G.m)
+    dd = doc.get("deduped") or []
+    if isinstance(dd, list) and all(isinstance(x, dict) for x in dd):
+        gone = {x.get("entry") for x in dd}
+        want = [e for e in want if e not in gone]
     if uses_names(G.m):
         unplaced = doc.get("unplaced")
         if not isinstance(unplaced, list) or not set(unplaced) <= {

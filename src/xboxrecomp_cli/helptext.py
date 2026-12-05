@@ -34,6 +34,9 @@ Commands:
                                         export); backs up first (saves list shows)
   @slug@ report inspect|replay ZIP      a bug report from the menu: what it holds;
                                         its recordings replayed on its saves
+  @slug@ mods list|add|enable|disable   mod packages: add a folder, zip or git
+                                        URL (built in at the next package);
+                                        switch mods on or off (docs/mods.md)
   @slug@ doctor                         what this host has, and what it can package
   @slug@ fingerprint [PATH]             whether your dump's code is the one the
                                         port was made from (modded data or code)
