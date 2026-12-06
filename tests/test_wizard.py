@@ -501,6 +501,7 @@ def test_config_at_the_tag(wgame):
     assert rel["tag"] == "v1.0.0" and rel["dev"] is False and len(rel["commit"]) == 40
     assert rel["repo"] == "https://github.com/someone/blinx2-recomp.git"
     assert cfg["targets"] == ["windows", "steamos", "macos"]
+    assert cfg["data_env"] == "BLINX2_DATA_DIR"  # --play sets it (launcher-manifests D4)
     hud, scale, fs = cfg["options"]
     assert "toml" not in hud
     assert scale["toml"] == {"1": "1", "2": "2", "3": "3"}

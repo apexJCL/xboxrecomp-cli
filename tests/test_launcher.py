@@ -9,7 +9,6 @@ import argparse
 import json
 import os
 import re
-import tarfile
 import zipfile
 
 import pytest
@@ -118,12 +117,16 @@ def test_check_text():
     assert launcher.rl_check_text(launcher.rl_text(parse())) == []
 
 
-def test_wizard_launcher_prints_and_checks(wgame, capsys, d):  # noqa: F811
+@pytest.mark.parametrize("headless", [False, True])
+def test_wizard_launcher_prints_and_checks(wgame, capsys, d, monkeypatch, headless):  # noqa: F811
+    monkeypatch.setattr(launcher, "WIZARD_HEADLESS", headless)
     a = argparse.Namespace(action="launcher", tag="", dev=False, check="")
     assert wizard.run(a) == 0
     out = capsys.readouterr()
     assert launcher.rl_check_text(out.out) == []
-    assert "--prepare and --play" in out.err  # stdout stays JSON
+    # stdout stays JSON; the note goes to stderr.
+    want = "the macos and windows archives" if headless else "no archive until"
+    assert want in out.err
     bad = os.path.join(d, "bad.json")
     write(bad, '{"format": 2}\n')
     assert wizard.run(argparse.Namespace(action="launcher", tag="", dev=False, check=bad)) == 1
@@ -133,14 +136,24 @@ def test_wizard_launcher_prints_and_checks(wgame, capsys, d):  # noqa: F811
 # ── the archives ─────────────────────────────────────────────────────────
 
 
-def test_no_manifest_until_the_wizard_is_headless(wgame, d, monkeypatch):  # noqa: F811
+def test_the_flip_waits_for_the_launcher_run():
+    # Off until the disc check and a release-candidate run under
+    # RecompLauncher's developer tools (launcher-manifests D4).
+    assert launcher.WIZARD_HEADLESS is False
+
+
+def test_no_manifest_without_the_headless_wizard(wgame, d, monkeypatch):  # noqa: F811
     assert wizard_build.launcher_manifest(wgame, "", False, d) == []
     monkeypatch.setattr(launcher, "WIZARD_HEADLESS", True)
     ((name, path),) = wizard_build.launcher_manifest(wgame, "", False, d)
     assert name == launcher.RL_FILE and launcher.rl_check_text(read(path)) == []
+    # Linux's wizard builds steamos, which --play cannot start yet (D4).
+    assert launcher.RL_ASSETS == ("macos", "windows")
+    assert wizard_build.manifest_for([(name, path)], "linux") == ()
 
 
-def test_archives_carry_the_manifest_at_the_top(d, monkeypatch):
+@pytest.mark.parametrize("headless", [False, True])
+def test_archives_carry_the_manifest_at_the_top(wgame, d, monkeypatch, headless):  # noqa: F811
     def fake_run(cmd, env=None, cwd=None, quiet=False):
         if "-o" in cmd:
             write(cmd[cmd.index("-o") + 1], b"bin")
@@ -151,49 +164,29 @@ def test_archives_carry_the_manifest_at_the_top(d, monkeypatch):
             write(os.path.join(cwd, name + ".app", "Contents", "MacOS", name), b"bin")
 
     monkeypatch.setattr(wizard_build, "_run", fake_run)
+    monkeypatch.setattr(launcher, "WIZARD_HEADLESS", headless)
     src, work = os.path.join(d, "src"), os.path.join(d, "work")
     os.makedirs(os.path.join(src, "cmd", "wizard"))
     os.makedirs(work)
     notices = os.path.join(d, "NOTICES.txt")
     write(notices, "n\n")
-    rl = os.path.join(d, "rl.json")
-    write(rl, "{}\n")
-    extra = [(launcher.RL_FILE, rl)]
+    # What build() hands each archive.
+    extra = wizard_build.launcher_manifest(wgame, "", False, work)
+    assert bool(extra) == headless
+    assert wizard_build.manifest_for(extra, "linux") == ()
     win, mac = os.path.join(d, "w.zip"), os.path.join(d, "m.zip")
     wizard_build.build_windows("go", {}, src, work, "g-wizard", "v1", "/mingw", 1700000000,
-                               win, work, notices, extra)  # fmt: skip
+                               win, work, notices, wizard_build.manifest_for(extra, "windows"))  # fmt: skip
     wizard_build.build_macos("go", {}, src, work, "g-wizard", "v1", "i.png", "id", "fyne",
-                             1700000000, mac, notices, extra)  # fmt: skip
-    with zipfile.ZipFile(win) as z:
-        assert z.read(launcher.RL_FILE) == b"{}\n"
+                             1700000000, mac, notices, wizard_build.manifest_for(extra, "macos"))  # fmt: skip
+    for path in (win, mac):
+        with zipfile.ZipFile(path) as z:
+            names = z.namelist()
+            assert (launcher.RL_FILE in names) == headless
+            if headless:
+                assert launcher.rl_check_text(z.read(launcher.RL_FILE).decode()) == []
     with zipfile.ZipFile(mac) as z:
-        assert z.read(launcher.RL_FILE) == b"{}\n"
         assert any(n.startswith("g-wizard.app/") for n in z.namelist())
-
-
-def test_add_to_tar_gz_is_reproducible(d):
-    rl = os.path.join(d, "rl.json")
-    write(rl, "{}\n")
-    src = os.path.join(d, "src.tar.gz")
-    with tarfile.open(src, "w:gz") as t:
-        for name in ("g-wizard/b", "g-wizard/a"):
-            f = os.path.join(d, name.replace("/", "-"))
-            write(f, name)
-            t.add(f, name)
-    outs = []
-    for i in range(2):
-        path = os.path.join(d, "t%d.tar.gz" % i)
-        with open(src, "rb") as a, open(path, "wb") as b:
-            b.write(a.read())
-        wizard_build.add_to_tar_gz(path, [(launcher.RL_FILE, rl)], 1700000000)
-        with open(path, "rb") as f:
-            outs.append(f.read())
-        with tarfile.open(path) as t:
-            names = t.getnames()
-            assert names == sorted(names) and launcher.RL_FILE in names
-            assert {m.uid for m in t.getmembers()} == {0}
-    # The same archive rewritten twice gives the same bytes, gzip header included.
-    assert outs[0] == outs[1]
 
 
 # ── .decompbuddy.json ────────────────────────────────────────────────────

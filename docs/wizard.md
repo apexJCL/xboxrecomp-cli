@@ -638,8 +638,52 @@ window or its settings, only on the command line.
   then runs the Done card's install steps on the first ready phone. It
   is for a host reached over ssh, and for CI. An android build needs
   `--accept-android-sdk-license`.
+- `--prepare` and `--play` are RecompLauncher's
+  ([below](#recomplauncher)).
 - None of these flags is saved in the settings, and `--help` leaves them
   out.
+
+## RecompLauncher
+
+[RecompLauncher](https://recomplauncher.com) installs the macOS or
+Windows wizard archive and reads the `recomplauncher.json` at its top
+([manifest.md](manifest.md#wizardlauncher); `wizard build` leaves the
+file out until a release-candidate run under RecompLauncher's developer
+tools passes). It runs the wizard with no window, twice:
+
+- `--prepare --game=DISC --data DIR` builds the game from the disc image
+  or its folder. It is the window's fresh build with every option at its
+  default, for this computer's own platform. `DIR` holds `cache/work/`
+  (the build folder: the tools, the clone and the build; RecompLauncher's
+  backups and cloud saves leave `cache` folders out), `game/` (the built
+  game, unpacked from the package step's stage with `--keep-stage`, with
+  no installer or disk image), `saves/` (the game's data folder) and
+  `build.json`, removed before the build and written last. On Windows,
+  a `DIR` too deep for the build's paths under Windows' 260-character
+  limit stops at once with an `error:` line that asks to move the game's
+  folder to a shorter path.
+- `--play --data DIR` starts `game/<App>.exe` or the app's launcher in
+  `game/<App>.app` with `[data] dir_env` set to `DIR/saves`. On macOS
+  the game replaces the wizard's process, so its exit code and the
+  signals sent to it are the step's own. On Windows the wizard waits for
+  the game in a job that ends the game when the wizard ends, and exits
+  with the game's code.
+
+`--prepare` prints these lines on stdout, among the CLI's own:
+
+| Line | Meaning |
+|---|---|
+| `progress F STAGE` | F, from 0 to 1, is how far the build is; repeated at least once a minute |
+| `progress 1 Already built` | `build.json` names this release, CLI, toolkit, disc (its sha256; a folder's file list and `default.xbe`) and options, and `game/` holds the program: nothing to do, exit 0 |
+| `wrong-input game REASON` | the disc is missing, an archive, a folder with no `default.xbe`, or refused by `import DISC --check` (another title, not an Xbox disc); exit 1, and the last build stays as it was |
+| `error: MESSAGE` | the last line of any other failure; exit 1 |
+
+With `RECOMPLAUNCHER=1` in its environment the wizard skips its own
+update check, as with `--no-update-check`: the launcher updates it. On
+Linux both flags refuse to run with an `error:` line, as the Linux wizard
+builds the Proton target. On macOS without the Command Line Tools,
+`--prepare` stops with the window's message and its fix on the `error:`
+line (`Run: xcode-select --install`).
 
 ## The build
 

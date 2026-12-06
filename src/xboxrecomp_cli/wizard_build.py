@@ -13,8 +13,10 @@ Mac (or the game's workflow), every input pinned in wizard/pins.json.
 Each archive also carries NOTICES.txt: the licences of the wizard and of
 everything its binaries link or embed (the Go standard library, the Go
 modules, Fyne's fonts, the Tabler glyphs), gathered from the module cache.
-Once the wizard has its headless mode (launcher.WIZARD_HEADLESS), each
-also carries recomplauncher.json at its top, beside the program.
+Once launcher.WIZARD_HEADLESS is on, the macOS and Windows archives
+(launcher.RL_ASSETS) also carry recomplauncher.json at their top, beside
+the program: RecompLauncher runs the wizard's headless --prepare and
+--play.
 
 Go is the official tarball by sha256 under wizard/.tools/ (or $WIZARD_GO),
 run with GOTOOLCHAIN=local. The module is staged into the output's work
@@ -638,37 +640,11 @@ def build_linux(pins, src, work, name, tag, epoch, out, no_cache=False):
     return {"linux-binary": os.path.join(lw, name)}, image
 
 
-def add_to_tar_gz(path, items, epoch):
-    """The tar.gz at path again with items ((name, file on disk)) added at
-    its top: entries sorted by name, the epoch's dates, owner 0, gzip
-    without a name or time, so two builds still give the same bytes."""
-    import gzip
-    import io
-    import tarfile
-
-    with tarfile.open(path, "r:gz") as t:
-        members = [(m, t.extractfile(m).read() if m.isfile() else None) for m in t.getmembers()]
-    for name, src in items:
-        with open(src, "rb") as f:
-            data = f.read()
-        ti = tarfile.TarInfo(name)
-        ti.size, ti.mode, ti.mtime = len(data), 0o644, epoch
-        members.append((ti, data))
-    buf = io.BytesIO()
-    with tarfile.open(fileobj=buf, mode="w", format=tarfile.GNU_FORMAT) as t:
-        for m, data in sorted(members, key=lambda x: x[0].name):
-            m.uid = m.gid = 0
-            m.uname = m.gname = ""
-            t.addfile(m, io.BytesIO(data) if data is not None else None)
-    with open(path, "wb") as f:
-        with gzip.GzipFile(filename="", mode="wb", fileobj=f, compresslevel=9, mtime=0) as z:
-            z.write(buf.getvalue())
-
-
 def launcher_manifest(G, tag, dev, work):
-    """[(recomplauncher.json, its path)] for the archives' top, written into
-    work from the release's game.toml; [] until the wizard has the headless
-    --prepare and --play the file names (launcher.WIZARD_HEADLESS)."""
+    """[(recomplauncher.json, its path)] for the top of the archives in
+    launcher.RL_ASSETS, written into work from the release's game.toml; []
+    when the wizard has no headless --prepare and --play
+    (launcher.WIZARD_HEADLESS)."""
     if not launcher.WIZARD_HEADLESS:
         return []
     m = wizard_mod.release_manifest(G, tag, dev)[0]
@@ -680,6 +656,12 @@ def launcher_manifest(G, tag, dev, work):
     with open(path, "w", encoding="utf-8", newline="\n") as f:
         f.write(text)
     return [(launcher.RL_FILE, path)]
+
+
+def manifest_for(extra, asset):
+    """launcher_manifest's items for one asset's archive: () for an asset
+    outside launcher.RL_ASSETS."""
+    return tuple(extra) if asset in launcher.RL_ASSETS else ()
 
 
 def dry_runs(built, pins, src, name, tag, epoch, image):
@@ -763,7 +745,10 @@ def build(G, tag="", dev=False, only=ASSETS, out="", keep_work=False, gocache=""
     stage_module(mod, src, wizard_mod.config_json(cfg), game_png)
     extra = launcher_manifest(G, tag, dev, work)
     if extra:
-        host.say("%s: at the top of every archive" % launcher.RL_FILE)
+        host.say(
+            "%s: at the top of the %s archives"
+            % (launcher.RL_FILE, " and ".join(sorted(launcher.RL_ASSETS)))
+        )
     # Docker's context: the Linux tar takes it from there.
     shutil.copyfile(notices, os.path.join(src, NOTICES))
     if "macos" in only:
@@ -784,7 +769,7 @@ def build(G, tag="", dev=False, only=ASSETS, out="", keep_work=False, gocache=""
                 epoch,
                 os.path.join(out, names["macos"]),
                 notices,
-                extra,
+                manifest_for(extra, "macos"),
             )
         )
         done.append(names["macos"])
@@ -804,7 +789,7 @@ def build(G, tag="", dev=False, only=ASSETS, out="", keep_work=False, gocache=""
                 os.path.join(out, names["windows"]),
                 icons,
                 notices,
-                extra,
+                manifest_for(extra, "windows"),
             )
         )
         done.append(names["windows"])
@@ -814,8 +799,6 @@ def build(G, tag="", dev=False, only=ASSETS, out="", keep_work=False, gocache=""
             pins, src, work, name, tag_v, epoch, os.path.join(out, names["linux"]), bool(gocache)
         )
         built.update(b)
-        if extra:
-            add_to_tar_gz(os.path.join(out, names["linux"]), extra, epoch)
         done.append(names["linux"])
     paths = [os.path.join(out, n) for n in done]
     with open(os.path.join(out, "SHA256SUMS"), "w", encoding="utf-8", newline="\n") as f:

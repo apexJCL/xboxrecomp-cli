@@ -1174,7 +1174,7 @@ Needs `[wizard]` in `game.toml` and a CLI checkout (the bootstrap's).
 | `build` | the macOS, Windows and Linux assets and `SHA256SUMS` in `dist/wizard/` |
 | `check` | the Go module's gates, then two builds with equal sha256s |
 | `font [--json]` | whether `[enhance.hud] font` is installed here, by `enhance hud`'s own lookup: `{"font", "found", "path"}` with `--json`; the wizard's `font_hint` reads it |
-| `launcher` | print the `recomplauncher.json` ([RecompLauncher](https://recomplauncher.com)) that `[wizard.launcher]` and its defaults make at the tag; `--check FILE` checks any file instead. `build` puts it at the top of every archive once the wizard has its headless `--prepare` and `--play` ([manifest.md](manifest.md#wizardlauncher)) |
+| `launcher` | print the `recomplauncher.json` ([RecompLauncher](https://recomplauncher.com)) that `[wizard.launcher]` and its defaults make at the tag; `--check FILE` checks any file instead. `build` will put it at the top of the macOS and Windows archives, for the wizard's headless `--prepare` and `--play`, once a release-candidate run under RecompLauncher passes (`launcher.WIZARD_HEADLESS`; [manifest.md](manifest.md#wizardlauncher)) |
 
 | Option | Effect |
 |---|---|

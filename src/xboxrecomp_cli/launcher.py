@@ -19,11 +19,18 @@ RL_FILE = "recomplauncher.json"
 RL_SCHEMA_URL = "https://recomplauncher.com/schema/recomplauncher.json"
 DB_FILE = ".decompbuddy.json"
 
-# Whether the wizard binary has the headless --prepare and --play the
-# manifest names (openspec launcher-manifests, phase 2). Until it does,
-# `wizard build` leaves the file out of the archives: a launcher would run
-# a setup step the binary refuses.
+# Whether `wizard build` puts the manifest in the archives: the wizard has
+# the headless --prepare and --play it names (openspec launcher-manifests,
+# phase 2), but the flip waits for the disc check and a release-candidate
+# run under RecompLauncher's developer tools. While it is off, the file is
+# printed and checked only: a launcher would otherwise run steps nobody
+# has run under it yet.
 WIZARD_HEADLESS = False
+# The wizard assets that carry the file. Linux's wizard builds the
+# steamos target (a Proton build), which --play cannot start yet (D4); its
+# tar.gz, when it carries the file, takes it in the builder image, whose
+# gzip -n -9 makes every byte of that asset (D4's tar bytes).
+RL_ASSETS = ("macos", "windows")
 
 # The order the launcher tries them in: the first that exists in the
 # installed archive runs, and each archive holds one.

@@ -162,8 +162,12 @@ type Config struct {
 	Toolkit Pin               `json:"toolkit"`
 	Targets []string          `json:"targets"`
 	Data    map[string]string `json:"data"`
-	Fetch   []Fetch           `json:"fetch"`
-	Options []Option          `json:"options"`
+	// DataEnv is [data] dir_env, the variable that moves the game's data
+	// folder: --play sets it to the launcher's {data}/saves. Absent from a
+	// CLI older than the key.
+	DataEnv string   `json:"data_env,omitempty"`
+	Fetch   []Fetch  `json:"fetch"`
+	Options []Option `json:"options"`
 	// Omitted are the game's config options the CLI left out because the
 	// toolkit at the pin reads no config.toml (upstream xboxrecomp has no
 	// enhancements layer); absent from a CLI older than the key.

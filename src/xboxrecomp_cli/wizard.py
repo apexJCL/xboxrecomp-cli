@@ -322,6 +322,9 @@ def resolve(G, tag="", dev=False):
         "toolkit": {k: m["toolkit"][k] for k in ("tag", "commit")},
         "targets": list(w["targets"]),
         "data": {t: m["data"][t] for t in ("windows", "steamos", "macos")},
+        # The variable that moves the data folder: --play points it at the
+        # launcher's {data}/saves (launcher-manifests D4).
+        "data_env": m["data"]["dir_env"],
         "fetch": [dict(f) for f in w["fetch"]],
         "options": options,
         # False on a toolkit with no config.toml reader: the wizard then
@@ -368,12 +371,15 @@ def launcher_cmd(G, a):
     if not launcher.rl_wanted(m):
         raise CliError("a private [wizard] has no release to carry %s" % launcher.RL_FILE)
     print(launcher.rl_text(m), end="")
-    if not launcher.WIZARD_HEADLESS:
-        print(
-            "note: wizard build leaves it out of the archives until the wizard has"
-            " --prepare and --play (openspec launcher-manifests, phase 2)",
-            file=sys.stderr,
+    if launcher.WIZARD_HEADLESS:
+        where = "the %s archives" % " and ".join(sorted(launcher.RL_ASSETS))
+        note = "wizard build puts it at the top of %s" % where
+    else:
+        note = (
+            "wizard build puts it in no archive until a RecompLauncher test run"
+            " (launcher.WIZARD_HEADLESS)"
         )
+    print("note: " + note, file=sys.stderr)
     return 0
 
 

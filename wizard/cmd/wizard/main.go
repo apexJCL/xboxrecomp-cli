@@ -40,12 +40,18 @@ type flags struct {
 	// source and patchFrom are the developers' hidden flags (D14): out of
 	// the usage text, the UI and the settings.
 	source, patchFrom string
+	// The RecompLauncher steps (launcher-manifests D4): --prepare builds
+	// the game from the disc (--game, the manifest's {input:game}) into
+	// --data, --play starts what it built.
+	prepare, play bool
+	data, disc    string
 }
 
 // hidden are the flags the usage text leaves out. docs/wizard.md's
 // developer section lists them.
 var hidden = map[string]bool{"source": true, "patch-from": true, "headless": true, "target": true,
-	"dump": true, "out": true, "accept-android-sdk-license": true, "install": true}
+	"dump": true, "out": true, "accept-android-sdk-license": true, "install": true,
+	"prepare": true, "play": true, "data": true}
 
 func parse(args []string, out io.Writer) (flags, error) {
 	var f flags
@@ -66,6 +72,9 @@ func parse(args []string, out io.Writer) (flags, error) {
 	fs.StringVar(&f.out, "out", "", "developers, --headless: the output folder (default: the saved one)")
 	fs.BoolVar(&f.accept, "accept-android-sdk-license", false, "developers, --headless: accept Google's Android SDK licence for an android build")
 	fs.BoolVar(&f.install, "install", false, "developers, --headless: after an android build, install it on the phone and copy the game files")
+	fs.BoolVar(&f.prepare, "prepare", false, "RecompLauncher: no window; build the game from the disc --game into --data, printing progress lines")
+	fs.BoolVar(&f.play, "play", false, "RecompLauncher: start the game --prepare built in --data")
+	fs.StringVar(&f.data, "data", "", "RecompLauncher, --prepare and --play: the folder the launcher gives the game")
 	fs.Usage = func() {
 		fmt.Fprintln(fs.Output(), "Usage of wizard:")
 		fs.VisitAll(func(fl *flag.Flag) {
@@ -88,6 +97,9 @@ func parse(args []string, out io.Writer) (flags, error) {
 	}
 	if err == nil && f.install && f.target != model.Android {
 		err = errors.New("--install goes with --target android")
+	}
+	if err == nil {
+		err = launcherFlags(&f)
 	}
 	if err == nil && fs.NArg() > 0 {
 		err = fmt.Errorf("unexpected argument %q", fs.Arg(0))
@@ -297,13 +309,19 @@ func run(args []string, stdout, stderr io.Writer) int {
 	if f.headless {
 		return headless(stdout, cfg, pins, f, l)
 	}
+	if f.prepare {
+		return prepare(stdout, cfg, pins, f)
+	}
+	if f.play {
+		return play(stderr, cfg, f)
+	}
 	a := app.New()
 	// The window's and the taskbar's icon where the desktop asks the app
 	// (X11 and Wayland); Windows and macOS also take it from the binary.
 	a.SetIcon(fyne.NewStaticResource("icon.png", wizard.IconPNG))
 	opt := screens.Options{
 		Cfg: cfg, Pins: pins, Version: version, Root: f.root, DevGame: f.game,
-		NoDialog: f.noDialog, NoUpdateCheck: f.noUpdate, PatchFrom: f.patchFrom,
+		NoDialog: f.noDialog, NoUpdateCheck: f.noUpdate || underLauncher(), PatchFrom: f.patchFrom,
 	}
 	if l != nil {
 		opt.Source = &screens.Source{Local: l.src, Commit: l.commit, Dirty: l.dirty}

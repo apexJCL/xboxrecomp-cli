@@ -38,6 +38,18 @@ a release by its tag in `game.toml`'s `[cli]` table.
   `xboxrecomp_mods()` in its CMake). A game without that call leaves its
   third-party packages out (`XBR_MODS_UNCOMPILED_OK=1` takes them anyway,
   with a warning).
+- The wizard's headless `--prepare --game=DISC --data DIR` and `--play
+  --data DIR`, for RecompLauncher: the window's default build of this
+  computer's platform into `DIR/game` (the build folder in
+  `DIR/cache/work`), with `progress F STAGE`,
+  `wrong-input game REASON` and `build.json` written last (a rerun with
+  the same release, CLI, toolkit, disc and options prints `progress 1
+  Already built`), and the game started with `[data] dir_env` at
+  `DIR/saves` (exec'd on macOS, in a kill-on-close job on Windows).
+  `RECOMPLAUNCHER=1` skips the wizard's update check. The wizard config
+  carries `data_env`. `wizard build` still leaves `recomplauncher.json`
+  out of the archives until a release-candidate run under RecompLauncher;
+  then it goes in the macOS and Windows archives only.
 - `enhance textures stock`: the stock transcode cache, the game's own DXT
   textures as ASTC at their own size, for a GPU without BC (a phone's
   GLES; the runtime's `textures.stock`, toolkit pack format v7). Keyed by
@@ -70,6 +82,10 @@ a release by its tag in `game.toml`'s `[cli]` table.
   built as `world`, nor a language archive's palette shipped in every
   language. A build,
   `--list` or `estimate` fills them in on an older inventory.
+
+### Removed
+- `add_to_tar_gz`: the Linux wizard archive is never rewritten on the
+  host, so the builder image's `gzip -n -9` makes all of its bytes.
 
 ## [0.27.0] - 2026-12-04
 

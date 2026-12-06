@@ -155,6 +155,7 @@
     "steamos": "~/Games/BLiNX2",
     "windows": "%LOCALAPPDATA%\\BLiNX2"
   },
+  "data_env": "BLINX2_DATA_DIR",
   "fetch": [],
   "game": {
     "app": "BLiNX2",

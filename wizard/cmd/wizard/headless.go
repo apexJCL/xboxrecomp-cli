@@ -83,7 +83,7 @@ func headless(w io.Writer, cfg *gamecfg.Config, pins *fetch.Pins, f flags, l *lo
 	}
 	var prog runner.Progress
 	for _, s := range st.Steps(seed, out) {
-		if err := runStep(ctx, env.Runner, s, say, &prog); err != nil {
+		if err := runStep(ctx, env.Runner, s, say, &prog, nil); err != nil {
 			return fail(err)
 		}
 	}
@@ -115,7 +115,7 @@ func headless(w io.Writer, cfg *gamecfg.Config, pins *fetch.Pins, f flags, l *lo
 		return fail(errors.New("no phone ready for adb (USB debugging on, the cable in, Allow tapped with Always allow from this computer ticked)"))
 	}
 	for _, s := range runner.AndroidInstallSteps(dev.Serial, prog.Bundle) {
-		if err := runStep(ctx, env.Runner, s, say, &prog); err != nil {
+		if err := runStep(ctx, env.Runner, s, say, &prog, nil); err != nil {
 			return fail(err)
 		}
 	}
@@ -123,12 +123,15 @@ func headless(w io.Writer, cfg *gamecfg.Config, pins *fetch.Pins, f flags, l *lo
 	return 0
 }
 
-// runStep runs one CLI step, its lines to say and to the progress.
-func runStep(ctx context.Context, r runner.Runner, s []string, say func(string), prog *runner.Progress) error {
+// runStep runs one CLI step, its lines to say and to the progress;
+// changed, when not nil, runs after a line that moved the progress.
+func runStep(ctx context.Context, r runner.Runner, s []string, say func(string), prog *runner.Progress, changed func()) error {
 	say("$ " + runner.Display(r.Slug, s))
 	p, err := r.Start(ctx, []string{"CI=1"}, func(line string) {
 		say(line)
-		prog.Feed(line)
+		if prog.Feed(line) && changed != nil {
+			changed()
+		}
 	}, s...)
 	if err != nil {
 		return err

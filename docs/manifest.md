@@ -454,16 +454,23 @@ two entries share a url.
 ## [wizard.launcher]
 
 This table is optional. The keys add to the `recomplauncher.json` that
-[RecompLauncher](https://recomplauncher.com) reads from the top of each
+[RecompLauncher](https://recomplauncher.com) reads from the top of a
 wizard archive (`wizard launcher` prints it, and `wizard launcher --check
 FILE` checks any file). Every key has a default, so a game without the table
 gets a complete file. The file asks the player for their disc, an Xbox disc
 image (`.iso`, `.xiso`) or its extracted folder, and checks it for
-`default.xbe`. The wizard is the one program it names: `prepare` builds the
-game from the disc and `start` plays it. Those need the wizard's headless
-`--prepare` and `--play`, so `wizard build` embeds the file only once the
-wizard has them (the CLI's `launcher.WIZARD_HEADLESS`). Until then, the
-file is printed and checked only.
+`default.xbe`. The wizard is the one program it names: `prepare` runs its
+headless `--prepare`, which builds the game from the disc into the
+launcher's folder, and `start` runs `--play`
+([wizard.md](wizard.md#recomplauncher)). The build keeps under
+`{data}/cache`, which RecompLauncher's backups and cloud saves leave out.
+
+`wizard build` does not put the file in any archive yet (the CLI's
+`launcher.WIZARD_HEADLESS` is off): that waits for the disc check and a
+release-candidate run under RecompLauncher's developer tools. Then it
+goes at the top of the macOS and Windows archives only. The Linux
+archive leaves it out: the Linux wizard builds the Steam Deck's Proton
+target, which `--play` does not start yet.
 
 | Key | Default | Meaning |
 |---|---|---|
