@@ -7,6 +7,8 @@ a release by its tag in `game.toml`'s `[cli]` table.
 
 ## [Unreleased]
 
+## [0.28.0] - 2026-12-07
+
 ### Added
 - Mod packages (docs/mods.md): `mods list|show|add|remove|exclude|include|
   enable|disable|check|generate|new|update`, with `--json` (schema 1). A
@@ -1525,7 +1527,8 @@ a release by its tag in `game.toml`'s `[cli]` table.
 - The bench and golden tools for testing under Proton and on the Mac.
 - `scripts/audit-public.sh` for checking a push before it goes public.
 
-[Unreleased]: https://github.com/apexJCL/xboxrecomp-cli/compare/v0.27.0...HEAD
+[Unreleased]: https://github.com/apexJCL/xboxrecomp-cli/compare/v0.28.0...HEAD
+[0.28.0]: https://github.com/apexJCL/xboxrecomp-cli/compare/v0.27.0...v0.28.0
 [0.27.0]: https://github.com/apexJCL/xboxrecomp-cli/compare/v0.26.0...v0.27.0
 [0.26.0]: https://github.com/apexJCL/xboxrecomp-cli/compare/v0.25.0...v0.26.0
 [0.25.0]: https://github.com/apexJCL/xboxrecomp-cli/compare/v0.24.0...v0.25.0
