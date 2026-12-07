@@ -63,6 +63,13 @@ a release by its tag in `game.toml`'s `[cli]` table.
   bits 10-12). The golden check fails a run whose cache loaded, the
   manifest knows `textures.stock`, and `layout.py` refuses
   `textures-stock.toml` in a repository.
+- `build android --debuggable`: a debuggable APK, for run-as, simpleperf
+  and `android run --env`. Without it, `build android` (and `package
+  android`) makes a release APK, so SDL's Java side runs compiled on the
+  player's phone. The choice is passed on every build, so a tree built
+  once with `--debuggable` goes back to a release APK on the next build
+  without it. `android run --env` warns when the installed APK is a
+  release one, which ignores the `xbr.env` extra.
 
 ### Fixed
 - docs: a linux bundle takes patches like steamos (manifest.md said

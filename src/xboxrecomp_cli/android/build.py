@@ -8,6 +8,16 @@ import os
 from . import sdk
 
 
+def debuggable_args(debuggable):
+    """android:debuggable, given on every build and compared with the cache
+    like the game's -D values (build.pool_moved), so a tree built once with
+    --debuggable makes a release APK again on the next build without it.
+    A release APK is what players get: SDL's Java side runs compiled, not
+    in the interpreter, and the app ignores the xbr.env extra. Our runs
+    that need run-as, simpleperf or xbr.env ask for --debuggable."""
+    return ["-DXBOXRECOMP_ANDROID_DEBUGGABLE=" + ("ON" if debuggable else "OFF")]
+
+
 def apk_path(bdir, label):
     return os.path.join(bdir, label + ".apk")
 

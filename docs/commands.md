@@ -1015,7 +1015,7 @@ and is stopped after the command.
 | `devices [--json]` | every attached device and its state (`device`, `unauthorized`, `offline`, `no permissions`), from `adb devices -l`; `--json` for the wizard |
 | `install [--apk APK]` | `adb install -r` the APK `build android` made |
 | `push-files [--source DIR] [--force]` | push `game_files/` to `files/game_files/`; skipped when every file matches by size and content, only the changed files when 64 or fewer differ. Content is judged against `files/xbr-push.json`, the sha256 of every file the last push left; without one the whole folder goes |
-| `run [--env K=V]... [--script S] [--seconds N] [--no-restart]` | `am start -S` the app with the keys in the `xbr.env` extra, then follow the new game log for N seconds |
+| `run [--env K=V]... [--script S] [--seconds N] [--no-restart]` | `am start -S` the app with the keys in the `xbr.env` extra, then follow the new game log for N seconds; a release APK ignores the extra, which `run` warns of (`build android --debuggable`) |
 | `stop` | `am force-stop` the app |
 | `logs OUT [--all]` | pull the newest game log and the kernel log (or every log) |
 | `screenshot OUT` | `adb exec-out screencap -p` to a PNG |
@@ -1110,6 +1110,13 @@ The title builds as `libmain.so`, and the toolkit's
 `xboxrecomp_android_app` turns it into a signed APK,
 `build-android/<[android] label>.apk`, with aapt2, javac, d8, zipalign and
 apksigner. It draws with the CPU rasteriser until the OpenGL ES backend.
+The APK is a release one (not `android:debuggable`): SDL's Java side runs
+compiled rather than in the interpreter, and the app ignores the `xbr.env`
+extra that `android run --env` sends. `--debuggable` makes a debuggable
+one, for run-as, simpleperf and `android run --env`. The choice is passed
+on every build, so the next build without `--debuggable` is a release APK
+again. Both are signed with the same debug keystore, so `android install`
+swaps one for the other in place and the app's files stay.
 
 `linux` cross-builds from a Mac or Linux host with llvm-mingw's clang and
 lld against the Steam Runtime 3.0 (sniper) sysroot and the toolkit's
@@ -1125,6 +1132,7 @@ are. `doctor` reports both.
 |---|---|
 | `--system-tools` | use the host's cmake and ninja instead of the venv's |
 | `--stale-gen-ok` | build even when `gen/` is stale against its key |
+| `--debuggable` | android: a debuggable APK (default: release) |
 | `--jobs N` | compile N jobs at once (default: sized to the free memory) |
 | `--ccache` | compile through ccache (default: `[build] ccache`, off) |
 | `--ignore-disk-space` | build even when the disk looks too small |

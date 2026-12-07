@@ -340,6 +340,7 @@ def build(
     lineage=None,
     traced_ok=False,
     ccache=None,
+    debuggable=False,
 ):
     """Configure once (the generator is fixed by the first configure; an
     existing tree keeps its own), then build incrementally. stock (package's
@@ -351,7 +352,8 @@ def build(
     N, else 0 for as many as the free memory holds (resources.size).
     command and lineage go into its build-record.json (benchdb, D7).
     ccache: "on" (--ccache), "auto" or "off"; None for game.toml's
-    [build] ccache (ccache_launcher)."""
+    [build] ccache (ccache_launcher). debuggable: android only, a
+    debuggable APK (android_build.debuggable_args); else a release one."""
     g = host.g()
     check_build_target(target)
     # Before the gen/ checks: an old toolkit also stales gen/, and "gen/ is
@@ -394,6 +396,10 @@ def build(
         host.say("WARNING: " + w)
     extra = (pool_args(bdir, sizing.gen_jobs) if pool else []) + game_args(bdir)
     extra += mods_args(bdir, mods)
+    if target == "android":
+        from .android import build as android_build
+
+        extra += android_build.debuggable_args(debuggable)
     launcher = ccache_launcher(ccache)
     cc_args = ccache_args(bdir, launcher, cmake_args)
     record_ccache_mark(bdir, cc_args)

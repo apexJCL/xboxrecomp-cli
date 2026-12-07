@@ -73,6 +73,12 @@ def _cfg_build(p):
         action="store_true",
         help="build even when gen/ is a store-traced debug lift (recomp --trace-stores)",
     )
+    p.add_argument(
+        "--debuggable",
+        action="store_true",
+        help="android: a debuggable APK (run-as, simpleperf, android run --env); "
+        "default: a release APK",
+    )
     resources.add_jobs(p)
     build_mod.add_ccache_flag(p)
     resources.add_flag(p)
@@ -93,6 +99,8 @@ def _help_build():
 
 def cmd_build(a):
     target = a.target or build_mod.default_build_target()
+    if a.debuggable and target != "android":
+        raise CliError("--debuggable goes with build android")
     args = [x for x in a.extra if x != "--"]
     resources.check_disk([resources.build_need(build_mod.build_dir(target))], a.ignore_disk_space)
     host.step("build %s" % target)
@@ -107,6 +115,7 @@ def cmd_build(a):
             jobs=a.jobs,
             traced_ok=a.allow_traced_gen,
             ccache=getattr(a, "ccache", None),
+            debuggable=a.debuggable,
         )
     )
 

@@ -342,6 +342,62 @@ def test_start_cmd_quotes_the_env_extra():
     assert adb.env_lines(["A=1"], "@x", "S") == "A=1\nS=@x"
 
 
+DUMPSYS = """Packages:
+  Package [com.example.x] (1234abc):
+    userId=10339
+    flags=[ HAS_CODE ALLOW_CLEAR_USER_DATA %s]
+    privateFlags=[ PRIVATE_FLAG_ACTIVITIES_RESIZE_MODE_RESIZEABLE ]
+"""
+
+
+def test_debuggable_reads_the_package_flags():
+    assert adb.debuggable(DUMPSYS % "DEBUGGABLE ") is True
+    assert adb.debuggable(DUMPSYS % "") is False
+    assert adb.debuggable("Unable to find package: com.example.x\n") is None
+    assert adb.debuggable(None) is None
+
+
+def _run_args(**kw):
+    a = dict(env=["RECOMP_MENU=0"], script=None, no_restart=False, seconds=0)
+    a.update(kw)
+    return types.SimpleNamespace(**a)
+
+
+RUN_GAME = types.SimpleNamespace(
+    m={"android": {"package": "com.example.x"}, "input": {"script_env": "RECOMP_INPUT_SCRIPT"}}
+)
+
+
+def test_run_warns_when_a_release_build_drops_the_env(capsys):
+    f = Fake(replies={"dumpsys package": DUMPSYS % ""})
+    adb.cmd_run(adb.Device(run=f, adb="adb", env={}), RUN_GAME, _run_args())
+    assert "release build: it ignores --env" in capsys.readouterr().out
+    assert any("am start" in " ".join(c) for c in f.calls)
+
+
+def test_run_quiet_on_a_debuggable_build_or_without_env(capsys):
+    f = Fake(replies={"dumpsys package": DUMPSYS % "DEBUGGABLE "})
+    adb.cmd_run(adb.Device(run=f, adb="adb", env={}), RUN_GAME, _run_args())
+    assert "release build" not in capsys.readouterr().out
+    f = Fake(replies={"dumpsys package": DUMPSYS % ""})
+    adb.cmd_run(adb.Device(run=f, adb="adb", env={}), RUN_GAME, _run_args(env=[]))
+    assert "release build" not in capsys.readouterr().out
+    assert not any("dumpsys" in " ".join(c) for c in f.calls)
+
+
+def test_build_refuses_debuggable_off_android():
+    from xboxrecomp_cli import main
+
+    a = types.SimpleNamespace(target="windows", debuggable=True, extra=[])
+    with pytest.raises(CliError, match="--debuggable goes with build android"):
+        main.cmd_build(a)
+
+
+def test_debuggable_args_both_ways():
+    assert android_build.debuggable_args(False) == ["-DXBOXRECOMP_ANDROID_DEBUGGABLE=OFF"]
+    assert android_build.debuggable_args(True) == ["-DXBOXRECOMP_ANDROID_DEBUGGABLE=ON"]
+
+
 def test_device_commands_carry_the_serial():
     f = Fake()
     d = adb.Device(run=f, adb="adb", env={})

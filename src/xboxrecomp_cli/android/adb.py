@@ -387,10 +387,24 @@ def newest_log(d, package):
     return line[0].strip() if line else ""
 
 
+def debuggable(dumpsys):
+    """Whether `dumpsys package` says the installed app is debuggable (its
+    flags=[ ... DEBUGGABLE ... ] line); None when it names no flags."""
+    m = re.search(r"^\s*(?:pkgF|f)lags=\[([^\]]*)\]", dumpsys or "", re.M)
+    return None if m is None else "DEBUGGABLE" in m.group(1).split()
+
+
 def cmd_run(d, g, a):
     pkg = _package(g)
     before = newest_log(d, pkg)
     env_text = env_lines(a.env, a.script, g.m["input"]["script_env"])
+    if env_text and debuggable(d.shell("dumpsys package %s" % shlex.quote(pkg)).stdout) is False:
+        # XbrActivity drops the extra on a release APK (any app could send
+        # it), so the run would go ahead without the keys.
+        host.say(
+            "WARNING: %s is a release build: it ignores --env and --script; "
+            "'%s build android --debuggable' and install that" % (pkg, host.prog())
+        )
     d.shell(start_cmd(pkg, env_text, restart=not a.no_restart), capture=False, check=True)
     host.say("started %s on %s%s" % (pkg, d.serial, " with:\n" + env_text if env_text else ""))
     if a.seconds <= 0:
