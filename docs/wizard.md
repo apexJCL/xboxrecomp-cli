@@ -524,7 +524,14 @@ Support` or `$XDG_DATA_HOME` (`~/.local/share`). The wizard refuses a
 folder that is, holds or sits inside the game's data folder for the host.
 On Windows the children run with `core.longpaths` on (`GIT_CONFIG_*`), so
 the clone and the CLI's toolkit clone work without the system-wide
-`LongPathsEnabled`.
+`LongPathsEnabled`. On every host they also get `safe.directory` for the
+build folder's clones (`<build folder>/*`, and the game's clone by name
+for git before 2.46): a FAT32 or exFAT drive records no owner, and git
+otherwise refuses the clone it has just made as "dubious ownership". Once
+the clone is in place, `<parent of git's toplevel>/*` is added too: on
+Windows git matches the `/*` form against the folder as typed (case
+included), so a mapped or subst drive would miss the CLI's toolkit
+clones under `src/external`.
 
 The bundle goes to the **output folder** (`package --out`). Its default is
 `dist` beside the wizard (beside the `.app` on a Mac), worked out again on

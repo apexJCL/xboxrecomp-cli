@@ -157,8 +157,13 @@ func (g Git) Ensure(ctx context.Context, src Source, dest string) (Result, error
 		c, err := g.fresh(ctx, src, dest)
 		return Result{Commit: c}, err
 	}
-	before := g.Head(ctx, dest)
-	if before == "" {
+	before, err := g.run(ctx, dest, "rev-parse", "HEAD")
+	if err != nil {
+		// A repo git opens but finds no commit in is broken; one it
+		// cannot open at all (dubious ownership) says why in the log.
+		if _, e := g.run(ctx, dest, "rev-parse", "--git-dir"); e != nil {
+			return Result{}, fmt.Errorf("cannot read the clone in %s: %w", dest, e)
+		}
 		return Result{}, fmt.Errorf("%s holds a broken clone (no HEAD): move it away or pick another build folder", dest)
 	}
 	g.restoreLineEndings(ctx, dest)
@@ -212,7 +217,13 @@ func (g Git) fresh(ctx context.Context, src Source, dest string) (string, error)
 		if _, err := g.run(ctx, filepath.Dir(dest), CloneArgs(src.Repo, src.Tag, part)...); err != nil {
 			return fail(err)
 		}
-		if h := g.Head(ctx, part); h != src.Commit {
+		// A git that cannot read the new clone (dubious ownership) is
+		// not a moved tag: its own message is in the log above.
+		h, err := g.run(ctx, part, "rev-parse", "HEAD")
+		if err != nil {
+			return fail(fmt.Errorf("cannot read the new clone in %s: %w", part, err))
+		}
+		if h != src.Commit {
 			return fail(movedTag(src, h))
 		}
 		m = Mark{Origin: "repo", Ref: src.Tag, Commit: src.Commit}

@@ -72,6 +72,15 @@ a release by its tag in `game.toml`'s `[cli]` table.
   release one, which ignores the `xbr.env` extra.
 
 ### Fixed
+- The wizard builds in a folder on a drive that records no owner (FAT32
+  or exFAT on Windows). git cloned the game there, then refused the clone
+  as "dubious ownership", and the wizard said the release tag had moved
+  and to download it again. Its git and the CLI it runs now get
+  `safe.directory` for the build folder's clones (also as git resolves
+  the folder, for a mapped or subst drive), and a clone git cannot read
+  stops with git's error, not a moved tag or a broken clone. The game's
+  bootstrap likewise says git's error, not that its CLI clone is not at
+  the pin.
 - docs: a linux bundle takes patches like steamos (manifest.md said
   "always a full bundle").
 - `enhance textures`: alpha 0 and 255 come back exact after the upscale. A

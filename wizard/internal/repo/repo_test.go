@@ -2,9 +2,11 @@ package repo
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -339,4 +341,118 @@ func TestParseSource(t *testing.T) {
 	if _, err := ParseSource(t.TempDir() + "#"); err == nil {
 		t.Fatal("empty ref")
 	}
+}
+
+// A drive that records no owner (exFAT on Windows): git clones onto it,
+// then refuses the clone as "dubious ownership". GIT_TEST_ASSUME_DIFFERENT_OWNER
+// is git's own switch for that refusal.
+func TestEnsureDubiousOwnership(t *testing.T) {
+	g, ctx := newGit(t)
+	u := newUpstream(t)
+	root := t.TempDir()
+	dest := filepath.Join(root, "src")
+	base := append(os.Environ(), "GIT_TEST_ASSUME_DIFFERENT_OWNER=1")
+	g.Env = base
+	_, err := g.Ensure(ctx, u.src("v1"), dest)
+	if err == nil {
+		t.Skip("this git does not check ownership")
+	}
+	if !strings.Contains(err.Error(), "cannot read the new clone") {
+		t.Fatalf("an unreadable clone is not named as such: %v", err)
+	}
+	if _, err := os.Stat(dest + ".partial"); err == nil {
+		t.Fatal("left the partial clone")
+	}
+	g.Env = TrustBuildFolder(base, root)
+	if r, err := g.Ensure(ctx, u.src("v1"), dest); err != nil || r.Commit != u.c1 {
+		t.Fatalf("trusted fresh: %+v %v", r, err)
+	}
+	if r, err := g.Ensure(ctx, u.src("v2"), dest); err != nil || r.Commit != u.c2 || r.Before != u.c1 {
+		t.Fatalf("trusted update: %+v %v", r, err)
+	}
+	// The CLI's toolkit clones sit deeper in the build folder.
+	kit := filepath.Join(dest, "external", "kit")
+	sh(t, root, "clone", "-q", u.dir, kit)
+	if _, err := g.run(ctx, kit, "rev-parse", "HEAD"); err != nil {
+		t.Fatalf("toolkit clone: %v", err)
+	}
+	// The reuse path names git's refusal, not a broken clone.
+	g.Env = base
+	if _, err := g.Ensure(ctx, u.src("v2"), dest); err == nil ||
+		!strings.Contains(err.Error(), "cannot read the clone in") || strings.Contains(err.Error(), "broken clone") {
+		t.Fatalf("untrusted reuse: %v", err)
+	}
+	// Only the clone by name (root/* missing, as when it does not match
+	// on Windows): git's resolved toplevel covers the toolkit clones.
+	g.Env = trust(base, filepath.ToSlash(dest))
+	if _, err := g.run(ctx, kit, "rev-parse", "HEAD"); err == nil {
+		t.Fatal("toolkit clone read without root/*")
+	}
+	top, err := g.Toplevel(ctx, dest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	g.Env = TrustResolved(g.Env, top)
+	if _, err := g.run(ctx, kit, "rev-parse", "HEAD"); err != nil {
+		t.Fatalf("toolkit clone after TrustResolved: %v", err)
+	}
+}
+
+// A clone git opens but finds no commit in is a broken clone.
+func TestEnsureNoHead(t *testing.T) {
+	g, ctx := newGit(t)
+	u := newUpstream(t)
+	dest := filepath.Join(t.TempDir(), "src")
+	sh(t, filepath.Dir(dest), "init", "-q", dest)
+	if _, err := g.Ensure(ctx, u.src("v1"), dest); err == nil || !strings.Contains(err.Error(), "broken clone (no HEAD)") {
+		t.Fatalf("no HEAD: %v", err)
+	}
+}
+
+func TestTrustBuildFolder(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "b")
+	r := filepath.ToSlash(root)
+	safe := func(n int, dirs ...string) []string {
+		var out []string
+		for _, d := range dirs {
+			out = append(out, fmt.Sprintf("GIT_CONFIG_KEY_%d=safe.directory", n), fmt.Sprintf("GIT_CONFIG_VALUE_%d=%s", n, d))
+			n++
+		}
+		return append(out, fmt.Sprintf("GIT_CONFIG_COUNT=%d", n))
+	}
+	check := func(name string, got, want []string) {
+		t.Helper()
+		if strings.Join(got, "\n") != strings.Join(want, "\n") {
+			t.Fatalf("%s: got\n%s\nwant\n%s", name, strings.Join(got, "\n"), strings.Join(want, "\n"))
+		}
+	}
+	ours := []string{r + "/*", r + "/src", r + "/src.partial"}
+	kept := []string{"PATH=/usr/bin", "GIT_CONFIG_KEY_0=core.longpaths", "GIT_CONFIG_VALUE_0=true"}
+	check("after an entry", TrustBuildFolder(append([]string{"PATH=/usr/bin", "GIT_CONFIG_COUNT=1"}, kept[1:]...), root),
+		append(kept, safe(1, ours...)...))
+	check("no count", TrustBuildFolder([]string{"PATH=/usr/bin"}, root), append([]string{"PATH=/usr/bin"}, safe(0, ours...)...))
+	for _, bad := range []string{"x", "-3"} {
+		check("count "+bad, TrustBuildFolder([]string{"GIT_CONFIG_COUNT=" + bad}, root), safe(0, ours...))
+	}
+	// Windows environment names ignore case; elsewhere the lower-case
+	// name is another variable, kept as it is.
+	mixed := TrustBuildFolder([]string{"Git_Config_Count=2"}, root)
+	if runtime.GOOS == "windows" {
+		check("mixed case", mixed, safe(2, ours...))
+	} else {
+		check("mixed case", mixed, append([]string{"Git_Config_Count=2"}, safe(0, ours...)...))
+	}
+	check("trailing slash", TrustBuildFolder(nil, root+string(filepath.Separator)), safe(0, ours...))
+	// A relative root is made absolute: git ignores a relative entry.
+	t.Chdir(filepath.Dir(root))
+	check("relative", TrustBuildFolder(nil, "b"), safe(0, ours...))
+	if runtime.GOOS == "windows" {
+		check("drive root", TrustBuildFolder(nil, `E:\`), safe(0, "E:/*", "E:/src", "E:/src.partial"))
+	} else {
+		check("fs root", TrustBuildFolder(nil, "/"), safe(0, "/*", "/src", "/src.partial"))
+	}
+	// git's resolved toplevel: its parent's /*, unless already there.
+	env := TrustBuildFolder(nil, root)
+	check("resolved same", TrustResolved(env, r+"/src"), env)
+	check("resolved other", TrustResolved(env, "//nas/share/b/src"), safe(0, append(ours, "//nas/share/b/*")...))
 }

@@ -200,7 +200,7 @@ func Prepare(ctx context.Context, cfg *gamecfg.Config, pins *fetch.Pins, root, d
 	}
 	log("git: " + e.Git)
 	tick()
-	env := runner.Environ(os.Environ(), tools, e.Dirs...)
+	env := repo.TrustBuildFolder(runner.Environ(os.Environ(), tools, e.Dirs...), root)
 	if slices.Contains(cfg.Targets, model.Android) {
 		home, _ := os.UserHomeDir()
 		env = runner.AndroidEnv(env, tools, home)
@@ -237,6 +237,11 @@ func Prepare(ctx context.Context, cfg *gamecfg.Config, pins *fetch.Pins, root, d
 			return nil, err
 		}
 		e.Local, e.Commit, e.Before = local, res.Commit, res.Before
+		// The build folder as git resolves it, for the CLI's clones under
+		// src (a mapped or subst drive, another case on Windows).
+		if top, err := g.Toplevel(ctx, e.Game); err == nil {
+			env = repo.TrustResolved(env, top)
+		}
 		switch {
 		case res.Before == "":
 			log("game: cloned at " + res.Commit[:7])

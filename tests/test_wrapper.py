@@ -29,7 +29,8 @@ if [ "$1" = "--version" ]; then echo "uv %s"; exit 0; fi
 printf '%%s\\n' "$@" > "$UV_LOG"
 """
 # A git with a remote in env: FAKE_MAIN is the remote's main, FAKE_HAS the
-# commits it holds (space separated), FAKE_OFFLINE no network. HEAD lives in
+# commits it holds (space separated), FAKE_OFFLINE no network, FAKE_DUBIOUS
+# every repo refused as git refuses one on a drive with no owner. HEAD lives in
 # .git/fake-head.
 FAKE_GIT = """#!/bin/sh
 echo "$@" >> "$GIT_LOG"
@@ -44,6 +45,11 @@ fi
 dir="$2"; shift 2
 case "$1" in
   rev-parse)
+    if [ -n "$FAKE_DUBIOUS" ]; then
+      echo "fatal: detected dubious ownership in repository at '$dir'" >&2
+      printf 'To add an exception for this directory, call:\n\n\tgit config --global --add safe.directory %s\n' "$dir" >&2
+      exit 128
+    fi
     if [ "$2" = HEAD ]; then
       [ -f "$dir/.git/fake-head" ] || fail "not a git repository"
       /bin/cat "$dir/.git/fake-head"
@@ -266,6 +272,24 @@ def test_no_network(d, python):
     r = run(root, bindir, ["doctor"], python, **git_env(d, FAKE_OFFLINE="1"))
     refused(r, d, "git clone failed: fatal: unable to access")
     assert not os.listdir(os.path.join(root, "external"))
+
+
+@pytest.mark.parametrize("python", PYTHONS)
+def test_dubious_ownership(d, python):
+    """A clone git refuses to open says git's reason, not 'not at the pin'."""
+    root, bindir = scratch(d)
+    tool(bindir, "uv", FAKE_UV % "0.9.0")
+    tool(bindir, "git", FAKE_GIT)
+    r = run(root, bindir, ["doctor"], python, **git_env(d, FAKE_DUBIOUS="1"))
+    refused(r, d, "git rev-parse failed: fatal: detected dubious ownership")
+    assert "not at the pin" not in r.stderr
+    assert not os.listdir(os.path.join(root, "external"))
+    # A clone already there: the same, not "at no commit".
+    dest = os.path.join(root, "external", "xboxrecomp-cli")
+    fake_clone(dest, PIN, marked=True)
+    r = run(root, bindir, ["doctor"], python, **git_env(d, FAKE_DUBIOUS="1"))
+    refused(r, d, "git rev-parse failed: fatal: detected dubious ownership")
+    assert "no commit" not in r.stderr
 
 
 @pytest.mark.parametrize("python", PYTHONS)
