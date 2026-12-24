@@ -400,7 +400,7 @@ func (w *Wizard) fillBase() {
 	if len(updateTargets(w.opt.Cfg.Targets)) > 1 {
 		items = append(items, container.NewHBox(w.platformSwitch()))
 	}
-	if n := w.readyNotice(); n != nil {
+	if n := w.readyNotice(brewAtBase); n != nil {
 		items = append(items, n)
 	}
 	rows := w.baseRows()

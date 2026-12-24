@@ -431,9 +431,10 @@ def stage_abi(extra=()):
 def ghidra_home():
     if os.environ.get("GHIDRA_HOME"):
         return os.environ["GHIDRA_HOME"]
-    if host.host_os() == "macos" and shutil.which("brew"):
+    brew = host.brew() if host.host_os() == "macos" else None
+    if brew:
         r = subprocess.run(
-            ["brew", "--prefix", "ghidra"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL
+            [brew, "--prefix", "ghidra"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL
         )
         if r.returncode == 0:
             return os.path.join(r.stdout.decode().strip(), "libexec")

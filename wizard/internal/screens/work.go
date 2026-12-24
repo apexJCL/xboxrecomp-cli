@@ -201,6 +201,7 @@ func Prepare(ctx context.Context, cfg *gamecfg.Config, pins *fetch.Pins, root, d
 	log("git: " + e.Git)
 	tick()
 	env := repo.TrustBuildFolder(runner.Environ(os.Environ(), tools, e.Dirs...), root)
+	env = brewOnPath(env, hostinfo.OS(), BrewPath())
 	if slices.Contains(cfg.Targets, model.Android) {
 		home, _ := os.UserHomeDir()
 		env = runner.AndroidEnv(env, tools, home)
@@ -269,14 +270,30 @@ func LogWriter(log func(string)) io.Writer {
 	return &lineWriter{line: log}
 }
 
+// brewPaths is where Homebrew puts brew: Apple silicon, then Intel.
+var brewPaths = []string{"/opt/homebrew/bin/brew", "/usr/local/bin/brew"}
+
 // BrewPath is Homebrew's brew, or "" when it is not installed.
 func BrewPath() string {
-	for _, p := range []string{"/opt/homebrew/bin/brew", "/usr/local/bin/brew"} {
-		if _, err := os.Stat(p); err == nil {
+	for _, p := range brewPaths {
+		// As the CLI's host.brew(): a regular file with an exec bit.
+		if fi, err := os.Stat(p); err == nil && fi.Mode().IsRegular() && fi.Mode().Perm()&0o111 != 0 {
 			return p
 		}
 	}
 	return ""
+}
+
+// brewOnPath is the CLI's environment with brew's bin on PATH on macOS.
+// Opened from Finder, the wizard has launchd's PATH (/usr/bin:/bin:...),
+// with no Homebrew on it: the wizard found brew by its full path and
+// installed the formulae, but the CLI's doctor looked brew up on PATH,
+// reported every formula missing again and the install looped.
+func brewOnPath(env []string, hostOS, brew string) []string {
+	if hostOS != "macos" || brew == "" {
+		return env
+	}
+	return runner.AppendPath(env, filepath.Dir(brew))
 }
 
 // HomebrewScript fetches the pinned official installer for Terminal.

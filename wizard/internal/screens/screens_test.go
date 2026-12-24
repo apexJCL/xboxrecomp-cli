@@ -13,6 +13,7 @@ import (
 	"image"
 	"image/color"
 	"image/png"
+	"io"
 	"math"
 	"net/http"
 	"net/http/httptest"
@@ -1854,5 +1855,89 @@ func TestDumpSpace(t *testing.T) {
 	free[w.root], free[w.out] = build+bundle, bundle
 	if err := w.checkDump(); err == nil || err.Error() != outClashText[hostinfo.ClashDump] {
 		t.Fatalf("output inside the dump: %v", err)
+	}
+}
+
+// Opened from Finder the wizard has launchd's PATH: the CLI it runs gets
+// brew's bin on PATH, or its doctor reports installed formulae missing.
+func TestBrewOnPath(t *testing.T) {
+	sep := string(os.PathListSeparator)
+	env := []string{"HOME=/h", "PATH=/usr/bin" + sep + "/bin"}
+	got := brewOnPath(env, "macos", "/opt/homebrew/bin/brew")
+	if !slices.Contains(got, "PATH=/usr/bin"+sep+"/bin"+sep+"/opt/homebrew/bin") {
+		t.Errorf("macos: %q", got)
+	}
+	for _, c := range []struct{ os, brew string }{{"macos", ""}, {"linux", "/opt/homebrew/bin/brew"}} {
+		if got := brewOnPath(env, c.os, c.brew); !slices.Equal(got, env) {
+			t.Errorf("%s %q: %q", c.os, c.brew, got)
+		}
+	}
+}
+
+// One brew install at a time: a tap while one runs (the same button or
+// another row's) starts nothing, and the install buttons are off until
+// it ends; then the checks run again.
+func TestRunBrewOneAtATime(t *testing.T) {
+	isolate(t)
+	a := test.NewApp()
+	t.Cleanup(a.Quit)
+	w := New(a, sampleOptions(t))
+	inline(w)
+	brew := filepath.Join(t.TempDir(), "brew")
+	if err := os.WriteFile(brew, nil, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	old := brewPaths
+	brewPaths = []string{brew}
+	t.Cleanup(func() { brewPaths = old })
+	w.readyGo = func(f func()) { f() }
+	act := runner.Action{Kind: "brew", Command: "brew install sdl3 openssl"}
+	b1 := w.actionButton(act, brewAtTargets).(*widget.Button)
+	b2 := w.actionButton(act, brewAtTargets).(*widget.Button)
+	checks := 0
+	var offInChecks []bool
+	w.getReady = func(string, func(string), func(int, int)) (*Env, *runner.Doctor, error) {
+		checks++
+		// A tap now would be dropped: the buttons say so.
+		offInChecks = append(offInChecks, b1.Disabled(), b2.Disabled())
+		return nil, nil, errors.New("stub")
+	}
+	var runs [][]string
+	var during []bool
+	w.brewRun = func(path string, args []string, _ io.Writer) error {
+		runs = append(runs, append([]string{path}, args...))
+		during = append(during, b1.Disabled(), b2.Disabled())
+		test.Tap(b2) // ignored: disabled
+		w.runBrew(act.Command)
+		// A button built while it runs (the rows filled again) is off too.
+		during = append(during, w.actionButton(act, brewAtRows).(*widget.Button).Disabled())
+		return nil
+	}
+	test.Tap(b1)
+	if len(runs) != 1 || !slices.Equal(runs[0], []string{brew, "install", "sdl3", "openssl"}) {
+		t.Fatalf("runs %q", runs)
+	}
+	if !slices.Equal(during, []bool{true, true, true}) {
+		t.Errorf("buttons disabled while brew ran: %v", during)
+	}
+	if b1.Disabled() || b2.Disabled() || w.brewing || w.checking || checks != 1 {
+		t.Errorf("after: disabled %v %v, brewing %v, checking %v, checks %d",
+			b1.Disabled(), b2.Disabled(), w.brewing, w.checking, checks)
+	}
+	if !slices.Equal(offInChecks, []bool{true, true}) {
+		t.Errorf("buttons disabled while the checks ran: %v", offInChecks)
+	}
+	// Not while the checks run.
+	w.checking = true
+	w.runBrew(act.Command)
+	w.checking = false
+	if len(runs) != 1 {
+		t.Errorf("brew ran while the checks ran: %q", runs)
+	}
+	// Drawing a place again replaces its buttons, so the list never grows.
+	w.readyNotice(brewAtTargets)
+	w.setRows(nil)
+	if n := len(w.brewButtons[brewAtTargets]) + len(w.brewButtons[brewAtRows]); n != 0 {
+		t.Errorf("%d stale install buttons kept", n)
 	}
 }

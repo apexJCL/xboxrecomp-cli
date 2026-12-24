@@ -4,11 +4,17 @@ progress view or plain lines), and running a command."""
 import hashlib
 import os
 import platform
+import shutil
 import subprocess
 
 from . import manifest
 
 CLT = "/Library/Developer/CommandLineTools"
+
+# Homebrew's brew on Apple silicon, then on Intel. An app launched from
+# Finder (the wizard) runs with launchd's PATH, which holds neither, so a
+# PATH lookup alone reports every formula missing after brew installed it.
+BREW_PATHS = ("/opt/homebrew/bin/brew", "/usr/local/bin/brew")
 
 
 class CliError(Exception):
@@ -83,6 +89,18 @@ def host_os(system=None):
     if s == "linux":
         return "linux"
     return s
+
+
+def brew():
+    """Homebrew's brew: from PATH, else its standard prefixes; None when it
+    is not installed. Every brew call goes through this."""
+    p = shutil.which("brew")
+    if p:
+        return p
+    for c in BREW_PATHS:
+        if os.path.isfile(c) and os.access(c, os.X_OK):
+            return c
+    return None
 
 
 def host_arch(machine=None):

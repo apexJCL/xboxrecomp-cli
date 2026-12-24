@@ -24,6 +24,7 @@ def bin_dir(d, monkeypatch):
     os.makedirs(b)
     # Only the fakes: no real pkg-config or brew answers for this host.
     monkeypatch.setenv("PATH", b)
+    monkeypatch.setattr(host, "BREW_PATHS", ())
     return b
 
 
@@ -41,6 +42,41 @@ def test_installed_from_the_homebrew_keg(bin_dir, d):
     os.symlink(keg, opt)
     fake_tool(bin_dir, "brew", opt)
     assert doctor.sdl3_installed() == "3.4.16"
+
+
+def fake_brew(path, installed):
+    """A brew that answers `--prefix [--installed] FORMULA` for installed."""
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(
+            "#!/bin/sh\nfor a; do f=$a; done\n"
+            'case " %s " in *" $f "*) echo /opt/fake/$f; exit 0;; esac\nexit 1\n'
+            % " ".join(installed)
+        )
+    os.chmod(path, os.stat(path).st_mode | stat.S_IXUSR)
+
+
+def test_brew_found_off_path(d, monkeypatch):
+    """A Finder launch has launchd's PATH, with no Homebrew on it: brew is
+    found at its standard prefix and the installed formulae count as such."""
+    brew = os.path.join(d, "brew")
+    fake_brew(brew, ["sdl3", "openssl"])
+    monkeypatch.setenv("PATH", "")
+    monkeypatch.setattr(host, "BREW_PATHS", (os.path.join(d, "absent"), brew))
+    assert host.brew() == brew
+    assert doctor.brew_missing(["sdl3", "openssl", "libepoxy"]) == ["libepoxy"]
+
+
+def test_brew_on_path_wins(bin_dir, d, monkeypatch):
+    fake_brew(os.path.join(bin_dir, "brew"), [])
+    other = os.path.join(d, "brew")
+    fake_brew(other, ["sdl3"])
+    monkeypatch.setattr(host, "BREW_PATHS", (other,))
+    assert host.brew() == os.path.join(bin_dir, "brew")
+
+
+def test_no_brew_reports_every_formula(bin_dir):
+    assert host.brew() is None
+    assert doctor.brew_missing(["sdl3", "openssl"]) == ["sdl3", "openssl"]
 
 
 def test_not_installed(bin_dir):

@@ -157,10 +157,11 @@ def stage_dylib_licences(resources, libs, covered=None):
 
 
 def brew_prefix_lib(formula, name):
-    if not shutil.which("brew"):
+    brew = host.brew()
+    if not brew:
         return None
     r = subprocess.run(
-        ["brew", "--prefix", formula], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL
+        [brew, "--prefix", formula], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL
     )
     p = os.path.join(r.stdout.decode().strip(), "lib", name)
     return p if r.returncode == 0 and os.path.isfile(p) else None

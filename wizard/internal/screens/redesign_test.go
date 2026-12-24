@@ -154,15 +154,15 @@ func TestFixFirstNeed(t *testing.T) {
 	if f == nil || f.text != "Homebrew is needed" {
 		t.Fatalf("fix %+v", f)
 	}
-	if w.readyNotice() == nil {
+	if w.readyNotice(brewAtTargets) == nil {
 		t.Error("no notice for the fix")
 	}
 	w.checksErr = errors.New("stopped")
-	if w.fixFirst() != nil || w.readyNotice() == nil {
+	if w.fixFirst() != nil || w.readyNotice(brewAtTargets) == nil {
 		t.Error("a stop without a fix")
 	}
 	w.checksErr = nil
-	if w.readyNotice() != nil {
+	if w.readyNotice(brewAtTargets) != nil {
 		t.Error("a notice with nothing in the way")
 	}
 }

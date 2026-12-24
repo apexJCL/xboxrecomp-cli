@@ -34,6 +34,27 @@ func TestCommandDeveloperMode(t *testing.T) {
 	}
 }
 
+func TestAppendPath(t *testing.T) {
+	sep := string(os.PathListSeparator)
+	brew := "/opt/homebrew/bin"
+	// launchd's PATH, as a Finder launch has it: brew's bin goes last.
+	got := AppendPath([]string{"HOME=/h", "PATH=/usr/bin" + sep + "/bin"}, brew)
+	if !slices.Equal(got, []string{"HOME=/h", "PATH=/usr/bin" + sep + "/bin" + sep + brew}) {
+		t.Fatal(got)
+	}
+	// A shell's PATH that has it already keeps its order.
+	in := []string{"PATH=" + brew + sep + "/usr/bin"}
+	if got := AppendPath(in, brew); !slices.Equal(got, in) {
+		t.Fatal(got)
+	}
+	if got := AppendPath([]string{"HOME=/h"}, brew); !slices.Equal(got, []string{"HOME=/h", "PATH=" + brew}) {
+		t.Fatal(got)
+	}
+	if got := AppendPath([]string{"PATH="}, brew); !slices.Equal(got, []string{"PATH=" + brew}) {
+		t.Fatal(got)
+	}
+}
+
 func TestEnviron(t *testing.T) {
 	tools := filepath.Join("r", "tools")
 	env := Environ([]string{"PATH=/usr/bin", "VIRTUAL_ENV=/v", "HOME=/h", "UV_CACHE_DIR=/elsewhere", "PYTHONUTF8=0"}, tools, "/r/tools/uv", "/r/tools/git/cmd")

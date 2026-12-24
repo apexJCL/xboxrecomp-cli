@@ -18,6 +18,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -80,6 +81,30 @@ func Environ(base []string, tools string, dirs ...string) []string {
 		out = append(out, "GIT_CONFIG_COUNT=1", "GIT_CONFIG_KEY_0=core.longpaths", "GIT_CONFIG_VALUE_0=true")
 	}
 	return out
+}
+
+// AppendPath is env with dir last on its PATH, unless PATH holds it
+// already. Last, so the player's own order wins: it only fills a gap,
+// such as Homebrew's bin missing from launchd's PATH when the wizard is
+// opened from Finder.
+func AppendPath(env []string, dir string) []string {
+	sep := string(os.PathListSeparator)
+	out := slices.Clone(env)
+	for i, kv := range out {
+		k, v, _ := strings.Cut(kv, "=")
+		if strings.ToUpper(k) != "PATH" {
+			continue
+		}
+		if slices.Contains(filepath.SplitList(v), dir) {
+			return out
+		}
+		if v != "" {
+			v += sep
+		}
+		out[i] = k + "=" + v + dir
+		return out
+	}
+	return append(out, "PATH="+dir)
 }
 
 // Command is the full argument list for `<slug> ARGS`. It runs the

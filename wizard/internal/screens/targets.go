@@ -106,7 +106,7 @@ func (w *Wizard) fillTargets() {
 	}
 	w.targetChecks = map[string]*choiceCard{}
 	items := []fyne.CanvasObject{para(targetIntro)}
-	if n := w.readyNotice(); n != nil {
+	if n := w.readyNotice(brewAtTargets); n != nil {
 		items = append(items, n)
 	}
 	cols := min(max(len(w.opt.Cfg.Targets), 1), 3)
@@ -204,13 +204,16 @@ func (w *Wizard) targetCard(t string) *choiceCard {
 // readyNotice is getting ready's outcome when the player has to act: the
 // one thing first with its button, or why it stopped with Check again
 // and Get help. nil while it runs or once nothing is in the way.
-func (w *Wizard) readyNotice() fyne.CanvasObject {
+// where is the page it sits on: its install button replaces that page's
+// earlier one in brewButtons.
+func (w *Wizard) readyNotice(where string) fyne.CanvasObject {
+	delete(w.brewButtons, where)
 	if w.checking {
 		return nil
 	}
 	if f := w.fixFirst(); f != nil {
 		return card(heading(fmt.Sprintf(oneThingFirst, lowerFirst(f.text)), sizeCardTitle),
-			container.NewHBox(w.actionButton(f.action)))
+			container.NewHBox(w.actionButton(f.action, where)))
 	}
 	if w.checksErr == nil {
 		return nil

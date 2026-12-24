@@ -69,14 +69,17 @@ def sdl3_installed():
     """The installed SDL3's version, or "" when none is found:
     `pkg-config --modversion sdl3`, else the Homebrew keg that holds
     libSDL3.0.dylib (Cellar/sdl3/<version>[_<revision>])."""
-    for cmd in (["pkg-config", "--modversion", "sdl3"], ["brew", "--prefix", "sdl3"]):
-        if not shutil.which(cmd[0]):
+    for tool, args in (
+        (shutil.which("pkg-config"), ["--modversion", "sdl3"]),
+        (host.brew(), ["--prefix", "sdl3"]),
+    ):
+        if not tool:
             continue
-        r = subprocess.run(cmd, capture_output=True, text=True)
+        r = subprocess.run([tool, *args], capture_output=True, text=True)
         out = r.stdout.strip()
         if r.returncode or not out:
             continue
-        if cmd[0] == "brew":
+        if args[0] == "--prefix":
             if not os.path.isfile(os.path.join(out, "lib", "libSDL3.0.dylib")):
                 continue
             out = os.path.basename(os.path.realpath(out)).split("_")[0]
@@ -107,12 +110,13 @@ def sdl3_report(installed, pin):
 
 def brew_missing(pkgs=None):
     pkgs = brew_formulae() if pkgs is None else pkgs
-    if not shutil.which("brew"):
+    brew = host.brew()
+    if not brew:
         return list(pkgs)
     missing = []
     for p in pkgs:
         r = subprocess.run(
-            ["brew", "--prefix", "--installed", p],
+            [brew, "--prefix", "--installed", p],
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
         )

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"image/color"
+	"io"
 	"math"
 	"net/http"
 	"net/url"
@@ -196,6 +197,14 @@ type Wizard struct {
 	activities []*widget.Activity
 	rowParts   map[string]rowParts // by row name: the rows with a detail
 	checking   bool
+	// brewing is a brew install under way. brewButtons are the install
+	// buttons on show, by where they sit (the checks rows, a page's
+	// notice), each list replaced when its place is drawn again; they are
+	// off while an install or the checks run: one install at a time.
+	brewing     bool
+	brewButtons map[string][]*widget.Button
+	// brewRun runs brew with args, output to out (the tests replace it).
+	brewRun func(brew string, args []string, out io.Writer) error
 	// checksRun counts getting-ready runs: a run whose number is no
 	// longer current (the build folder changed under it) is dropped, its
 	// lines and its result both. Atomic, since the run's goroutine reads
@@ -404,6 +413,7 @@ func New(a fyne.App, opt Options) *Wizard {
 	w.planAsk = w.planOf
 	w.getReady = w.prepareAndDoctor
 	w.readyGo = func(f func()) { go f() }
+	w.brewRun = runBrewCmd
 	w.treeSize = hostinfo.TreeSize
 	w.cleanRun = w.clean
 	w.partsAfter = uiAfter
@@ -1028,6 +1038,7 @@ func (w *Wizard) setRoot(p string) {
 		w.checksRun.Add(1)
 		w.checking = false
 		w.checksErr = nil
+		w.syncBrewButtons()
 		w.showChip()
 	}
 	w.refreshNav()
@@ -1123,6 +1134,7 @@ func (w *Wizard) runChecks() {
 	// The folder as it is now: the player may change it while this runs.
 	root := w.root
 	w.checking = true
+	w.syncBrewButtons()
 	w.doctor, w.checksErr, w.readyWhat = nil, nil, ""
 	w.checksLog.Clear()
 	w.checksBar.SetValue(0)
@@ -1182,6 +1194,7 @@ func (w *Wizard) runChecks() {
 				return
 			}
 			w.checking = false
+			w.syncBrewButtons()
 			w.env, w.doctor, w.checksErr = env, d, err
 			if err != nil {
 				w.Logf("checks failed: %v", err)
@@ -1236,6 +1249,7 @@ func (w *Wizard) setRows(rows []checkRow) {
 	}
 	w.activities = nil
 	w.rowParts = map[string]rowParts{}
+	delete(w.brewButtons, brewAtRows)
 	// The names in one column, so the statuses line up as in a table.
 	var nameW float32
 	for _, r := range rows {
@@ -1302,7 +1316,7 @@ func (w *Wizard) rowView(r checkRow, nameW float32) fyne.CanvasObject {
 		inner = append(inner, para(r.Detail))
 	}
 	for _, a := range r.Actions {
-		inner = append(inner, container.NewHBox(w.actionButton(a)))
+		inner = append(inner, container.NewHBox(w.actionButton(a, brewAtRows)))
 	}
 	if len(r.Raw) > 0 {
 		inner = append(inner, mono(strings.Join(r.Raw, "\n")))
@@ -1359,7 +1373,8 @@ func (w *Wizard) reveal(row fyne.CanvasObject) {
 
 // actionButton is the fix for a blocker, run where the OS asks for any
 // password itself (D11): never by the wizard.
-func (w *Wizard) actionButton(a runner.Action) fyne.CanvasObject {
+// where names the place the button sits, for brewButtons.
+func (w *Wizard) actionButton(a runner.Action, where string) fyne.CanvasObject {
 	switch a.Kind {
 	case "clt":
 		return widget.NewButton(installCLT, func() {
@@ -1378,8 +1393,16 @@ func (w *Wizard) actionButton(a runner.Action) fyne.CanvasObject {
 		if BrewPath() == "" {
 			return widget.NewButton(installHomebrew, w.installHomebrew)
 		}
-		return widget.NewButton(fmt.Sprintf(installBrew, strings.TrimPrefix(a.Command, "brew install ")),
+		b := widget.NewButton(fmt.Sprintf(installBrew, strings.TrimPrefix(a.Command, "brew install ")),
 			func() { w.runBrew(a.Command) })
+		if w.brewBusy() {
+			b.Disable()
+		}
+		if w.brewButtons == nil {
+			w.brewButtons = map[string][]*widget.Button{}
+		}
+		w.brewButtons[where] = append(w.brewButtons[where], b)
+		return b
 	case "sudo":
 		return widget.NewButton(fmt.Sprintf(runInTerminal, a.Command), func() {
 			if err := termlaunch.Open(a.Command); err != nil {
@@ -1408,23 +1431,62 @@ func (w *Wizard) installHomebrew() {
 	}()
 }
 
+// runBrew runs one brew install, then the checks again. One at a time:
+// the button is on each blocked row and on the Platforms notice, and
+// taps while one ran started parallel installs that fought over brew's
+// lock. Not while the checks run either: their report would be stale.
 func (w *Wizard) runBrew(command string) {
+	if w.brewing || w.checking {
+		return
+	}
 	brew := BrewPath()
 	args := strings.Fields(command)[1:]
-	w.checking = true
+	w.brewing, w.checking = true, true
+	w.syncBrewButtons()
 	w.refreshNav()
-	go func() {
+	w.readyGo(func() {
 		w.checksLog.Append("$ " + command)
-		cmd := exec.Command(brew, args...)
-		cmd.Env = brewEnv()
-		lw := LogWriter(w.checksLog.Append)
-		cmd.Stdout, cmd.Stderr = lw, lw
-		err := cmd.Run()
-		if err != nil {
+		if err := w.brewRun(brew, args, LogWriter(w.checksLog.Append)); err != nil {
 			w.checksLog.Append(fmt.Sprintf("brew: %v", err))
 		}
-		fyne.Do(func() { w.checking = false; w.runChecks() })
-	}()
+		fyne.Do(func() {
+			w.brewing, w.checking = false, false
+			w.syncBrewButtons()
+			w.runChecks()
+		})
+	})
+}
+
+// Where install buttons sit, the keys of brewButtons.
+const (
+	brewAtRows    = "rows"
+	brewAtTargets = "targets"
+	brewAtBase    = "base"
+)
+
+// brewBusy is whether an install button would be ignored: an install
+// or the checks under way.
+func (w *Wizard) brewBusy() bool { return w.brewing || w.checking }
+
+// syncBrewButtons turns the install buttons on show off while brewBusy,
+// on otherwise, so a tap is never taken and then dropped.
+func (w *Wizard) syncBrewButtons() {
+	for _, bs := range w.brewButtons {
+		for _, b := range bs {
+			if w.brewBusy() {
+				b.Disable()
+			} else {
+				b.Enable()
+			}
+		}
+	}
+}
+
+func runBrewCmd(brew string, args []string, out io.Writer) error {
+	cmd := exec.Command(brew, args...)
+	cmd.Env = brewEnv()
+	cmd.Stdout, cmd.Stderr = out, out
+	return cmd.Run()
 }
 
 // --- options

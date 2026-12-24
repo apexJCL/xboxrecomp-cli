@@ -544,7 +544,7 @@ func TestHelpEntries(t *testing.T) {
 	d2.Hide()
 	d.Hide()
 	w.checksErr = errors.New("stopped")
-	n := w.readyNotice()
+	n := w.readyNotice(brewAtTargets)
 	if n == nil {
 		t.Fatal("no stopped card")
 	}
