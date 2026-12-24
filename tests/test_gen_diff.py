@@ -1,5 +1,5 @@
 """gen_diff: two gen/ trees that differ only in the map's names and in
-comments agree; any other change shows (BLX-1500).
+comments agree; any other change shows.
 
   uv run pytest tests/test_gen_diff.py
 """

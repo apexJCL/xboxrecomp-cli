@@ -395,7 +395,7 @@ def test_kept_names_are_listed(d, capsys):
         assert "is no function start: 0x00012000 0x00015000" in said
 
 
-# ── names and the map, both ways (BLX-1500) ─────────────────────────────
+# ── names and the map, both ways ─────────────────────────────────────────
 
 
 def test_symbol_map_as_port_names(tmp_path):

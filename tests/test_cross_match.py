@@ -1,4 +1,4 @@
-"""cross_match: confidence per pair, and which names carry (BLX-1500).
+"""cross_match: confidence per pair, and which names carry.
 
 uv run pytest tests/test_cross_match.py
 """
@@ -32,10 +32,10 @@ def test_carry_skips_named_and_used():
         0x130: ("sys_g", "global", "a flag"),
     }
     target = {0x210: ("gfx_other", "function", ""), 0x999: ("gfx_c", "function", "")}
-    got, skipped = cross_match.carry(pairs, donor, target, "game2", "BLX-1")
+    got, skipped = cross_match.carry(pairs, donor, target, "game2", "REF-1")
     assert [(e["addr"], e["name"]) for e in got] == [(0x200, "gfx_a"), (0x230, "sys_g")]
     assert got[0]["note"] == "(game2 match 0x00000100, exact 1.00) draws a"
-    assert got[0]["source"] == "cross-match game2 0x00000100; BLX-1"
+    assert got[0]["source"] == "cross-match game2 0x00000100; REF-1"
     assert got[1]["note"] == "(game2 match 0x00000130, global) a flag"
     assert {s[0] for s in skipped} == {0x210, 0x220}
 
