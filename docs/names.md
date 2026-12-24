@@ -38,6 +38,21 @@ value = 0x2C
 `function` is a function start, `global` a data address, `site` a code
 address that is not a function start (a patch point), and `value` a number.
 
+### The symbol map as port names
+
+`names` may point at the symbol map itself (`names =
+"config/symbols.toml"`, the same file as `symbols`). Its functions and
+globals are then port names, its labels are sites and a field at a fixed
+address is a global; heap fields and `in_gen = false` functions are left
+out. Every name the map learns is then usable as `XBR_FN(name)`, in a
+`name:` hook entry and in a seed by name, with no second file.
+
+A game that keeps both files (`names.toml` for its hand code, a symbol map
+for what it has learnt) gets `names.toml`'s functions, globals and sites
+added to the symbol map, so those names reach gen too. The map wins: a
+port name whose address or name the map already holds is left out, and a
+game's test should fail when the two disagree.
+
 ## In the code
 
 `analyze` and `recomp` write `gen/recomp_names.h` for the release in

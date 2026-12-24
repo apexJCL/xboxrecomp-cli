@@ -64,6 +64,13 @@ A name is reserved, and the CLI refuses it, when it is:
   `_t`, `_i`, `_flags`, ...), `g_` and `recomp_` (the runtime's helpers in
   `recomp_types.h`);
 - shaped like a name the pipeline makes (`sub_XXXXXXXX`, `loc_XXXXXXXX`).
+- a C library name any host would clash with (`read`, `write`, `close`,
+  `isatty`, `exit` off Windows, where a global function by that name
+  replaces libc's; `fpclass`, `onexit`, `setjmp` under MinGW). A fixed
+  baseline: a host's own libc exports differ by host, so the game's test
+  may check those.
+
+Port names (`[pipeline] names`) merged into the map get the same checks.
 
 A clash with the game's own sources (its hand-written C, its headers) is
 not visible to the CLI: the game's test checks that.
@@ -105,3 +112,24 @@ step. Annotating is idempotent: annotated gen run through it again comes
 out the same. The comments are written after `recomp`;
 a gen file whose bytes come out as they were keeps its mtime, so a regen
 that changes nothing rebuilds nothing.
+
+## Checking a regeneration
+
+`python -m xboxrecomp_cli.gen_diff OLD_GEN NEW_GEN --map config/symbols.toml`
+compares two gen/ trees with comments blanked and every mapped name put
+back to `sub_XXXXXXXX`: exit 0 means they differ in names and comments only.
+With `--functions` it compares function by function, for a change that
+adds functions (new seeds): new functions are allowed, a changed or lost
+body is not.
+
+## Names from another game
+
+`python -m xboxrecomp_cli.cross_match --a NAME XBE DISASM MAPS --b NAME XBE
+DISASM MAPS --out DIR` runs the release matcher (`match.py`) on two games
+of one engine and scores each pair: `high` (equal masked bytes on a
+function of 16 bytes or more, or 0.9 similar with sizes within 1.25),
+`medium` (0.6 similar) or `low`. It writes `<NAME>.toml` per game, the
+`[[symbol]]` tables the other game's map gives it on high pairs (sources
+`cross-match <game> 0xADDR`), `review.md` with the medium pairs where one
+side has a name, and `pairs.json`. Nothing is applied by itself: merge the
+`.toml` into the map and run the game's test.

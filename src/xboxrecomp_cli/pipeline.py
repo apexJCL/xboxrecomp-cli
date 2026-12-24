@@ -204,7 +204,25 @@ def symbol_entries():
         return None
     if not os.path.isfile(G.symbols):
         raise CliError("[pipeline] symbols names %s, which is not there" % G.rel(G.symbols))
-    return symbols.load(G.symbols)
+    entries = symbols.load(G.symbols)
+    if G.names and os.path.isfile(G.names) and not _same_file(G.names, G.symbols):
+        entries = entries + symbols.from_names(names.load(G.names), entries)
+        # Port names skip load's checks: run them over the merged entries,
+        # so a names.toml name that cannot be a gen identifier stops here.
+        symbols.check(
+            entries,
+            "symbol map %s with %s" % (G.rel(G.symbols), G.rel(G.names)),
+            lambda i, e: (
+                G.rel(G.names)
+                if e.get(symbols.FROM_NAMES)
+                else "%s [[symbol]] #%d" % (G.rel(G.symbols), i + 1)
+            ),
+        )
+    return entries
+
+
+def _same_file(a, b):
+    return os.path.realpath(a) == os.path.realpath(b)
 
 
 def apply_symbols():
@@ -891,6 +909,9 @@ def group_inputs():
         out["analysis"]["release"] = rel
     # Only with a map, so a game without one keeps its key.
     out["names"] = _digests([G.symbols] if G.symbols else [])
+    if G.symbols and G.names and not _same_file(G.names, G.symbols):
+        # The port names reach gen through the map (symbols.from_names).
+        out["names"].update(_digests([G.names]))
     # Only with slots, so a game without [mods] keeps its key. The table is
     # an input too: an edited list stales gen/ before analyze rewrites the
     # json. The slots are checked against the manual file, and name:

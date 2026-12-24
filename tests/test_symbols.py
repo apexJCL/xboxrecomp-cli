@@ -393,3 +393,82 @@ def test_kept_names_are_listed(d, capsys):
         said = out.out + out.err
         assert "keeps its name: 0x00013000" in said
         assert "is no function start: 0x00012000 0x00015000" in said
+
+
+# ── names and the map, both ways (BLX-1500) ─────────────────────────────
+
+
+def test_symbol_map_as_port_names(tmp_path):
+    """[pipeline] names may point at the symbol map: its functions, globals,
+    labels (as sites) and fixed fields become port names; heap fields and
+    in_gen = false functions stay out."""
+    from xboxrecomp_cli import names
+
+    p = tmp_path / "symbols.toml"
+    p.write_text(MAP)
+    rows = {r["name"]: r for r in names.load(str(p))}
+    assert rows["menu_title_main"] == {
+        "name": "menu_title_main",
+        "kind": "function",
+        "addr": 0x12000,
+        "note": "Title state machine; 27 states",
+    }
+    assert rows["ent_hit_site"]["kind"] == "site"
+    assert rows["sys_frame_counter_hi"]["kind"] == "global"
+    assert "ent_hp" not in rows and "sys_hle_override" not in rows
+
+
+def test_port_names_reach_the_map():
+    """A port name the map lacks becomes a map entry (a site as a label); a
+    value, or an address or name the map has, does not."""
+    entries = [{"addr": 0x12000, "name": "menu_title_main", "kind": "function"}]
+    rows = [
+        {"name": "gfx_cull", "kind": "function", "addr": 0x13000, "note": "cull"},
+        {"name": "gfx_patch", "kind": "site", "addr": 0x13010},
+        {"name": "cam_fov", "kind": "global", "addr": 0x400000},
+        {"name": "d3d_fence_put", "kind": "value", "value": 0x2C},
+        {"name": "other_name", "kind": "function", "addr": 0x12000},
+        {"name": "menu_title_main", "kind": "global", "addr": 0x500000},
+    ]
+    got = symbols.from_names(rows, entries)
+    assert [(e["name"], e["kind"], e["addr"]) for e in got] == [
+        ("gfx_cull", "function", 0x13000),
+        ("gfx_patch", "label", 0x13010),
+        ("cam_fov", "global", 0x400000),
+    ]
+    assert got[0]["note"] == "cull"
+
+
+def test_host_library_names_are_reserved(tmp_path):
+    """A name that would replace or clash with a host C library function
+    (read off Windows, fpclass under MinGW) cannot reach gen."""
+    for name in ("read", "isatty", "fpclass", "longjmp"):
+        assert symbols.reserved(name) == "a host or Windows C library name"
+    assert symbols.reserved("read_file") is None
+    p = tmp_path / "s.toml"
+    p.write_text('[[symbol]]\naddr = 1\nname = "write"\nkind = "function"\n')
+    raises(symbols.load, str(p), match="write is reserved: a host or Windows C library name")
+
+
+def test_port_names_are_checked(d, monkeypatch):
+    """names.toml rows merged into the map pass the map's checks: a port
+    name the host baseline reserves stops symbol_entries, and an entry
+    from_names lets through that check() refuses is named by its file."""
+    with fake_tree(d) as (root, _tk):
+        with_map(root)
+        m = host.g().m
+        m["pipeline"]["names"] = "config/names.toml"
+        manifest.use(manifest.Game(root, m))
+        names_toml = os.path.join(root, "config", "names.toml")
+        write(names_toml, '[[name]]\nname = "gfx_cull"\nkind = "function"\naddr = 0x17000\n')
+        assert "gfx_cull" in {e["name"] for e in pipeline.symbol_entries()}
+        write(names_toml, '[[name]]\nname = "close"\nkind = "function"\naddr = 0x17000\n')
+        raises(pipeline.symbol_entries, match="close is reserved: a host or Windows C library name")
+        write(names_toml, '[[name]]\nname = "gfx_cull"\nkind = "function"\naddr = 0x17000\n')
+        real = symbols.from_names
+        monkeypatch.setattr(
+            symbols,
+            "from_names",
+            lambda rows, entries: [dict(e, name="exit") for e in real(rows, entries)],
+        )
+        raises(pipeline.symbol_entries, match="config/names.toml (exit): exit is reserved")

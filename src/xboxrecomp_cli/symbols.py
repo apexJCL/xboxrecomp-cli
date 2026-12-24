@@ -54,6 +54,31 @@ xmm0 xmm1 xmm2 xmm3 xmm4 xmm5 xmm6 xmm7 mxcsr
 )
 RESERVED_PREFIXES = ("_", "g_", "recomp_")
 
+# C library names a gen function must not take on any host the generated
+# code builds for. Off Windows, a global function called read or write in
+# the executable replaces libc's for every caller, the toolkit's file I/O
+# and crash handler included; under MinGW, names like fpclass or onexit
+# clash with <math.h> and <stdlib.h> declarations and fail the compile. A
+# title's CRT really has routines by these names (MSVC spells them _read,
+# _write...), so recovered names land on them. The fixed baseline only: a
+# host's own libc exports differ by host and would make a map valid on one
+# and not another.
+POSIX_BASELINE = frozenset(
+    """
+read write open close lseek isatty dup dup2 pipe unlink access chdir getcwd
+stat fstat lstat creat fcntl ioctl mkdir rmdir chmod umask sleep usleep
+fork execv execve getpid kill exit _exit environ tell eof sopen chsize
+""".split()
+)
+WINDOWS_BASELINE = frozenset(
+    """
+callnewh control87 controlfp flushall fpclass fpreset get_osfhandle
+open_osfhandle lock_file unlock_file onexit CxxFrameHandler
+DestructExceptionObject purecall setjmp longjmp exit atexit
+""".split()
+)
+HOST_RESERVED = POSIX_BASELINE | WINDOWS_BASELINE
+
 
 def reserved(name):
     """Why name cannot be a gen identifier, or None."""
@@ -65,6 +90,8 @@ def reserved(name):
         return "under a prefix the lifter and runtime use (%s)" % ", ".join(RESERVED_PREFIXES)
     if GENERATED.match(name):
         return "shaped like a generated name (sub_, loc_)"
+    if name in HOST_RESERVED:
+        return "a host or Windows C library name"
     return None
 
 
@@ -86,9 +113,18 @@ def load(path):
     rows = data.get("symbol", [])
     if not isinstance(rows, list):
         raise CliError("symbol map %s: 'symbol' must be [[symbol]] tables" % path)
+    check(rows, "symbol map %s" % path)
+    return rows
+
+
+def check(rows, what, label=None):
+    """Raise a CliError listing every entry that cannot reach gen: a name
+    that is no C identifier or is reserved, a duplicate name or function
+    address, a bad kind or address. label(i, entry) says where an entry
+    came from (default: its [[symbol]] index)."""
     errors, names, addrs = [], {}, {}
     for i, e in enumerate(rows):
-        where = "[[symbol]] #%d" % (i + 1)
+        where = label(i, e) if label else "[[symbol]] #%d" % (i + 1)
         name = e.get("name")
         if not isinstance(name, str) or not IDENT.match(name):
             errors.append("%s: name %r is not a C identifier" % (where, name))
@@ -120,8 +156,40 @@ def load(path):
         if "in_gen" in e and not isinstance(e["in_gen"], bool):
             errors.append("%s: in_gen is not true or false" % where)
     if errors:
-        raise CliError("symbol map %s:\n  %s" % (path, "\n  ".join(errors)))
-    return rows
+        raise CliError("%s:\n  %s" % (what, "\n  ".join(errors)))
+
+
+# Marks an entry from_names made, so check() names the port-names file.
+FROM_NAMES = "_from_names"
+
+# Port-name kinds (docs/names.md) as symbol-map kinds; a value is no address.
+NAME_KINDS = {"function": "function", "global": "global", "site": "label"}
+
+
+def from_names(rows, entries):
+    """Port names (names.toml rows) as map entries, for a game with both
+    files: the names its hand-written code uses then reach gen like the
+    map's. The map wins: a port name whose address or name the map already
+    holds is left out."""
+    have_addr = {e.get("addr") for e in entries if e.get("addr") is not None}
+    have_name = {e["name"] for e in entries}
+    out = []
+    for r in rows:
+        kind = NAME_KINDS.get(r.get("kind"))
+        if kind is None or r.get("addr") is None:
+            continue
+        if r["addr"] in have_addr or r["name"] in have_name:
+            continue
+        out.append(
+            {
+                "addr": r["addr"],
+                "name": r["name"],
+                "kind": kind,
+                "note": r.get("note", ""),
+                FROM_NAMES: True,
+            }
+        )
+    return out
 
 
 def functions(entries):

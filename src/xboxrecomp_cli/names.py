@@ -72,6 +72,8 @@ def _read_toml(path, what):
 def load(path):
     """names.toml's rows, checked: [{name, kind, addr | value, note}]."""
     data = _read_toml(path, "port names")
+    if "name" not in data and "symbol" in data:
+        return from_symbols(path, data)
     rows = data.get("name", [])
     if not isinstance(rows, list):
         raise CliError("port names %s: 'name' must be [[name]] tables" % path)
@@ -187,6 +189,29 @@ def release_files(G):
     if errors:
         raise CliError("release maps in %s:\n  %s" % (G.rel(G.releases), "\n  ".join(errors)))
     return out
+
+
+# A symbol map's kinds as port names: a code site is a label there, and a
+# field at a fixed address (a static struct's) is a global. Heap fields have
+# no address and stay out.
+SYMBOL_KINDS = {"function": "function", "global": "global", "label": "site", "field": "global"}
+
+
+def from_symbols(path, data):
+    """A symbol map ([[symbol]] tables, docs/symbols.md) read as port names,
+    so a game whose names live in symbols.toml points [pipeline] names at
+    it too: XBR_FN(name), name: hooks and seeds by name then work for every
+    name the map holds."""
+    symbols.load(path)
+    rows = []
+    for e in data.get("symbol", []):
+        kind = SYMBOL_KINDS.get(e.get("kind"))
+        if kind is None or e.get("addr") is None:
+            continue
+        if kind == "function" and e.get("in_gen", True) is False:
+            continue
+        rows.append({"name": e["name"], "kind": kind, "addr": e["addr"], "note": e.get("note", "")})
+    return rows
 
 
 def reference(G):

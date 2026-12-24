@@ -102,8 +102,8 @@ def fake_tools(cmds):
             # A game's names hook: a name the host's libc owns is renamed.
             table = json.loads(_read(args[0]))
             for e in table:
-                if e["name"] == "read":
-                    e["name"] = "read_game"
+                if e["name"] == "fileno":
+                    e["name"] = "fileno_game"
             write(args[0], json.dumps(table))
         else:
             raise AssertionError("no fake for %s" % what)
@@ -283,21 +283,21 @@ def test_symbol_map_change(d, tools):
 
 
 def test_symbol_map_edit_with_ghidra_and_a_names_hook(d, tools):
-    """A Ghidra export and a names hook that renames a reserved name the
-    map gives: merge_names and the hook rerun over a functions.json that
+    """A Ghidra export and a names hook that renames a name the game
+    reserves and the map gives (one past the CLI's own baseline): merge_names and the hook rerun over a functions.json that
     holds the map's names would keep the hook's name; recomp alone gives
     what a full run does."""
     with fake_tree(d) as (root, _tk):
         G = host.g()
         write(G.ghidra_export, json.dumps({"0x%08X" % (BASE + 0x20): "flt_ghidra"}))
-        G = with_map(root, MAP.replace("menu_main", "read"))
+        G = with_map(root, MAP.replace("menu_main", "fileno"))
         regenerate()
         h = snapshot(G)["src/recomp/gen/recomp_funcs.h"]
-        assert b"// read\n" in h and b"// flt_ghidra\n" in h
-        G = with_map(root, MAP.replace("menu_main", "read") + "note = 'edited'\n")
+        assert b"// fileno\n" in h and b"// flt_ghidra\n" in h
+        G = with_map(root, MAP.replace("menu_main", "fileno") + "note = 'edited'\n")
         assert pipeline.gen_plan() == (["recomp"], ["config/symbols.toml changed"])
         assert partial_equals_full(G) == ["recomp"]
-        assert b"// read\n" in snapshot(G)["src/recomp/gen/recomp_funcs.h"]
+        assert b"// fileno\n" in snapshot(G)["src/recomp/gen/recomp_funcs.h"]
 
 
 def test_manual_file_with_slots(d, tools):
