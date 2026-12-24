@@ -148,9 +148,10 @@ def _fold(name):
 
 def sz_read(z):
     """The zip's entries, every rule of the game's reader applied: stored
-    only, no links, no encryption, names any host can make, local headers
-    agreeing with the index, checksums, no shared bytes, no two names one
-    case-folding host takes as one. ReportError otherwise."""
+    or deflated (inflated to exactly the declared size, nothing after the
+    stream), no links, no encryption, names any host can make, local
+    headers agreeing with the index, checksums, no shared bytes, no two
+    names one case-folding host takes as one. ReportError otherwise."""
     u16 = lambda o: struct.unpack_from("<H", z, o)[0]  # noqa: E731
     u32 = lambda o: struct.unpack_from("<I", z, o)[0]  # noqa: E731
     n = len(z)
@@ -192,9 +193,9 @@ def sz_read(z):
         shown = shown_text(raw.decode("utf-8", "replace"))
         if flags & 0x41:
             raise ReportError("This zip is encrypted (%s)" % shown)
-        if method != 0:
+        if method not in (0, 8):
             raise ReportError("This zip is compressed (%s); export it again from the menu" % shown)
-        if csize != usize or usize == 0xFFFFFFFF or lo == 0xFFFFFFFF:
+        if (method == 0 and csize != usize) or 0xFFFFFFFF in (usize, csize, lo):
             raise ReportError("This zip is damaged (%s)" % shown)
         why = name_ok(raw)
         if why:
@@ -225,19 +226,31 @@ def sz_read(z):
             or u16(lo + 8) != method
             or lflags & 0x41
             or data > cd_off
-            or usize > cd_off - data
+            or csize > cd_off - data
         ):
             raise damaged
         # a data-descriptor entry may leave the local sizes and CRC zero
         if not lflags & 0x08 or u32(lo + 14) or u32(lo + 18):
             if u32(lo + 14) != u32(p + 16) or u32(lo + 18) != csize or u32(lo + 22) != usize:
                 raise damaged
-        body = bytes(z[data : data + usize])
+        if method == 8:
+            # bounded by the declared size (already within the caps): a
+            # stream that is longer, shorter, cut short or followed by more
+            # bytes is damaged, as in the game
+            d = zlib.decompressobj(-15)
+            try:
+                body = d.decompress(bytes(z[data : data + csize]), usize + 1)
+            except zlib.error:
+                raise damaged from None
+            if len(body) != usize or not d.eof or d.unused_data:
+                raise damaged
+        else:
+            body = bytes(z[data : data + usize])
         crc = u32(p + 16)
         if zlib.crc32(body) != crc:
             raise ReportError("This zip is damaged (bad checksum in %s)" % shown)
         out.append(Entry(shown, is_dir, body, crc))
-        spans.append((lo, data + usize))
+        spans.append((lo, data + csize))
         p += 46 + nl + xl + cl
     spans.sort()
     for i in range(1, len(spans)):

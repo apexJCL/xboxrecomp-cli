@@ -9,6 +9,7 @@ import os
 import random
 import types
 import zipfile
+import zlib
 
 import pytest
 
@@ -135,7 +136,7 @@ def test_zip_shape_refusals(tmp_path):
     with zipfile.ZipFile(b, "w", zipfile.ZIP_DEFLATED) as z:
         z.writestr("xbr-report.toml", "x" * 100)
     p.write_bytes(b.getvalue())
-    refused(str(p), "compressed")
+    refused(str(p), "not key = value")  # deflate is read; the manifest is not one
     good = bundle(tmp_path / "g.zip")
     data = bytearray(open(good, "rb").read())
     i = data.index(b"falls through")
@@ -144,6 +145,72 @@ def test_zip_shape_refusals(tmp_path):
     refused(str(p), "bad checksum in xbr-report.toml")
     p = bundle(tmp_path / "dup.zip", extra=[("PAD/1-RUN.PAD", b"x")])
     refused(p, "same name twice")
+
+
+def repack(src, dst, method=zipfile.ZIP_DEFLATED):
+    """src's entries in a zip a desktop zipper would make (deflate)."""
+    with zipfile.ZipFile(src) as zi, zipfile.ZipFile(dst, "w", method) as zo:
+        for info in zi.infolist():
+            zo.writestr(info.filename, zi.read(info))
+    return str(dst)
+
+
+def deflate_last(src, dst, tail):
+    """src with its last entry deflated by hand and tail after the stream."""
+    with zipfile.ZipFile(src) as zi:
+        infos = [(i.filename, zi.read(i)) for i in zi.infolist()]
+    name, data = infos[-1]
+    co = zlib.compressobj(9, zlib.DEFLATED, -15)
+    stream = co.compress(data) + co.flush() + tail
+    with zipfile.ZipFile(dst, "w") as zo:
+        for n, d in infos[:-1]:
+            zo.writestr(n, d)
+        zo.writestr(name, stream)  # stored, then patched into method 8
+    t = bytearray(open(dst, "rb").read())
+    cd = t.rindex(b"PK\x01\x02")
+    lo = int.from_bytes(t[cd + 42 : cd + 46], "little")
+    for o in (cd + 10, lo + 8):
+        t[o : o + 2] = (8).to_bytes(2, "little")
+    for o in (cd + 16, lo + 14):
+        t[o : o + 4] = zlib.crc32(data).to_bytes(4, "little")
+    for o in (cd + 24, lo + 22):
+        t[o : o + 4] = len(data).to_bytes(4, "little")
+    open(dst, "wb").write(bytes(t))
+    return str(dst)
+
+
+def test_deflated_zip(tmp_path):
+    saves = {"AAAA/game.bin": bytes(range(256)) * 16}
+    stored = read(bundle(tmp_path / "s.zip", saves=saves))
+    deflated = read(repack(tmp_path / "s.zip", tmp_path / "d.zip"))
+
+    def shape(r):
+        return vars(r.m), r.trees, [(e.name, e.is_dir, e.data, e.crc) for e in r.entries]
+
+    assert shape(deflated) == shape(stored)
+    refused(repack(tmp_path / "s.zip", tmp_path / "b.zip", zipfile.ZIP_BZIP2), "compressed")
+    # the index declares one byte less, then one more, than the stream holds
+    z = open(tmp_path / "d.zip", "rb").read()
+    cd = z.rindex(b"PK\x01\x02")
+    for lie in (-1, 1):
+        bad = bytearray(z)
+        usize = int.from_bytes(bad[cd + 24 : cd + 28], "little")
+        bad[cd + 24 : cd + 28] = (usize + lie).to_bytes(4, "little")
+        lo = int.from_bytes(bad[cd + 42 : cd + 46], "little")
+        bad[lo + 22 : lo + 26] = (usize + lie).to_bytes(4, "little")
+        (tmp_path / "lie.zip").write_bytes(bytes(bad))
+        refused(str(tmp_path / "lie.zip"), "damaged")
+    # the stream cut short: its index and local header still agree
+    bad = bytearray(z)
+    csize = int.from_bytes(bad[cd + 20 : cd + 24], "little")
+    lo = int.from_bytes(bad[cd + 42 : cd + 46], "little")
+    bad[cd + 20 : cd + 24] = (csize - 8).to_bytes(4, "little")
+    bad[lo + 18 : lo + 22] = (csize - 8).to_bytes(4, "little")
+    (tmp_path / "cut.zip").write_bytes(bytes(bad))
+    refused(str(tmp_path / "cut.zip"), "damaged")
+    # a byte after the final block, inside the entry's compressed size
+    read(deflate_last(tmp_path / "s.zip", tmp_path / "t0.zip", b""))
+    refused(deflate_last(tmp_path / "s.zip", tmp_path / "t1.zip", b"\0"), "damaged")
 
 
 def test_oversize_and_link(tmp_path):
