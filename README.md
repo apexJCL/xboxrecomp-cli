@@ -201,6 +201,7 @@ it to `xbr` with the game's root. `./mygame --help` lists them;
 | `mygame public <init\|export\|pr\|audit>` | Publishes a round to the game's public repo: one audited commit, the push guard, upstream PR branches |
 | `mygame hud-map <capture\|propose\|review\|emit\|check>` | Maps the game's HUD for the widescreen HUD layer, from runs; frames stay local |
 | `mygame golden <subcommand>` | Records and checks golden frames; `golden run` on the Mac |
+| `mygame det <replay\|compare>` | Replays a pad record in the deterministic mode and compares guest state per poll with another run or host: the lockstep gate |
 | `mygame frames compact DIR...` | Turns frame dumps into lossless PNGs, each one checked before its BMP goes |
 | `mygame disc <list\|run>` | Unpacks your disc image from its backup into a temp dir for `import --check`, `--replace` or a command, then removes it |
 | `mygame bench <command>` | Builds and runs on a Proton host over ssh: runs, goldens, pacing |

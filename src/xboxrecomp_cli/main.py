@@ -1092,6 +1092,10 @@ def tool_argv(name, argv):
         from . import workflow
 
         return workflow.main(argv, G)
+    if name == "det":
+        from . import det
+
+        return det.main(argv)
     raise AssertionError(name)
 
 
@@ -1102,6 +1106,7 @@ TOOLS = (
     "audio-check",
     "wrapper",
     "workflow",
+    "det",
 )
 
 
