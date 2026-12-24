@@ -7,6 +7,39 @@ a release by its tag in `game.toml`'s `[cli]` table.
 
 ## [Unreleased]
 
+## [0.29.0] - 2026-12-24
+
+### Added
+- `det replay RECORD [--ref LOG]`: runs the build headless and silent on
+  an empty hdd in the toolkit's deterministic mode with state hashes and
+  `pad_quit`, and with `--ref` compares the per-poll hashes against a
+  reference run through the toolkit's `tools/det/compare.py`.
+  `det compare A B` compares two logs. Both exit 0 only on a full match:
+  a timeout, a run with no polls or a gap in either log fails. This is
+  the gate for online co-op's cross-host determinism (Mac, Windows,
+  Linux).
+
+### Fixed
+- The macOS wizard opened from Finder finds Homebrew. A Finder launch
+  gets launchd's PATH, so every formula read as missing, the re-check
+  kept macOS blocked, and repeated taps started `brew install`s that
+  fought over Homebrew's lock. One helper now looks brew up (PATH, then
+  `/opt/homebrew/bin` and `/usr/local/bin`) for `doctor`, macOS
+  packaging and the Ghidra lookup; the wizard adds brew's folder to its
+  children's PATH and keeps the install buttons disabled while an
+  install or the checks run.
+- `report` reads deflated save zips, the way the toolkit's saves import
+  now does, with the same caps (on the declared sizes, before inflating),
+  bounded output, size and CRC checks, and trailing bytes counted as
+  damage, so both give the same verdict.
+- Windows downloads that fail Python's certificate check
+  (`CERTIFICATE_VERIFY_FAILED` on SourceForge and GitHub with valid
+  chains) retry through Windows' own `curl.exe` (Schannel), https only,
+  with every file still checked against its pinned sha256 and size.
+  When every source fails on TLS, the error names the likely causes and
+  the manual step. Every download gets a default timeout, and setup
+  tries the pinned NSIS before a `makensis` on PATH.
+
 ## [0.28.0] - 2026-12-07
 
 ### Added
@@ -1527,7 +1560,8 @@ a release by its tag in `game.toml`'s `[cli]` table.
 - The bench and golden tools for testing under Proton and on the Mac.
 - `scripts/audit-public.sh` for checking a push before it goes public.
 
-[Unreleased]: https://github.com/apexJCL/xboxrecomp-cli/compare/v0.28.0...HEAD
+[Unreleased]: https://github.com/apexJCL/xboxrecomp-cli/compare/v0.29.0...HEAD
+[0.29.0]: https://github.com/apexJCL/xboxrecomp-cli/compare/v0.28.0...v0.29.0
 [0.28.0]: https://github.com/apexJCL/xboxrecomp-cli/compare/v0.27.0...v0.28.0
 [0.27.0]: https://github.com/apexJCL/xboxrecomp-cli/compare/v0.26.0...v0.27.0
 [0.26.0]: https://github.com/apexJCL/xboxrecomp-cli/compare/v0.25.0...v0.26.0
