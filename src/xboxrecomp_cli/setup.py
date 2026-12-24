@@ -3,6 +3,7 @@ toolkit at its pin, SDL3 for iPadOS on request (--ios); and what setup
 would fetch or cannot fix (the package plan and doctor ask)."""
 
 import os
+import shutil
 
 from . import cli_dir, doctor, env, fetch, host, toolkit
 from .host import CliError
@@ -38,8 +39,23 @@ def run_setup(dev=False, force=False, no_toolkit=False, need_uv=True, ios=False,
 
 
 def step_nsis(pins, force):
+    """The pinned NSIS first: a makensis on PATH (2.x, an old 3.x) is a
+    stranger to the installer script. Only when the pinned one cannot be
+    fetched (a host whose HTTPS checks fail everywhere) does a PATH
+    makensis stand in, named so a bad installer can be traced to it."""
     host.step("setup: NSIS")
-    fetch.fetch_nsis(pins, force)
+    try:
+        dest = fetch.fetch_nsis(pins, force)
+    except CliError as e:
+        mk = shutil.which("makensis")
+        if not mk:
+            raise
+        host.say("%s" % e)
+        host.say(
+            "NSIS: the pinned %s could not be fetched; using %s" % (pins["nsis"]["version"], mk)
+        )
+        return
+    host.say("NSIS: using %s" % os.path.join(dest, "makensis.exe"))
 
 
 # The needs setup meets by fetching or moving the toolkit: what is generated

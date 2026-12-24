@@ -182,7 +182,7 @@ def fake_urlopen(payload):
         def __exit__(self, *a):
             self.close()
 
-    return lambda req: R(payload)
+    return lambda req, **kw: R(payload)
 
 
 def test_digest_mismatch_deletes(d, monkeypatch):
@@ -224,7 +224,7 @@ def test_download_falls_back_past_expired_mirror(d, monkeypatch):
 
     payload, tried = b"nsis zip", []
 
-    def urlopen(req):
+    def urlopen(req, **kw):
         tried.append(req.full_url)
         if len(tried) == 1:
             raise urllib.error.URLError("certificate verify failed: certificate has expired")
@@ -242,7 +242,7 @@ def test_download_falls_back_past_expired_mirror(d, monkeypatch):
 def test_download_all_sources_fail_names_each(d, monkeypatch):
     import urllib.error
 
-    def urlopen(req):
+    def urlopen(req, **kw):
         raise urllib.error.URLError("certificate has expired")
 
     monkeypatch.setattr(urllib.request, "urlopen", urlopen)
@@ -286,7 +286,7 @@ def test_download_mid_stream_failure_cleans_and_falls_back(d, monkeypatch):
                 raise ConnectionResetError("connection reset")
             return super().read(1)
 
-    def urlopen(req):
+    def urlopen(req, **kw):
         tried.append(req.full_url)
         if len(tried) == 1:
             return Dropped(b"partial")
@@ -301,7 +301,7 @@ def test_download_mid_stream_failure_cleans_and_falls_back(d, monkeypatch):
     monkeypatch.setattr(
         urllib.request,
         "urlopen",
-        lambda req: (_ for _ in ()).throw(
+        lambda req, **kw: (_ for _ in ()).throw(
             urllib.error.HTTPError(req.full_url, 404, "Not Found", {}, None)
         ),
     )
@@ -313,7 +313,7 @@ def test_download_local_errors_stop_at_once(d, monkeypatch):
     no .part left, and Ctrl-C is never swallowed."""
     payload, tried = b"nsis zip", []
 
-    def urlopen(req):
+    def urlopen(req, **kw):
         tried.append(req.full_url)
         return fake_urlopen(payload)(req)
 
@@ -334,7 +334,7 @@ def test_download_local_errors_stop_at_once(d, monkeypatch):
     assert len(tried) == 1 and os.listdir(d) == []
     monkeypatch.undo()
 
-    def interrupted(req):
+    def interrupted(req, **kw):
         tried.append(req.full_url)
         raise KeyboardInterrupt
 

@@ -7,7 +7,10 @@ import os
 import re
 import shutil
 import ssl
+import subprocess
 import tarfile
+import tempfile
+import time
 import urllib.error
 import urllib.request
 import zipfile
@@ -42,6 +45,22 @@ SOURCE_ERRORS = (
     ConnectionError,
     TimeoutError,
 )
+
+# Seconds per socket wait (connect, or a read that gets nothing) when the
+# caller names none. Without one a stalled mirror hung setup for good.
+DEFAULT_TIMEOUT = 60
+
+# curl exit codes that blame the source, not TLS: 6 name not resolved,
+# 7 no connection, 22 an HTTP error (--fail), 28 timed out. curl runs
+# only after Python failed the certificate check on that same source, so
+# any other failure (35 handshake, 60 peer certificate, 58/77/83
+# certificate setup, 90/91 pinned key or certificate status, 2 a flag
+# this curl lacks, ...) still counts as TLS and keeps the advice.
+CURL_SOURCE_EXITS = frozenset((6, 7, 22, 28))
+
+# Too new for an old curl.exe (7.70, Windows 10 before its 2020 updates):
+# dropped on a retry when curl calls it unknown.
+CURL_REVOKE_FLAG = "--ssl-revoke-best-effort"
 
 
 def load_pins(path=None):
@@ -125,12 +144,18 @@ def sources(url):
     return [url] + ["%s?use_mirror=%s" % (direct, name) for name in SF_MIRRORS]
 
 
-def download(url, dest, want_sha256, want_size=None, timeout=None):
+def download(url, dest, want_sha256, want_size=None, timeout=None, manual=None):
     """Fetch to dest.part, check the pinned sha256, then rename. A mismatch
     deletes the download: nothing unpinned is ever unpacked or run. A
     source that fails (network, TLS, HTTP or checksum) gives way to the
     next one from sources(); when all fail, the error names each. timeout:
-    seconds per socket wait (None: urllib's default, no limit)."""
+    seconds per socket wait (None: DEFAULT_TIMEOUT). A file already at
+    dest with the pinned sha256 is used as is: a player whose host cannot
+    fetch it saves it there by hand. manual: what to tell that player
+    when every source fails on TLS (None: save the file as dest)."""
+    if os.path.isfile(dest) and _pinned(dest, want_sha256, want_size):
+        host.say("%s: already here, sha256 verified" % os.path.basename(dest))
+        return
     srcs = sources(url)
     failed = []
     for src in srcs:
@@ -138,26 +163,80 @@ def download(url, dest, want_sha256, want_size=None, timeout=None):
             _download_one(src, dest, want_sha256, want_size, timeout)
             return
         except BadSource as e:
-            failed.append((src, e.why))
+            failed.append((src, e))
             if len(srcs) > 1:
                 host.say("could not fetch %s: %s" % (src, e.why))
+    name = os.path.basename(dest)
     if len(failed) == 1:
-        raise CliError("%s: %s; nothing was unpacked" % (os.path.basename(dest), failed[0][1]))
-    raise CliError(
-        "%s: no source worked; nothing was unpacked:\n%s"
+        msg = "%s: %s; nothing was unpacked" % (name, failed[0][1].why)
+    else:
+        msg = "%s: no source worked; nothing was unpacked:\n%s" % (
+            name,
+            "\n".join("  %s: %s" % (src, e.why) for src, e in failed),
+        )
+    if all(e.tls for _, e in failed):
+        msg += "\n" + tls_advice(url, dest, manual)
+    raise CliError(msg)
+
+
+def tls_advice(url, dest, manual=None):
+    """What a player does when no source passes certificate checks: the
+    servers serve valid chains, so the cause is on their machine."""
+    return (
+        "Every source failed the HTTPS certificate check, which usually means "
+        "something on this computer:\n"
+        "  - the system clock or date is wrong (fix it, then Retry);\n"
+        "  - antivirus or firewall HTTPS scanning, or a proxy, replaces the "
+        "certificates (turn the scanning off for the build, or trust its "
+        "root certificate);\n"
+        "  - the root certificates are out of date (on Windows, run Windows Update).\n"
+        "Or fetch the file yourself: %s"
         % (
-            os.path.basename(dest),
-            "\n".join("  %s: %s" % (src, why) for src, why in failed),
+            manual
+            or "download %s in a browser, save it as %s, then Retry (its sha256 is still checked)"
+            % (url, dest)
         )
     )
+
+
+def _pinned(path, want_sha256, want_size=None):
+    if want_size and os.path.getsize(path) != want_size:
+        return False
+    return host.sha256_path(path) == want_sha256
 
 
 class BadSource(Exception):
     """One source failed: the next may serve the file."""
 
-    def __init__(self, why):
+    def __init__(self, why, tls=False):
         super().__init__(why)
         self.why = why
+        self.tls = tls  # failed the certificate check, not the network
+
+
+def cert_error(e):
+    """The certificate-verify error inside e (urllib wraps it in a
+    URLError), or None."""
+    for x in (e, getattr(e, "reason", None)):
+        if isinstance(x, ssl.SSLCertVerificationError):
+            return x
+    return None
+
+
+def os_curl():
+    """Windows' own curl.exe, or None. It verifies with schannel, the OS
+    verifier: the Windows certificate store as Windows keeps it, missing
+    intermediates fetched on demand, roots an antivirus added to the store.
+    Python's ssl instead builds the chain in OpenSSL from the store's
+    certificates, and a player's machine where that fails (a stale expired
+    cross-sign, an intermediate only Windows would fetch) failed every
+    download. Only System32's copy: a curl on PATH (Git's, MSYS2's) may be
+    OpenSSL again. None on other hosts: their curl verifies with OpenSSL
+    or LibreSSL against a bundle too, so it would add nothing."""
+    if host.host_os() != "windows":
+        return None
+    exe = os.path.join(os.environ.get("SystemRoot") or r"C:\Windows", "System32", "curl.exe")
+    return exe if os.path.isfile(exe) else None
 
 
 def _why(e):
@@ -169,23 +248,19 @@ def _why(e):
 
 def _download_one(url, dest, want_sha256, want_size=None, timeout=None):
     part = dest + ".part"
+    timeout = timeout or DEFAULT_TIMEOUT
     host.say("fetching %s" % url)
     req = urllib.request.Request(url, headers={"User-Agent": "%s-setup" % host.prog()})
     try:
         try:
-            # timeout only when asked: None keeps the call as it always was.
-            kw = {"timeout": timeout} if timeout else {}
-            with urllib.request.urlopen(req, **kw) as r, open(part, "wb") as f:
-                hdr = getattr(r, "headers", None)
-                total = (int(hdr.get("Content-Length") or 0) if hdr else 0) or want_size or 0
-                done = 0
-                for chunk in iter(lambda: r.read(1 << 16), b""):
-                    f.write(chunk)
-                    done += len(chunk)
-                    if host.VIEW and total:
-                        host.VIEW.progress(done >> 20, max(1, total >> 20))  # MiB
+            _urllib_get(req, part, want_size, timeout)
         except SOURCE_ERRORS as e:
-            raise BadSource(_why(e)) from e
+            bad = cert_error(e)
+            curl = os_curl() if bad else None
+            if not curl:
+                raise BadSource(_why(e), tls=bool(bad)) from e
+            host.say("Python's certificate check failed (%s); retrying with Windows' curl" % bad)
+            _curl_get(curl, url, part, want_size, timeout, bad)
         got = host.sha256_path(part)
         if got != want_sha256 or (want_size and os.path.getsize(part) != want_size):
             raise BadSource("checksum mismatch (got %s, pinned %s)" % (got, want_sha256))
@@ -195,6 +270,93 @@ def _download_one(url, dest, want_sha256, want_size=None, timeout=None):
             os.remove(part)
         raise
     host.say("sha256 verified: %s" % got)
+
+
+def _progress(done, total):
+    if host.VIEW and total:
+        host.VIEW.progress(done >> 20, max(1, total >> 20))  # MiB
+
+
+def _urllib_get(req, part, want_size, timeout):
+    with urllib.request.urlopen(req, timeout=timeout) as r, open(part, "wb") as f:
+        hdr = getattr(r, "headers", None)
+        total = (int(hdr.get("Content-Length") or 0) if hdr else 0) or want_size or 0
+        done = 0
+        for chunk in iter(lambda: r.read(1 << 16), b""):
+            f.write(chunk)
+            done += len(chunk)
+            _progress(done, total)
+
+
+def _curl_get(curl, url, part, want_size, timeout, py_err):
+    """url to part through curl; BadSource naming both verifiers when it
+    fails. --speed-time aborts a transfer that stalls for timeout seconds,
+    the same bound urllib's socket timeout gives; there is no cap on the
+    whole transfer, which a slow link may need for llvm-mingw."""
+    cmd = [
+        curl,
+        # First, or curl reads it too late: no %APPDATA%\_curlrc, whose
+        # --insecure, proxy, -o or --verbose would change this download.
+        "--disable",
+        "--globoff",
+        "--fail",
+        "--silent",
+        "--show-error",
+        "--location",
+        "--proto",
+        "=https",
+        "--proto-redir",
+        "=https",
+        "--connect-timeout",
+        str(int(timeout)),
+        "--speed-limit",
+        "1",
+        "--speed-time",
+        str(int(timeout)),
+        # schannel fails closed when the revocation server cannot be
+        # reached (behind a proxy, a captive network); the sha256 pin is
+        # what vouches for the bytes, so an unknown revocation state is
+        # no reason to stop.
+        CURL_REVOKE_FLAG,
+        "--user-agent",
+        "%s-setup" % host.prog(),
+        "--output",
+        part,
+        url,
+    ]
+    rc, err = _curl_run(cmd, part, want_size, py_err)
+    if rc == 2 and "unknown" in err.lower():
+        cmd.remove(CURL_REVOKE_FLAG)
+        rc, err = _curl_run(cmd, part, want_size, py_err)
+    if rc:
+        raise BadSource(
+            "%s; Windows' curl too: %s" % (py_err, err or "exit %d" % rc),
+            tls=rc not in CURL_SOURCE_EXITS,
+        )
+
+
+def _curl_run(cmd, part, want_size, py_err):
+    """(exit code, stderr). stderr goes to a temporary file, not a pipe:
+    nothing reads it until curl ends, and a full pipe would stall curl."""
+    with tempfile.TemporaryFile() as errf:
+        try:
+            p = subprocess.Popen(
+                cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=errf
+            )
+        except OSError as e:
+            raise BadSource("%s (curl did not start: %s)" % (py_err, e), tls=True) from e
+        try:
+            # curl's own timeouts end it; the poll only drives the progress bar.
+            while p.poll() is None:
+                time.sleep(0.5)
+                if os.path.exists(part):
+                    _progress(os.path.getsize(part), want_size or 0)
+        finally:
+            if p.poll() is None:
+                p.kill()
+                p.wait()
+        errf.seek(0)
+        return p.returncode, errf.read().decode("utf-8", "replace").strip()
 
 
 def _member_ok(name, linkname=None):
@@ -302,7 +464,12 @@ def fetch_nsis(pins, force=False):
         return dest
     os.makedirs(third_party, exist_ok=True)
     arc = os.path.join(third_party, "nsis-%s.zip" % pin["version"])
-    download(pin["url"], arc, pin["sha256"], pin.get("size"))
+    manual = (
+        "download nsis-%s.zip from %s in a browser and unzip it so that %s exists "
+        "(or save the zip itself as %s), then Retry"
+        % (pin["version"], pin["url"], os.path.join(dest, "makensis.exe"), arc)
+    )
+    download(pin["url"], arc, pin["sha256"], pin.get("size"), manual=manual)
     part = dest + ".partial"
     shutil.rmtree(part, ignore_errors=True)
     extract(arc, part)

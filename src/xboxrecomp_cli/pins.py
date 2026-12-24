@@ -54,7 +54,7 @@ def _get_json(url):
         url,
         headers={"User-Agent": "%s-pins" % host.prog(), "Accept": "application/vnd.github+json"},
     )
-    with urllib.request.urlopen(req) as r:
+    with urllib.request.urlopen(req, timeout=fetch.DEFAULT_TIMEOUT) as r:
         return json.load(r)
 
 
@@ -165,7 +165,8 @@ def pins_refresh():
         p = os.path.join(tmp, "nsis.zip")
         with (
             urllib.request.urlopen(
-                urllib.request.Request(nsis_url, headers={"User-Agent": "%s-pins" % host.prog()})
+                urllib.request.Request(nsis_url, headers={"User-Agent": "%s-pins" % host.prog()}),
+                timeout=fetch.DEFAULT_TIMEOUT,
             ) as r,
             open(p, "wb") as f,
         ):

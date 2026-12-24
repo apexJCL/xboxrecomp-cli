@@ -158,7 +158,7 @@ def test_pins_refresh(d, monkeypatch, sdl3):
     monkeypatch.setattr(
         pins, "_get_json", lambda url: _release(sdl3) if "libsdl-org" in url else mingw
     )
-    monkeypatch.setattr(pins.urllib.request, "urlopen", lambda req: _Download(b"nsis"))
+    monkeypatch.setattr(pins.urllib.request, "urlopen", lambda req, **kw: _Download(b"nsis"))
     monkeypatch.setattr(pins.env, "find_uv", lambda: ("uv", None))
     monkeypatch.setattr(pins.host, "run", lambda *a, **k: None)
     monkeypatch.setattr(pins, "pin_report", lambda *a: "")
