@@ -7,6 +7,8 @@ a release by its tag in `game.toml`'s `[cli]` table.
 
 ## [Unreleased]
 
+## [0.30.0] - 2026-12-25
+
 ### Added
 - `derive [--peer DIR] [--check]`: names for functions nothing else names,
   from middleware error strings, thunks, tail-jump entries, wrappers,
@@ -15,6 +17,29 @@ a release by its tag in `game.toml`'s `[cli]` table.
   (exact, likely, guess; a guess ends in `_guess`), into the new
   `[pipeline] derived_symbols`, read below every other names file and
   never a port name (docs/derive.md).
+- `xdklib [--lib DIR] [--check]`: XDK library names by exact match of the
+  XDK release `.lib` files you point it at (relocated bytes masked), into
+  `[pipeline] xdk_symbols`. Only names, addresses and notes are written,
+  never library bytes; ties go by the callees that tell candidates apart,
+  C runtime copies get `crt_`, and compiler labels are never names
+  (docs/xdklib.md).
+- `xbsdb [--check]`: XDK library names from XbSymbolDatabase (MIT), built
+  at a pinned commit, into `[pipeline] imported_symbols`, below xdklib's
+  (docs/xbsdb.md). Names rank hand > port > xdklib > xbsdb > derived.
+- `python -m xboxrecomp_cli.gen_diff OLD NEW --map MAP`: checks that a
+  regeneration changed names and comments only, or with `--functions`
+  only added functions; `--old-map` for names that moved.
+- `python -m xboxrecomp_cli.cross_match`: runs the release matcher on two
+  games of one engine and writes the high-confidence names one gives the
+  other, with the medium pairs listed for review.
+
+### Changed
+- `[pipeline] names` may point at the symbol map itself, so every name
+  the map learns works as `XBR_FN(name)`, a `name:` hook or a seed by
+  name; a game with both files gets `names.toml`'s functions, globals and
+  sites added to the map. Host C library names (`read`, `write`, `exit`
+  off Windows, ...) are refused as gen function names for the map and
+  the port names alike.
 
 ## [0.29.0] - 2026-12-24
 
@@ -1569,7 +1594,8 @@ a release by its tag in `game.toml`'s `[cli]` table.
 - The bench and golden tools for testing under Proton and on the Mac.
 - `scripts/audit-public.sh` for checking a push before it goes public.
 
-[Unreleased]: https://github.com/apexJCL/xboxrecomp-cli/compare/v0.29.0...HEAD
+[Unreleased]: https://github.com/apexJCL/xboxrecomp-cli/compare/v0.30.0...HEAD
+[0.30.0]: https://github.com/apexJCL/xboxrecomp-cli/compare/v0.29.0...v0.30.0
 [0.29.0]: https://github.com/apexJCL/xboxrecomp-cli/compare/v0.28.0...v0.29.0
 [0.28.0]: https://github.com/apexJCL/xboxrecomp-cli/compare/v0.27.0...v0.28.0
 [0.27.0]: https://github.com/apexJCL/xboxrecomp-cli/compare/v0.26.0...v0.27.0
