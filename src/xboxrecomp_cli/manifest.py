@@ -116,6 +116,9 @@ SPEC = {
         # Names xdklib matched from the XDK's own .lib files: exact, so
         # above imported_symbols and below every hand name (docs/xdklib.md).
         "xdk_symbols": (STR, ""),
+        # Names derive worked out for code nothing else names, with a tier
+        # each: below every other names file (docs/derive.md).
+        "derived_symbols": (STR, ""),
         # The port's names and their per-release maps (docs/names.md).
         "names": (STR, ""),
         "releases": (STR, "config/releases"),
@@ -2108,6 +2111,7 @@ def _paths(m):
         "symbols",
         "imported_symbols",
         "xdk_symbols",
+        "derived_symbols",
         "names",
         "releases",
     ):
@@ -2225,8 +2229,13 @@ class Game:
         self.imported_symbols = j(p["imported_symbols"]) if p["imported_symbols"] else ""
         # XDK library names xdklib matched (docs/xdklib.md), above xbsdb's.
         self.xdk_symbols = j(p["xdk_symbols"]) if p["xdk_symbols"] else ""
-        # The imported names files, the first winning (xdklib's, xbsdb's).
-        self.imported_files = [f for f in (self.xdk_symbols, self.imported_symbols) if f]
+        # derive's names (docs/derive.md), below xbsdb's.
+        self.derived_symbols = j(p["derived_symbols"]) if p["derived_symbols"] else ""
+        # The imported names files, the first winning (xdklib's, xbsdb's,
+        # derive's).
+        self.imported_files = [
+            f for f in (self.xdk_symbols, self.imported_symbols, self.derived_symbols) if f
+        ]
         # The port's names (docs/names.md): one per address or value the
         # hand-written side uses, resolved per release through releases/.
         self.names = j(p["names"]) if p["names"] else ""

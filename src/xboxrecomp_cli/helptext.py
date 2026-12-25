@@ -92,6 +92,8 @@ Developer commands:
                                         XbSymbolDatabase (docs/xbsdb.md)
   @slug@ xdklib [--lib DIR] [--check]   maintainers: XDK library names from your
                                         XDK's .lib files (docs/xdklib.md)
+  @slug@ derive [--peer DIR] [--check]  maintainers: derived names with a tier
+                                        for unnamed code (docs/derive.md)
   @slug@ hud-map <action>               the HUD table: capture, propose, review,
                                         emit, check (frames stay on this machine)
   @slug@ frames compact DIR...          frame dumps to lossless PNG, each checked

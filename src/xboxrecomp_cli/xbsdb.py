@@ -424,9 +424,12 @@ def _functions(G):
 
 
 def imported_names(G):
-    """The names the game's imported files hold (plan's imported)."""
+    """The names the game's imported files hold (plan's imported). derive's
+    file is not one: it yields to library names, never the reverse."""
     out = set()
     for path in G.imported_files:
+        if path == G.derived_symbols:
+            continue
         if os.path.isfile(path):
             out |= {e["name"] for e in symbols.load(path)}
     return out

@@ -1253,6 +1253,16 @@ libraries come from `--lib` or `XBR_XDK_LIBS` (the folder or its `<build>/`
 subfolder) and never from a committed path. `--check` writes nothing and
 fails when the committed file differs. See [xdklib.md](xdklib.md).
 
+### `mygame derive [--peer DIR] [--check]`
+
+Maintainers: names for functions nothing else names, from the analysis
+(middleware error strings, thunks, tail-jump entries, wrappers, named
+function tables) and, with `--peer`, from another game of the same engine,
+both ways. Each row has a tier (exact, likely, guess; a guess name ends in
+`_guess`). Written to `[pipeline] derived_symbols`, below every other names
+file. `--check` writes nothing and fails when the committed file differs.
+See [derive.md](derive.md).
+
 ### `mygame hud-map <capture|propose|review|emit|check>`
 
 Developers: the game's HUD table for the toolkit's HUD layer, from runs of

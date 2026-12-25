@@ -122,6 +122,13 @@ With `--functions` it compares function by function, for a change that
 adds functions (new seeds): new functions are allowed, a changed or lost
 body is not.
 
+## Derived names
+
+`derive` ([derive.md](derive.md)) names what the analysis already
+explains (middleware strings, thunks, wrappers, another game of the
+engine) into `[pipeline] derived_symbols`, a map read below every other,
+with a `tier` per row.
+
 ## Names from another game
 
 `python -m xboxrecomp_cli.cross_match --a NAME XBE DISASM MAPS --b NAME XBE

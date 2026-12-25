@@ -709,6 +709,7 @@ def test_command_table():
         "match",
         "xbsdb",
         "xdklib",
+        "derive",
         "enhance",
         "extract",
         "wizard",

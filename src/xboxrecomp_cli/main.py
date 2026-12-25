@@ -720,6 +720,18 @@ def cmd_xdklib(a):
     xdklib.run(a)
 
 
+def _cfg_derive(p):
+    from . import derive_names
+
+    derive_names.configure(p)
+
+
+def cmd_derive(a):
+    from . import derive_names
+
+    derive_names.run(a)
+
+
 def _cfg_enhance(p):
     from .enhance import hud, textures
 
@@ -921,6 +933,13 @@ def register():
         "(--lib or XBR_XDK_LIBS), into [pipeline] xdk_symbols (docs/xdklib.md)",
         _cfg_xdklib,
     )(cmd_xdklib)
+    command(
+        "derive",
+        "maintainers: names for functions nothing else names (middleware strings, "
+        "thunks, wrappers, another game of the engine), with a tier each, into "
+        "[pipeline] derived_symbols (docs/derive.md)",
+        _cfg_derive,
+    )(cmd_derive)
     command(
         "enhance",
         "owner-made enhancement assets from your own dump (enhance hud: the HUD texture pack)",

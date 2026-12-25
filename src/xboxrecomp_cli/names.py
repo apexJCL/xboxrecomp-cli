@@ -220,9 +220,12 @@ def game_rows(G):
     docs/xbsdb.md) that names.toml and
     the symbol map leave free, so XBR_FN(name), name: hooks, seeds by name
     and mods see both alike. Release maps place names.toml's rows only: an
-    imported name is the reference's alone."""
+    imported name is the reference's alone. derive's names (docs/derive.md)
+    are not port names: a run may rename them, so hand code names a
+    function only once the hand map holds it."""
     rows = load(G.names)
-    if not G.imported_files:
+    files = [f for f in G.imported_files if f != G.derived_symbols]
+    if not files:
         return rows
     from . import pipeline
 
@@ -231,7 +234,7 @@ def game_rows(G):
     out = []
     # xdklib's file first: each file yields to the hand names and the
     # files before it.
-    for path in G.imported_files:
+    for path in files:
         kept, _dropped = symbols.below(
             from_symbols(path, _read_toml(path, "imported names")), taken + out
         )

@@ -201,7 +201,7 @@ def symbols_cmds():
 def symbol_entries(imported=True):
     """The map's checked entries, or None for a game without one. With
     imported, the names tools wrote ([pipeline] xdk_symbols, then
-    imported_symbols) follow the hand names, each minus every address or
+    imported_symbols, then derived_symbols) follow the hand names, each minus every address or
     name those above it hold."""
     G = g()
     if not G.symbols and not (imported and G.imported_files):
@@ -236,11 +236,10 @@ def imported_entries(entries):
     out = []
     for path in G.imported_files:
         if not os.path.isfile(path):
-            key, tool = (
-                ("xdk_symbols", "xdklib")
-                if path == G.xdk_symbols
-                else ("imported_symbols", "xbsdb")
-            )
+            key, tool = {
+                G.xdk_symbols: ("xdk_symbols", "xdklib"),
+                G.derived_symbols: ("derived_symbols", "derive"),
+            }.get(path, ("imported_symbols", "xbsdb"))
             raise CliError(
                 "[pipeline] %s names %s, which is not there (%s %s writes it)"
                 % (key, G.rel(path), host.prog(), tool)
@@ -920,7 +919,8 @@ def _names_inputs(G):
     [pipeline] names."""
     if not G.names:
         return [], None
-    files = [G.names] + list(G.imported_files)
+    # derive's names are not port names (names.game_rows).
+    files = [G.names] + [f for f in G.imported_files if f != G.derived_symbols]
     try:
         sel = names.select(G)
     except CliError:

@@ -7,6 +7,15 @@ a release by its tag in `game.toml`'s `[cli]` table.
 
 ## [Unreleased]
 
+### Added
+- `derive [--peer DIR] [--check]`: names for functions nothing else names,
+  from middleware error strings, thunks, tail-jump entries, wrappers,
+  named function tables and another game of the same engine (both ways,
+  with a call-sequence pass for changed functions), each with a tier
+  (exact, likely, guess; a guess ends in `_guess`), into the new
+  `[pipeline] derived_symbols`, read below every other names file and
+  never a port name (docs/derive.md).
+
 ## [0.29.0] - 2026-12-24
 
 ### Added
