@@ -122,6 +122,41 @@ With `--functions` it compares function by function, for a change that
 adds functions (new seeds): new functions are allowed, a changed or lost
 body is not.
 
+## Middleware
+
+A game that links a library it has no reason to read yet (CRI's ADX and
+Sofdec in the BLiNX games) lists where it sits:
+
+```toml
+[[pipeline.middleware]]
+prefix = "cri"
+note = "CRI ADX and Sofdec, statically linked"
+ranges = [[0x0029F790, 0x002D4B00]]   # function starts, end exclusive
+sections = ["PSFD_I", "PSFD_B"]
+own = ["ADX", "SVM_", "cvFs", "mw"]   # the library's own name prefixes
+```
+
+Every function there then reads as that library's in gen, at a glance:
+
+- a function nothing names is `<prefix>_XXXXXXXX` (`cri_002A0410`) instead
+  of `sub_XXXXXXXX`, marked like a map name, so dropping the table puts
+  `sub_` back;
+- a name in the library's own spelling (one that starts with an `own`
+  entry: `ADXT_Create`, `mwRnaCreate_thunk`) marks itself and stays as
+  it is;
+- `derive` prefixes any other name it gives there: a wrapper named after
+  an XDK callee is `cri_xapi_close_handle_wrap`. A string that quotes
+  `svm_unlock` does not name a second function when the map has
+  `cri_svm_unlock`;
+- the symbol map writes its names there itself, the library's own or
+  with the prefix (`cri_snd_adx_vsync_server`): the map is what
+  hand-written code and the game's tests read. A disasm, Ghidra or XDK
+  name there stays as it is. A map name shaped like a placeholder
+  (`cri_002A0410`) is refused: the symbol stage owns those.
+
+`gen_diff --prefix cri` folds the placeholders back to `sub_`, like the
+maps' names.
+
 ## Derived names
 
 `derive` ([derive.md](derive.md)) names what the analysis already

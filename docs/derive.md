@@ -97,7 +97,12 @@ either game writes the same rows for both.
 
 ## Names
 
-A middleware name keeps the middleware's spelling, like the XDK names.
+A middleware name keeps the middleware's spelling, like the XDK names
+(`ADXT_Create`, `ADXT_Create_thunk`). In a `[[pipeline.middleware]]`
+range ([symbols.md](symbols.md#middleware)) any name not in the
+library's own spelling (its `own` prefixes) takes the range's prefix:
+`cri_xapi_close_handle_wrap`. A function in a range is not named twice
+when a names file already has the prefixed name.
 A structural name extends the name it comes from. Both may break a
 game's own naming convention (subsystem prefixes, lower case): a game's
 tests check that convention on its hand map, not on this file. The CLI

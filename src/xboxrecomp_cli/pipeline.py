@@ -14,6 +14,7 @@ import subprocess
 import sys
 
 from . import adx, doctor, hooks, host, names, resources, symbols, toolkit
+from . import middleware as third_party
 from .host import CliError
 
 
@@ -192,10 +193,14 @@ def symbols_cmds():
     runs it in process: apply_symbols, then symbols.annotate_gen after
     recomp). [] for a game without a map, so its key does not move."""
     G = g()
-    if not G.symbols and not G.imported_files:
+    if not G.symbols and not G.imported_files and not G.middleware:
         return []
     files = [f for f in (G.symbols, *G.imported_files) if f]
-    return [("cli", "symbols", [*files, str(symbols.ANNOTATION_VERSION)])]
+    rule = third_party.Rule(G.middleware)
+    # The middleware prefixes rename functions too; a game without them
+    # keeps the key it had.
+    extra = ["middleware=" + rule.key()] if rule else []
+    return [("cli", "symbols", [*files, str(symbols.ANNOTATION_VERSION), *extra])]
 
 
 def symbol_entries(imported=True):
@@ -256,17 +261,27 @@ def _same_file(a, b):
 def apply_symbols():
     """The map's function names into functions.json (docs/symbols.md)."""
     entries = symbol_entries()
-    if entries is None:
-        return
     G = g()
-    renamed, kept, absent = symbols.apply_names(
-        os.path.join(G.out, "disasm", "functions.json"), entries
-    )
-    maps = ", ".join(G.rel(f) for f in (G.symbols, *G.imported_files) if f)
+    fj = os.path.join(G.out, "disasm", "functions.json")
+    if entries is None and not G.middleware:
+        # Nothing names functions now, but an earlier run may have: a
+        # dropped [[pipeline.middleware]] would otherwise leave its
+        # placeholders in functions.json. Untouched when nothing is marked.
+        if symbols.marked(fj):
+            symbols.apply_names(fj, [])
+        return
+    rule = third_party.Rule(G.middleware)
+    renamed, kept, absent, placeholders = symbols.apply_names(fj, entries or [], rule)
+    maps = ", ".join(G.rel(f) for f in (G.symbols, *G.imported_files) if f) or "no names file"
     host.say(
         "%d function name(s) from %s; %d keep the name they have; %d not a function start"
         % (len(renamed), maps, len(kept), len(absent))
     )
+    if rule:
+        host.say(
+            "%d middleware function(s) still unnamed called <prefix>_XXXXXXXX (%s)"
+            % (len(placeholders), ", ".join(sorted(p + "_" for p in rule.prefixes())))
+        )
     # A disasm or Ghidra name wins over the map's (docs/symbols.md); say
     # which, so a map name that never reaches gen is not a surprise.
     for what, vas in (("keeps its name", kept), ("is no function start", absent)):

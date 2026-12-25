@@ -7,12 +7,17 @@ back to its sub_XXXXXXXX form (and its _gen body), so any other difference
 (a changed instruction, a new or lost function) shows.
 
   python -m xboxrecomp_cli.gen_diff OLD_GEN NEW_GEN --map config/symbols.toml \\
-      [--map config/names.toml] [--old-map FILE] [--allow-new recomp_names.h] [--functions]
+      [--map config/names.toml] [--old-map FILE] [--allow-new recomp_names.h] [--functions] \\
+      [--prefix cri]
 
 Later maps win over earlier ones: give them lowest first (an imported file,
 then the symbol map). --old-map gives the old tree its own maps, for a
 change that moves a name to another address (a better import): without it
 both trees use --map.
+
+--prefix folds a middleware prefix's placeholder names (cri_XXXXXXXX for a
+function in a [[pipeline.middleware]] range that nothing names) back to
+sub_XXXXXXXX as well.
 
 --functions compares function by function, for a change that adds
 functions (new seeds): the split files move, but no existing body may.
@@ -31,9 +36,29 @@ COMMENT = re.compile(r"/\*.*?\*/|//[^\n]*", re.S)
 IDENT = re.compile(r"\b[A-Za-z_][A-Za-z0-9_]*\b")
 
 
-def renames(paths):
-    """{name: sub_XXXXXXXX} for the functions the maps name."""
-    out = {}
+class Names(dict):
+    """{name: sub_XXXXXXXX}, which also folds <prefix>_XXXXXXXX for each
+    middleware prefix given."""
+
+    def __init__(self, items=(), prefixes=()):
+        super().__init__(items)
+        alt = "|".join(re.escape(p) for p in prefixes)
+        self.placeholder = re.compile(r"^(?:%s)_([0-9A-F]{8})$" % alt) if alt else None
+
+    def __contains__(self, w):
+        return super().__contains__(w) or bool(self.placeholder and self.placeholder.match(w))
+
+    def __missing__(self, w):
+        m = self.placeholder.match(w) if self.placeholder else None
+        if m is None:
+            raise KeyError(w)
+        return "sub_" + m.group(1)
+
+
+def renames(paths, prefixes=()):
+    """{name: sub_XXXXXXXX} for the functions the maps name (and the
+    placeholders of prefixes)."""
+    out = Names(prefixes=prefixes)
     for p in paths:
         with open(p, "rb") as f:
             d = tomllib.load(f)
@@ -143,13 +168,19 @@ def main(argv=None):
     p.add_argument("--old-map", action="append", default=None)
     p.add_argument("--allow-new", action="append", default=[])
     p.add_argument(
+        "--prefix",
+        action="append",
+        default=[],
+        help="a [[pipeline.middleware]] prefix: fold its <prefix>_XXXXXXXX names to sub_",
+    )
+    p.add_argument(
         "--functions",
         action="store_true",
         help="compare function by function: new functions are allowed, a changed or lost one is not",
     )
     a = p.parse_args(argv)
-    names = renames(a.map)
-    old_names = renames(a.old_map) if a.old_map is not None else None
+    names = renames(a.map, a.prefix)
+    old_names = renames(a.old_map, a.prefix) if a.old_map is not None else None
     if a.functions:
         changed, lost, added, o_lost, o_added = compare_functions(a.old, a.new, names, old_names)
         for k in changed[:20]:

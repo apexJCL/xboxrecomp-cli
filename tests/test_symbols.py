@@ -132,8 +132,9 @@ def test_apply_names_and_rerun(tmp_path):
             (0x20000, "sub_00020000"),
         ],
     )
-    renamed, kept, absent = symbols.apply_names(fj, rows)
+    renamed, kept, absent, placeholders = symbols.apply_names(fj, rows)
     assert (renamed, kept, absent) == ([0x12000], [0x13000], [0x15000])
+    assert placeholders == []
     got = names_in(fj)
     # A disasm or Ghidra name stays; in_gen = false leaves gen's name alone.
     assert got[0x12000] == "menu_title_main" and got[0x13000] == "atexit_00013000"

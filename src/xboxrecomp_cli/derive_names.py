@@ -21,6 +21,10 @@ named from facts the analysis holds, without reading the code:
   matcher pairs their functions and each carries the other's names, the
   derived ones too.
 
+A name given inside a [[pipeline.middleware]] range takes that range's
+prefix unless it is in the library's own spelling (middleware.py):
+ADXT_Create stays, a wrapper of an XDK call is cri_xapi_close_handle_wrap.
+
 The passes run until nothing new comes, so a name one pass gives can seed
 another (a CRI name crosses to the other game, where its thunk gets one).
 
@@ -54,7 +58,7 @@ import sys
 import tomllib
 from collections import Counter, defaultdict
 
-from . import cross_match, match, symbols
+from . import cross_match, match, middleware, symbols
 
 TIERS = ("exact", "likely", "guess")
 # Passes whose names come from the function's place in its own game.
@@ -129,8 +133,11 @@ class Game:
     """One game's analysis: its functions, the names it has, its strings
     and the data that points at its functions."""
 
-    def __init__(self, label, xbe_path, disasm, maps):
+    def __init__(self, label, xbe_path, disasm, maps, middleware_rows=()):
         self.label, self.xbe_path, self.disasm, self.maps = label, xbe_path, disasm, maps
+        # [[pipeline.middleware]]: a name given in a middleware range takes
+        # its prefix unless the library's own spelling marks it already.
+        self.rule = middleware.Rule(middleware_rows)
         with open(os.path.join(disasm, "functions.json"), encoding="utf-8") as f:
             self.functions = json.load(f)
         self.by_start = {int(f["start"], 16): f for f in self.functions}
@@ -227,6 +234,13 @@ class Game:
         d = self.derived.get(va)
         return (d["name"], d["tier"]) if d else (None, None)
 
+    def has(self, name):
+        """Whether a function already has name, bare or under a
+        middleware prefix."""
+        return name in self.used() or any(
+            "%s_%s" % (p, name) in self.used() for p in self.rule.prefixes()
+        )
+
     def used(self):
         if self._used is None:
             self._used = set(self.names.values()) | {d["name"] for d in self.derived.values()}
@@ -239,6 +253,7 @@ class Game:
             return False
         if tier == "guess" and not name.endswith(GUESS_SUFFIX):
             name += GUESS_SUFFIX
+        name = self.rule.name(name, va, self.by_start[va].get("section"))
         if name in self.used() or symbols.reserved(name) or not symbols.IDENT.match(name):
             return False
         self.used().add(name)
@@ -280,7 +295,7 @@ def pass_strings(g):
     votes = {}
     for va, strs in g.strings.items():
         # A name a function already has is a callee the text quotes.
-        toks = Counter(t for t in map(string_token, strs) if t and t not in g.used())
+        toks = Counter(t for t in map(string_token, strs) if t and not g.has(t))
         if toks:
             votes[va] = toks
             for t in toks:
@@ -599,7 +614,11 @@ def game_of(G):
         maps.append(G.names)
     maps += [f for f in (G.xdk_symbols, G.imported_symbols) if f]
     return Game(
-        G.slug, G.xbe, os.path.join(G.out, "disasm"), [m for m in maps if m and os.path.isfile(m)]
+        G.slug,
+        G.xbe,
+        os.path.join(G.out, "disasm"),
+        [m for m in maps if m and os.path.isfile(m)],
+        G.middleware,
     )
 
 

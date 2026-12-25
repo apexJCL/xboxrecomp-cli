@@ -240,10 +240,20 @@ def _va(entry):
     return int(s, 16) if isinstance(s, str) else int(s)
 
 
-def apply_names(functions_json, entries):
+def marked(functions_json):
+    """Whether functions.json holds a name an earlier apply_names gave."""
+    if not os.path.isfile(functions_json):
+        return False
+    with open(functions_json, encoding="utf-8") as f:
+        return any(MARK in e for e in json.load(f))
+
+
+def apply_names(functions_json, entries, rule=None):
     """Write the map's function names into functions.json (D1). Returns
-    (renamed, kept, absent): VAs renamed, VAs left with a name disasm or
-    Ghidra gave them, and VAs that are no function start.
+    (renamed, kept, absent, placeholders): VAs renamed, VAs left with a
+    name disasm or Ghidra gave them, VAs that are no function start, and
+    the VAs rule (a middleware.Rule) called <prefix>_XXXXXXXX: a function
+    in a middleware range that is still sub_ after the map.
 
     A rerun first resets every entry an earlier run renamed whose name it
     still holds, so a name dropped from the map leaves gen/ too."""
@@ -254,6 +264,12 @@ def apply_names(functions_json, entries):
         if mark is not None and e.get("name") == mark:
             e["name"] = "sub_%08X" % _va(e)
     want = functions(entries)
+    shaped = rule.placeholder_names(w["name"] for w in want.values()) if rule else []
+    if shaped:
+        raise CliError(
+            "symbol map gives a middleware placeholder's name (the symbol stage "
+            "writes those): " + ", ".join(shaped)
+        )
     taken = {e.get("name"): _va(e) for e in data}
     clash = sorted(
         "%s (0x%08X is already called that)" % (want[va]["name"], taken[want[va]["name"]])
@@ -273,11 +289,22 @@ def apply_names(functions_json, entries):
             renamed.append(va)
         elif e.get("name") != want[va]["name"]:
             kept.append(va)
+    placeholders = []
+    if rule:
+        taken = {e.get("name") for e in data}
+        for e in data:
+            va = _va(e)
+            if e.get("name") != "sub_%08X" % va:
+                continue
+            name = rule.placeholder(va, e.get("section"))
+            if name and name not in taken:
+                e["name"] = e[MARK] = name
+                placeholders.append(va)
     tmp = functions_json + ".tmp"
     with open(tmp, "w", encoding="utf-8", newline="\n") as f:
         json.dump(data, f, indent=2)
     os.replace(tmp, functions_json)
-    return renamed, kept, sorted(set(want) - seen)
+    return renamed, kept, sorted(set(want) - seen), placeholders
 
 
 # ── comments in gen/ (D3) ───────────────────────────────────────────────

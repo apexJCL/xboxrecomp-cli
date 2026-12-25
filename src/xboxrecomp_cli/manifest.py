@@ -125,6 +125,10 @@ SPEC = {
         # parse's CRI ADX notice (adx.py), for a game whose defaults lack the
         # guest lock and scheduler rows; off for one that settled otherwise.
         "adx_notice": (BOOL, True),
+        # [[pipeline.middleware]]: third-party code linked into the game,
+        # whose functions carry a prefix in gen (middleware.py,
+        # docs/symbols.md).
+        "middleware": (TABLES, []),
     },
     "pipeline.disasm": {
         "text_only": (BOOL, False),
@@ -1767,6 +1771,9 @@ def _check_values(m):
         if not re.match(r"^[0-9a-f]{64}$", s):
             errors.append("xbe.sections.%s: %r is not a sha256" % (name, s))
     errors += _check_variants(m["xbe"])
+    from . import middleware
+
+    errors += middleware.check(m["pipeline"]["middleware"])
     for k in ("region", "version"):
         v = m["xbe"][k]
         if v is not None and not 0 <= v <= 0xFFFFFFFF:
@@ -2231,6 +2238,8 @@ class Game:
         self.xdk_symbols = j(p["xdk_symbols"]) if p["xdk_symbols"] else ""
         # derive's names (docs/derive.md), below xbsdb's.
         self.derived_symbols = j(p["derived_symbols"]) if p["derived_symbols"] else ""
+        # Middleware ranges whose functions carry a prefix (middleware.py).
+        self.middleware = p["middleware"]
         # The imported names files, the first winning (xdklib's, xbsdb's,
         # derive's).
         self.imported_files = [

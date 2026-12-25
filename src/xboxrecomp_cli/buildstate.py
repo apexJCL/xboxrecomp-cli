@@ -234,9 +234,11 @@ class State:
         if rec is None:
             return ["not built yet"]
         if rec.get("key") != key:
-            return moved(inputs, rec.get("inputs")) or [
-                "%s changed" % k for k in moved_keys(upstream, rec.get("upstream"))
-            ] or ["an earlier stage ran"]
+            return (
+                moved(inputs, rec.get("inputs"))
+                or ["%s changed" % k for k in moved_keys(upstream, rec.get("upstream"))]
+                or ["an earlier stage ran"]
+            )
         return self.output_problems(rec)
 
 
