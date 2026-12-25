@@ -1235,6 +1235,24 @@ already marked `reviewed`. `--release` sets the id; the default comes
 from the certificate (`pal-v3`). Values are left for a person to fill in.
 See [names.md](names.md).
 
+### `mygame xbsdb [--check] [--harness-output FILE] [--harness EXE] [--work DIR]`
+
+Maintainers: the XDK library names XbSymbolDatabase finds in the XBE,
+written to `[pipeline] imported_symbols` below every hand name. It fetches
+XbSymbolDatabase at the CLI's pinned commit and builds it with CMake (once,
+in `~/.cache/xboxrecomp/xbsdb/`, or `--work`); `--harness` takes a built
+scanner, `--harness-output` its rows from an earlier run. `--check` writes
+nothing and fails when the committed file differs. See [xbsdb.md](xbsdb.md).
+
+### `mygame xdklib [--lib DIR] [--check]`
+
+Maintainers: XDK library names, by exact match of your XDK's release `.lib`
+files (relocated bytes masked) against the function starts, written to
+`[pipeline] xdk_symbols` below every hand name and above xbsdb's. The
+libraries come from `--lib` or `XBR_XDK_LIBS` (the folder or its `<build>/`
+subfolder) and never from a committed path. `--check` writes nothing and
+fails when the committed file differs. See [xdklib.md](xdklib.md).
+
 ### `mygame hud-map <capture|propose|review|emit|check>`
 
 Developers: the game's HUD table for the toolkit's HUD layer, from runs of

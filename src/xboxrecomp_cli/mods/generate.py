@@ -280,7 +280,7 @@ def required_slots(G, packages, slot_vas=None):
                 elif e.startswith("name:") and reference and G.names and os.path.isfile(G.names):
                     # The names hold the reference release's VAs only.
                     if ref is None:
-                        ref = {r["name"]: r for r in names_mod.load(G.names)}
+                        ref = {r["name"]: r for r in names_mod.game_rows(G)}
                     r = ref.get(name)
                     if r and r.get("kind") == "function":
                         va = r["addr"]

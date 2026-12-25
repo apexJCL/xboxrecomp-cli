@@ -110,6 +110,12 @@ SPEC = {
         "names_hooks": (STRS, []),
         "ghidra": (BOOL, True),
         "symbols": (STR, ""),
+        # Names a tool wrote (xbsdb: XDK library names), below every hand
+        # name (docs/xbsdb.md).
+        "imported_symbols": (STR, ""),
+        # Names xdklib matched from the XDK's own .lib files: exact, so
+        # above imported_symbols and below every hand name (docs/xdklib.md).
+        "xdk_symbols": (STR, ""),
         # The port's names and their per-release maps (docs/names.md).
         "names": (STR, ""),
         "releases": (STR, "config/releases"),
@@ -2095,7 +2101,16 @@ def _paths(m):
     ]
     out += [("pipeline.seeds", s) for s in p["seeds"]]
     out += [("pipeline.names_hooks", s) for s in p["names_hooks"]]
-    for k in ("spin_waits", "exclude_manual", "analysis_json", "symbols", "names", "releases"):
+    for k in (
+        "spin_waits",
+        "exclude_manual",
+        "analysis_json",
+        "symbols",
+        "imported_symbols",
+        "xdk_symbols",
+        "names",
+        "releases",
+    ):
         if p[k]:
             out.append(("pipeline." + k, p[k]))
     b = m["build"]
@@ -2206,6 +2221,12 @@ class Game:
         self.trace_stores = p["trace_stores"]
         # The game's symbol map (docs/symbols.md): names and notes for gen/.
         self.symbols = j(p["symbols"]) if p["symbols"] else ""
+        # XDK library names xbsdb wrote (docs/xbsdb.md), under the map.
+        self.imported_symbols = j(p["imported_symbols"]) if p["imported_symbols"] else ""
+        # XDK library names xdklib matched (docs/xdklib.md), above xbsdb's.
+        self.xdk_symbols = j(p["xdk_symbols"]) if p["xdk_symbols"] else ""
+        # The imported names files, the first winning (xdklib's, xbsdb's).
+        self.imported_files = [f for f in (self.xdk_symbols, self.imported_symbols) if f]
         # The port's names (docs/names.md): one per address or value the
         # hand-written side uses, resolved per release through releases/.
         self.names = j(p["names"]) if p["names"] else ""

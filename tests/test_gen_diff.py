@@ -74,3 +74,22 @@ def test_functions_mode_allows_new_functions(tmp_path):
     assert (changed, lost, added, o_lost) == ([], [], ["sub_00013000"], 0)
     bad = tree(tmp_path, "bad", {"recomp_0000.c": OLD.replace("eax = 1", "eax = 9")})
     assert gen_diff.compare_functions(old, bad, {})[0] == ["sub_00012000"]
+
+
+def test_old_maps_for_a_moved_name(tmp_path):
+    # A better import moves a name: the old tree had it at 0x12000, the new
+    # one at 0x13000 (and names 0x12000 otherwise).
+    o = tmp_path / "old.toml"
+    o.write_text('[[symbol]]\naddr = 0x12000\nname = "snd_release"\nkind = "function"\n')
+    n = tmp_path / "new.toml"
+    n.write_text(
+        '[[symbol]]\naddr = 0x13000\nname = "snd_release"\nkind = "function"\n'
+        '[[symbol]]\naddr = 0x12000\nname = "snd_release_iface"\nkind = "function"\n'
+    )
+    old = tree(tmp_path, "old", {"r.c": "void snd_release(void)\n{\n sub_00013000();\n}\n"})
+    new = tree(tmp_path, "new", {"r.c": "void snd_release_iface(void)\n{\n snd_release();\n}\n"})
+    new_names = gen_diff.renames([str(n)])
+    assert gen_diff.compare(old, new, new_names) != []
+    assert gen_diff.compare(old, new, new_names, old_names=gen_diff.renames([str(o)])) == []
+    got = gen_diff.compare_functions(old, new, new_names, gen_diff.renames([str(o)]))
+    assert got[:3] == ([], [], [])

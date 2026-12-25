@@ -696,6 +696,30 @@ def cmd_match(a):
     release_map.run(a.path, a.release)
 
 
+def _cfg_xbsdb(p):
+    from . import xbsdb
+
+    xbsdb.configure(p)
+
+
+def cmd_xbsdb(a):
+    from . import xbsdb
+
+    xbsdb.run(a)
+
+
+def _cfg_xdklib(p):
+    from . import xdklib
+
+    xdklib.configure(p)
+
+
+def cmd_xdklib(a):
+    from . import xdklib
+
+    xdklib.run(a)
+
+
 def _cfg_enhance(p):
     from .enhance import hud, textures
 
@@ -885,6 +909,18 @@ def register():
         "the game: writes its config/releases/<id>.toml for review",
         _cfg_match,
     )(cmd_match)
+    command(
+        "xbsdb",
+        "maintainers: the XDK library names XbSymbolDatabase finds in the XBE, into "
+        "[pipeline] imported_symbols, below every hand name (docs/xbsdb.md)",
+        _cfg_xbsdb,
+    )(cmd_xbsdb)
+    command(
+        "xdklib",
+        "maintainers: XDK library names by exact match of your XDK's .lib files "
+        "(--lib or XBR_XDK_LIBS), into [pipeline] xdk_symbols (docs/xdklib.md)",
+        _cfg_xdklib,
+    )(cmd_xdklib)
     command(
         "enhance",
         "owner-made enhancement assets from your own dump (enhance hud: the HUD texture pack)",

@@ -7,7 +7,12 @@ back to its sub_XXXXXXXX form (and its _gen body), so any other difference
 (a changed instruction, a new or lost function) shows.
 
   python -m xboxrecomp_cli.gen_diff OLD_GEN NEW_GEN --map config/symbols.toml \\
-      [--map config/names.toml] [--allow-new recomp_names.h] [--functions]
+      [--map config/names.toml] [--old-map FILE] [--allow-new recomp_names.h] [--functions]
+
+Later maps win over earlier ones: give them lowest first (an imported file,
+then the symbol map). --old-map gives the old tree its own maps, for a
+change that moves a name to another address (a better import): without it
+both trees use --map.
 
 --functions compares function by function, for a change that adds
 functions (new seeds): the split files move, but no existing body may.
@@ -57,9 +62,10 @@ def normal(text, names):
     return lines
 
 
-def compare(old, new, names, allow_new=(), limit=3):
+def compare(old, new, names, allow_new=(), limit=3, old_names=None):
     """[(file, message)] for every difference that is not a name or a
     comment."""
+    old_names = names if old_names is None else old_names
     out = []
     fo = {f for f in os.listdir(old) if f.endswith((".c", ".h"))}
     fn = {f for f in os.listdir(new) if f.endswith((".c", ".h"))}
@@ -70,7 +76,7 @@ def compare(old, new, names, allow_new=(), limit=3):
             out.append((f, "only in the new tree"))
     for f in sorted(fo & fn):
         with open(os.path.join(old, f), encoding="utf-8", errors="replace") as h:
-            a = normal(h.read(), names)
+            a = normal(h.read(), old_names)
         with open(os.path.join(new, f), encoding="utf-8", errors="replace") as h:
             b = normal(h.read(), names)
         if a == b:
@@ -117,11 +123,11 @@ def split_tree(d, names):
     return funcs, other
 
 
-def compare_functions(old, new, names):
+def compare_functions(old, new, names, old_names=None):
     """(changed, lost, added, other_lost, other_added): function bodies that
     differ, functions only the old or the new tree has, and how many other
     lines (declarations, table rows) each side lacks."""
-    fo, oo = split_tree(old, names)
+    fo, oo = split_tree(old, names if old_names is None else old_names)
     fn, on = split_tree(new, names)
     changed = sorted(k for k in fo.keys() & fn.keys() if fo[k] != fn[k])
     lost = sorted(fo.keys() - fn.keys())
@@ -134,6 +140,7 @@ def main(argv=None):
     p.add_argument("old")
     p.add_argument("new")
     p.add_argument("--map", action="append", default=[])
+    p.add_argument("--old-map", action="append", default=None)
     p.add_argument("--allow-new", action="append", default=[])
     p.add_argument(
         "--functions",
@@ -142,8 +149,9 @@ def main(argv=None):
     )
     a = p.parse_args(argv)
     names = renames(a.map)
+    old_names = renames(a.old_map) if a.old_map is not None else None
     if a.functions:
-        changed, lost, added, o_lost, o_added = compare_functions(a.old, a.new, names)
+        changed, lost, added, o_lost, o_added = compare_functions(a.old, a.new, names, old_names)
         for k in changed[:20]:
             print("changed: %s" % k)
         for k in lost[:20]:
@@ -153,7 +161,7 @@ def main(argv=None):
             % (len(changed), len(lost), len(added), o_lost, o_added)
         )
         return 1 if changed or lost or o_lost else 0
-    diffs = compare(a.old, a.new, names, a.allow_new)
+    diffs = compare(a.old, a.new, names, a.allow_new, old_names=old_names)
     for f, msg in diffs:
         print("%s: %s" % (f, msg))
     print(

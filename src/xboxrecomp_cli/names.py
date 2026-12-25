@@ -214,9 +214,35 @@ def from_symbols(path, data):
     return rows
 
 
-def reference(G):
-    """The reference's Selection: names.toml as it is."""
+def game_rows(G):
+    """The reference's names: names.toml's rows, then the names a tool
+    wrote ([pipeline] xdk_symbols, then imported_symbols; docs/xdklib.md,
+    docs/xbsdb.md) that names.toml and
+    the symbol map leave free, so XBR_FN(name), name: hooks, seeds by name
+    and mods see both alike. Release maps place names.toml's rows only: an
+    imported name is the reference's alone."""
     rows = load(G.names)
+    if not G.imported_files:
+        return rows
+    from . import pipeline
+
+    hand = pipeline.symbol_entries(imported=False) or []
+    taken = hand + [{"name": r["name"], "addr": r.get("addr"), "kind": r["kind"]} for r in rows]
+    out = []
+    # xdklib's file first: each file yields to the hand names and the
+    # files before it.
+    for path in G.imported_files:
+        kept, _dropped = symbols.below(
+            from_symbols(path, _read_toml(path, "imported names")), taken + out
+        )
+        out += kept
+    return rows + out
+
+
+def reference(G):
+    """The reference's Selection: names.toml as it is, with the imported
+    names (game_rows)."""
+    rows = game_rows(G)
     m = G.m["xbe"]
     rid = release_id(m.get("region"), m.get("version"))
     return Selection(

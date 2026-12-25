@@ -192,6 +192,40 @@ def from_names(rows, entries):
     return out
 
 
+# Marks an entry below() let in, so check() names the imported file.
+IMPORTED = "_imported"
+
+
+def load_imported(path):
+    """An imported names file ([pipeline] imported_symbols, docs/xbsdb.md):
+    a symbol map a tool wrote, checked like the game's own."""
+    rows = load(path)
+    for e in rows:
+        e[IMPORTED] = True
+    return rows
+
+
+def below(rows, entries):
+    """rows (an imported file) under entries (the hand names): (kept,
+    dropped). A row whose address or name the hand names hold is dropped,
+    as (row, the hand name it yields to); the hand names are never
+    changed."""
+    by_addr = {}
+    for e in entries:
+        if e.get("addr") is not None and e.get("kind") != "field":
+            by_addr.setdefault(e["addr"], e["name"])
+    names = {e["name"] for e in entries}
+    kept, dropped = [], []
+    for r in rows:
+        if r.get("addr") in by_addr:
+            dropped.append((r, by_addr[r["addr"]]))
+        elif r["name"] in names:
+            dropped.append((r, r["name"]))
+        else:
+            kept.append(r)
+    return kept, dropped
+
+
 def functions(entries):
     """{va: entry} of the functions recomp may name (in_gen not false)."""
     return {

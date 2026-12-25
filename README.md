@@ -222,6 +222,8 @@ it to `xbr` with the game's root. `./mygame --help` lists them;
 | [docs/texture-pack.md](docs/texture-pack.md) | Texture packs for owners: the pipeline, presets, config and legal framing |
 | [docs/upscale-service.md](docs/upscale-service.md) | Upscaling over a service: the contract, the a1111 and comfyui adapters, `enhance serve` |
 | [docs/symbols.md](docs/symbols.md) | The symbol map: names and notes for guest addresses, carried into gen |
+| [docs/xbsdb.md](docs/xbsdb.md) | XDK library names from XbSymbolDatabase, below the hand names |
+| [docs/xdklib.md](docs/xdklib.md) | XDK library names by exact match of your own XDK's `.lib` files |
 | [docs/layout.md](docs/layout.md) | A game repo's layout, its ignores and gates, and publishing it |
 | [docs/bundle.md](docs/bundle.md) | What `package` writes: `manifest.json`, patches, each target's layout and applier |
 | [docs/wizard.md](docs/wizard.md) | The build wizard: the player's guide, the config, the build, the release workflow |
@@ -244,7 +246,9 @@ what is built from it stays on your own computers.
 Built on the [xboxrecomp](https://github.com/sp00nznet/xboxrecomp) toolkit
 by sp00nznet, which [apexJCL/xboxrecomp](https://github.com/apexJCL/xboxrecomp/tree/blinx2/portability)
 extends for these ports; its runtime carries code from
-[xemu](https://github.com/xemu-project/xemu). The wizard's credits list
+[xemu](https://github.com/xemu-project/xemu). `xbsdb` scans with
+[XbSymbolDatabase](https://github.com/Cxbx-Reloaded/XbSymbolDatabase)
+(MIT) on the maintainer's machine. The wizard's credits list
 every project a build relies on.
 
 MIT, see [LICENSE](LICENSE). Third-party notices: `NOTICES.txt` in each

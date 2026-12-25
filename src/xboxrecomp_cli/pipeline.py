@@ -192,33 +192,62 @@ def symbols_cmds():
     runs it in process: apply_symbols, then symbols.annotate_gen after
     recomp). [] for a game without a map, so its key does not move."""
     G = g()
-    if not G.symbols:
+    if not G.symbols and not G.imported_files:
         return []
-    return [("cli", "symbols", [G.symbols, str(symbols.ANNOTATION_VERSION)])]
+    files = [f for f in (G.symbols, *G.imported_files) if f]
+    return [("cli", "symbols", [*files, str(symbols.ANNOTATION_VERSION)])]
 
 
-def symbol_entries():
-    """The map's checked entries, or None for a game without one."""
+def symbol_entries(imported=True):
+    """The map's checked entries, or None for a game without one. With
+    imported, the names tools wrote ([pipeline] xdk_symbols, then
+    imported_symbols) follow the hand names, each minus every address or
+    name those above it hold."""
     G = g()
-    if not G.symbols:
+    if not G.symbols and not (imported and G.imported_files):
         return None
-    if not os.path.isfile(G.symbols):
-        raise CliError("[pipeline] symbols names %s, which is not there" % G.rel(G.symbols))
-    entries = symbols.load(G.symbols)
-    if G.names and os.path.isfile(G.names) and not _same_file(G.names, G.symbols):
+    entries = []
+    if G.symbols:
+        if not os.path.isfile(G.symbols):
+            raise CliError("[pipeline] symbols names %s, which is not there" % G.rel(G.symbols))
+        entries = symbols.load(G.symbols)
+    if G.names and os.path.isfile(G.names) and not _same_file(G.names, G.symbols or ""):
         entries = entries + symbols.from_names(names.load(G.names), entries)
         # Port names skip load's checks: run them over the merged entries,
         # so a names.toml name that cannot be a gen identifier stops here.
         symbols.check(
             entries,
-            "symbol map %s with %s" % (G.rel(G.symbols), G.rel(G.names)),
+            "symbol map %s with %s" % (G.rel(G.symbols) if G.symbols else "-", G.rel(G.names)),
             lambda i, e: (
                 G.rel(G.names)
                 if e.get(symbols.FROM_NAMES)
                 else "%s [[symbol]] #%d" % (G.rel(G.symbols), i + 1)
             ),
         )
+    if imported:
+        entries = entries + imported_entries(entries)
     return entries
+
+
+def imported_entries(entries):
+    """The imported files' rows the hand names leave (symbols.below), each
+    file under the hand names and the files before it."""
+    G = g()
+    out = []
+    for path in G.imported_files:
+        if not os.path.isfile(path):
+            key, tool = (
+                ("xdk_symbols", "xdklib")
+                if path == G.xdk_symbols
+                else ("imported_symbols", "xbsdb")
+            )
+            raise CliError(
+                "[pipeline] %s names %s, which is not there (%s %s writes it)"
+                % (key, G.rel(path), host.prog(), tool)
+            )
+        kept, _dropped = symbols.below(symbols.load_imported(path), entries + out)
+        out += kept
+    return out
 
 
 def _same_file(a, b):
@@ -234,9 +263,10 @@ def apply_symbols():
     renamed, kept, absent = symbols.apply_names(
         os.path.join(G.out, "disasm", "functions.json"), entries
     )
+    maps = ", ".join(G.rel(f) for f in (G.symbols, *G.imported_files) if f)
     host.say(
         "%d function name(s) from %s; %d keep the name they have; %d not a function start"
-        % (len(renamed), G.rel(G.symbols), len(kept), len(absent))
+        % (len(renamed), maps, len(kept), len(absent))
     )
     # A disasm or Ghidra name wins over the map's (docs/symbols.md); say
     # which, so a map name that never reaches gen is not a surprise.
@@ -545,7 +575,7 @@ def stage_ghidra(extra=()):
 def stage_names(extra=()):
     host.step("names")
     begin_stage("names", extra)
-    if not g().symbols:
+    if not has_map():
         host.require(g().ghidra_export, "ghidra")
     elif [x for x in extra if x != "--"] and not os.path.isfile(g().ghidra_export):
         raise CliError("names passes extra arguments to merge_names, which needs a Ghidra export")
@@ -554,8 +584,13 @@ def stage_names(extra=()):
     apply_symbols()
 
 
+def has_map():
+    """A symbol map or an imported one: names runs without Ghidra."""
+    return bool(g().symbols or g().imported_files)
+
+
 def maybe_names():
-    if os.path.isfile(g().ghidra_export) or g().symbols:
+    if os.path.isfile(g().ghidra_export) or has_map():
         stage_names()
 
 
@@ -885,7 +920,7 @@ def _names_inputs(G):
     [pipeline] names."""
     if not G.names:
         return [], None
-    files = [G.names]
+    files = [G.names] + list(G.imported_files)
     try:
         sel = names.select(G)
     except CliError:
@@ -908,7 +943,7 @@ def group_inputs():
     if names.seeds_by_name(G) and rel is not None:
         out["analysis"]["release"] = rel
     # Only with a map, so a game without one keeps its key.
-    out["names"] = _digests([G.symbols] if G.symbols else [])
+    out["names"] = _digests([f for f in (G.symbols, *G.imported_files) if f])
     if G.symbols and G.names and not _same_file(G.names, G.symbols):
         # The port names reach gen through the map (symbols.from_names).
         out["names"].update(_digests([G.names]))
@@ -928,8 +963,7 @@ def group_inputs():
     # recomp reads the map too: it applies the names again and writes the
     # comments.
     recomp = [G.recomp_manual, G.spin_waits] + named
-    if G.symbols:
-        recomp.append(G.symbols)
+    recomp += [f for f in (G.symbols, *G.imported_files) if f and f not in named]
     out["recomp"] = _digests(recomp)
     if rel is not None:
         out["recomp"]["release"] = rel
@@ -1127,7 +1161,7 @@ def gen_plan(extra=None):
     ]
     if "analysis" in moved or not all(os.path.isfile(p) for p in analysis_out):
         return full_steps(), why
-    if "names" in moved and not G.symbols:
+    if "names" in moved and not has_map():
         # A map gone: its names stay in functions.json until a fresh disasm.
         return full_steps(), why
     # An edited map needs no names stage: recomp's apply_symbols resets

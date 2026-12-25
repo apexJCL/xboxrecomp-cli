@@ -212,7 +212,7 @@ class _State:
     def __init__(self, G):
         self.names = {}  # name -> (row, owner)
         if G.names and os.path.isfile(G.names):
-            for r in names_mod.load(G.names):
+            for r in names_mod.game_rows(G):
                 self.names[r["name"]] = (r, "game")
         mods = G.m["mods"]
         self.entries = list(mods["hook_functions"])  # merged, in order
@@ -601,7 +601,7 @@ def names_text(G, bs):
         text = f.read()
     if not text.endswith("\n"):
         text += "\n"
-    seen = {r["name"] for r in names_mod.load(G.names)}
+    seen = {r["name"] for r in names_mod.game_rows(G)}
     for p in bs.packages:
         rows = [r for r in p.doc["name"] if r["name"] not in seen]
         if not rows:

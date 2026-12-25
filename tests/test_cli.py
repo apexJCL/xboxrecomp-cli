@@ -707,6 +707,8 @@ def test_command_table():
         "report",
         "fingerprint",
         "match",
+        "xbsdb",
+        "xdklib",
         "enhance",
         "extract",
         "wizard",
