@@ -144,6 +144,14 @@ language = "en"           # the language the game is told the console is set
                           # languages) gives English. Also on the menu's Game
                           # page when the game names its languages
 
+[det]
+pipe = false              # the deterministic mode (netplay sessions, det
+                          # replays): true draws each pushbuffer segment on its
+                          # own thread while the game runs on (Metal, D3D11).
+                          # Both players of a session must set it alike (the
+                          # session checks). Off is stock; a session does not
+                          # turn it on
+
 # [textures]
 # pack = "none"           # a texture pack file, relative to the executable;
 #                         # `package --hud-pack` writes this table itself
