@@ -7,6 +7,23 @@ a release by its tag in `game.toml`'s `[cli]` table.
 
 ## [Unreleased]
 
+## [0.31.0] - 2026-12-27
+
+### Added
+- `[[pipeline.middleware]]`: a game declares third-party library ranges
+  (a prefix, address ranges, sections and the library's own name stems).
+  Inside a range, unnamed functions get `<prefix>_XXXXXXXX` placeholders,
+  names in the library's own spelling stay bare and the game's own names
+  carry the prefix, so gen shows which functions belong to the middleware
+  (docs/symbols.md). `derive` keeps the library spelling on thunks,
+  wrappers and aliases, `gen_diff --prefix` folds the placeholders, the
+  generation key covers the ranges, and maps may not use names shaped
+  like a placeholder.
+
+### Changed
+- The `config.default.toml` that `new` writes carries `[det] pipe = false`,
+  the toolkit's new deterministic-mode option (off is stock).
+
 ## [0.30.0] - 2026-12-25
 
 ### Added
@@ -1594,7 +1611,8 @@ a release by its tag in `game.toml`'s `[cli]` table.
 - The bench and golden tools for testing under Proton and on the Mac.
 - `scripts/audit-public.sh` for checking a push before it goes public.
 
-[Unreleased]: https://github.com/apexJCL/xboxrecomp-cli/compare/v0.30.0...HEAD
+[Unreleased]: https://github.com/apexJCL/xboxrecomp-cli/compare/v0.31.0...HEAD
+[0.31.0]: https://github.com/apexJCL/xboxrecomp-cli/compare/v0.30.0...v0.31.0
 [0.30.0]: https://github.com/apexJCL/xboxrecomp-cli/compare/v0.29.0...v0.30.0
 [0.29.0]: https://github.com/apexJCL/xboxrecomp-cli/compare/v0.28.0...v0.29.0
 [0.28.0]: https://github.com/apexJCL/xboxrecomp-cli/compare/v0.27.0...v0.28.0
